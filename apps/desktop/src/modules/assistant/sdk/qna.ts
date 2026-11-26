@@ -52,6 +52,7 @@ import { normalizeCitedSources, uniqueConversationSources } from './citationSour
 
 import { createAgentDriver, agentExecutors } from './agentDriver';
 import { createDynamicImageRuntimeState } from './dynamicImageBlocks';
+import { buildPendingImageIndexesMessage } from './imageSummary';
 import { SourceLedger } from '../runtime/sourceLedger';
 import { assistantContextCharBudget } from './contextBudget';
 import { createAssistantTools, type ToolRuntimeState } from './tools';
@@ -267,8 +268,15 @@ export async function answerWithGroundedAgent({
   const transcriptModel = { profileId: settings.id, model: settings.model, protocol: resolveLlmApiProtocol(settings.api_protocol) };
   const memoryPart = conversationHistory[lastMemoryCheckpointIndex(conversationHistory)]?.parts?.find(part => part.type === 'memory');
   const currentMemory = conversationMemory ?? (memoryPart?.type === 'memory' ? memoryPart.memory : null);
-  const prepared = prepareContextRequest({ history: renderConversationContext(conversationHistory, transcriptModel, currentMemory),
-    workspace, question, images, dynamicPreviewRunId, observations: availabilityNotes, policy: { mode: invocationPlan?.executionMode ?? 'act',
+  const renderedHistory = renderConversationContext(conversationHistory, transcriptModel, currentMemory);
+  const imageIndexesMessage = await buildPendingImageIndexesMessage({
+    root,
+    conversationId,
+    history: renderedHistory,
+    currentTurnImageIds: new Set(images.map(image => image.imageId))
+  });
+  const prepared = prepareContextRequest({ history: renderedHistory,
+    workspace, question, images, dynamicPreviewRunId, imageIndexesMessage, observations: availabilityNotes, policy: { mode: invocationPlan?.executionMode ?? 'act',
       write_policy: invocationPlan?.writePolicy ?? 'proposal_only', source_policy: invocationPlan?.sourcePolicy ?? 'mixed',
       required_tools: invocationPlan?.requiredToolIds ?? [] } });
   const initialMessages = [...prepared.messages.slice(0, prepared.historyLength), ...prepared.inputMessages];
