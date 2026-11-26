@@ -178,6 +178,12 @@ export async function answerWithGroundedAgent({
   const historicalEvents = conversationHistory.flatMap(message => message.tool_events ?? [])
     .filter(event => event.status === 'done' && event.researchPapers?.length);
   const ledger = new SourceLedger(new Map(execution?.get<Array<[number, ConversationSourceLink]>>('sources') ?? historicalSources));
+  const dynamicPreviewRunId = execution?.record.id ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const dynamicImages = createDynamicImageRuntimeState({
+    runId: dynamicPreviewRunId,
+    root,
+    conversationId
+  });
   const runtime = await createAssistantTools({
     tagMentionScopes,
     execution,
@@ -193,7 +199,10 @@ export async function answerWithGroundedAgent({
     availableEntries,
     contextSnapshot,
     browserTabTarget,
+    conversationId,
     conversationHistory,
+    images,
+    dynamicImages,
     contextBudget: assistantContextCharBudget(settings.max_context_length),
     currentEntry,
     currentNote,
@@ -256,12 +265,6 @@ export async function answerWithGroundedAgent({
   const hasProposals = () => Boolean(noteProposals.length || entryMetaProposals.length || tagProposals.length || agentLoopState.createdEntryIds.length);
   let correctionCount = 0;
   const transcriptModel = { profileId: settings.id, model: settings.model, protocol: resolveLlmApiProtocol(settings.api_protocol) };
-  const dynamicPreviewRunId = execution?.record.id ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const dynamicImages = createDynamicImageRuntimeState({
-    runId: dynamicPreviewRunId,
-    root,
-    conversationId
-  });
   const memoryPart = conversationHistory[lastMemoryCheckpointIndex(conversationHistory)]?.parts?.find(part => part.type === 'memory');
   const currentMemory = conversationMemory ?? (memoryPart?.type === 'memory' ? memoryPart.memory : null);
   const prepared = prepareContextRequest({ history: renderConversationContext(conversationHistory, transcriptModel, currentMemory),

@@ -6,6 +6,11 @@ import { createAgentToolFailure, isAgentToolFailure } from '../agent-core/toolFa
 import { createBrowserTabTool } from './browserTabTool';
 import { createContextReferenceTool } from './contextReferenceTool';
 import { buildDiagramArtifact } from './diagramArtifact';
+import {
+  extractConversationImageIds,
+  type DynamicImageRuntimeState
+} from './dynamicImageBlocks';
+import { createImageReadTool } from './imageTools';
 import { PDF_TOOL_NAMES } from './pdfTools';
 import { assertResearchRetry } from './researchRecovery';
 import { bindPaperSelections, resolvePaperSelections } from '../research/researchPaperSelection';
@@ -33,6 +38,7 @@ import type {
   AssistantContext,
   AssistantEntryMetaProposal,
   AssistantEntryMetaTarget,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan
@@ -115,6 +121,7 @@ import {
 
 const SUPPORTED_TOOL_NAMES = new Set([
   'read_context_reference',
+  'read_image',
   ...PDF_TOOL_NAMES,
   'search_papers', 'arxiv_search', 'search_web', 'read_webpage', 'import_papers',
   'search_segments',
@@ -209,7 +216,10 @@ type CreateAssistantToolsOptions = {
   contextSnapshot?: AssistantContextSnapshot | null;
   browserTabTarget?: BrowserTabTarget | null;
   contextBudget?: number;
+  conversationId?: string;
   conversationHistory?: ConversationMessage[];
+  images?: readonly AssistantImageAttachment[];
+  dynamicImages?: DynamicImageRuntimeState;
   tagMentionScopes?: Record<string, ScopeSnapshot>;
   currentEntry?: {
     id: string;
@@ -292,7 +302,10 @@ export async function createAssistantTools({
   contextSnapshot,
   browserTabTarget,
   contextBudget = assistantContextCharBudget(null),
+  conversationId,
   conversationHistory = [],
+  images = [],
+  dynamicImages,
   tagMentionScopes = {},
   currentEntry,
   currentNote,
@@ -395,6 +408,27 @@ export async function createAssistantTools({
     tools.read_browser_tab = createBrowserTabTool({
       target: browserTabTarget ?? null, contextBudget, abortSignal, loopGuard, emit,
       observe: output => observations.push({ output, toolName: 'read_browser_tab' })
+    });
+  }
+
+  const allowedImageIds = extractConversationImageIds(conversationHistory, images);
+  if (
+    enabledToolIds.has('read_image') &&
+    (!activeExecution || activeExecution.agent.kind === 'main_assistant') &&
+    executionDepth === 0 &&
+    allowedImageIds.size > 0
+  ) {
+    tools.read_image = createImageReadTool({
+      root,
+      conversationId,
+      allowedImageIds,
+      dynamicImages,
+      signal: abortSignal,
+      emit,
+      observe: (output) => {
+        observations.push({ output, toolName: 'read_image' });
+        loopGuard?.recordSuccess(output);
+      }
     });
   }
 
