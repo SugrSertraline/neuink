@@ -6,6 +6,15 @@ import { AgentStoppedError } from '../agent-core/agent';
 import { requestUserInput } from '../runtime/userInput';
 import { runLocalAgentHarness } from '../local-agent/runner';
 import { visibleAssistantAnswer } from '../sdk/assistantAnswerMarkup';
+import {
+  resolveImageSummaryProfile,
+  scheduleAsyncImageIndexes
+} from '../sdk/imageSummary';
+import {
+  ingestPendingComposerImages,
+  pendingImagesToOptimisticAttachments,
+  type PendingComposerImage
+} from './useAssistantComposerImages';
 import type { AssistantModelTranscript } from '@/shared/types/modelTranscript';
 import { selectionLocalProvider, createLocalSession, conversationLocalSession } from '../local-agent/session';
 import type {
@@ -37,6 +46,7 @@ import type {
   AssistantContextInput,
   AssistantContextItem,
   AssistantContextPlan,
+  AssistantImageAttachment,
   AssistantNoteProposal,
 } from "@/shared/types/assistant";
 import type { TagMeta } from "@/shared/types/domain";
@@ -76,6 +86,7 @@ export type QueuedAssistantDraft = {
   activeSurface: AssistantActiveSurfaceSnapshot;
   contextItems: AssistantContextItem[];
   contextPlan: AssistantContextPlan | null;
+  pendingImages?: PendingComposerImage[];
   question: string;
   scope: ScopeSnapshot;
   snapshot: AssistantComposerSnapshot;
@@ -87,10 +98,12 @@ type AssistantRunControllerOptions = {
   conversation: Conversation | null;
   entries: LibraryEntry[];
   forceNextScroll: () => void;
+  imageSummaryProfile?: LlmProfile | null;
   messageContextItems: AssistantContextItem[];
   noteProposalsByMessageId: Record<string, AssistantNoteProposal[]>;
   onAddAssistantContext: (context: AssistantContextInput) => void;
   onCreateAssistantEntry: (title: string) => Promise<LibraryEntry>;
+  pendingImages?: PendingComposerImage[];
   profiles: LlmProfile[];
   resetComposer: boolean;
   root: string;
@@ -128,10 +141,12 @@ export async function runAssistantPanelTask({
   conversation,
   entries,
   forceNextScroll,
+  imageSummaryProfile,
   messageContextItems,
   noteProposalsByMessageId,
   onAddAssistantContext,
   onCreateAssistantEntry,
+  pendingImages = [],
   profiles,
   resetComposer,
   root,
@@ -237,21 +252,10 @@ export async function runAssistantPanelTask({
         tags,
       }),
     });
-    const currentConversation =
-      conversation ??
-      (await createConversation(
-        root,
-        trimmedQuestion.slice(0, 48),
-        runScope,
-      ));
-    persistedConversationId = currentConversation.id;
-    setConversation(currentConversation);
-    syncAssistantBackgroundRunState({
-      abortController: runAbortController,
-      conversation: currentConversation,
-    });
-    setHistoryOpen(false);
-
+    const conversationTitle =
+      trimmedQuestion.slice(0, 48) ||
+      (pendingImages[0]?.fileName ? `图片：${pendingImages[0].fileName.slice(0, 42)}` : "图片提问");
+    const optimisticImages = pendingImagesToOptimisticAttachments(pendingImages);
     const assistantMessageId = createOptimisticMessageId("assistant");
     let lastDraftPersistedAt = 0;
 
@@ -264,10 +268,39 @@ export async function runAssistantPanelTask({
         messageContextItems,
         submittedComposerSnapshot,
         submittedContextPlan,
+        optimisticImages,
       ),
       createOptimisticMessage("assistant", "", [], assistantMessageId),
     ]);
     setStreamingMessageId(assistantMessageId);
+
+    const currentConversation =
+      conversation ??
+      (await createConversation(
+        root,
+        conversationTitle,
+        runScope,
+      ));
+    persistedConversationId = currentConversation.id;
+    setConversation(currentConversation);
+    syncAssistantBackgroundRunState({
+      abortController: runAbortController,
+      conversation: currentConversation,
+    });
+    setHistoryOpen(false);
+
+    // Finish background image parsing/ingestion after user clicks Send (never blocks the Send button).
+    const ingestedImages: AssistantImageAttachment[] = pendingImages.length
+      ? await ingestPendingComposerImages(root, currentConversation.id, pendingImages)
+      : [];
+    if (ingestedImages.length > 0 && !localSession) {
+      scheduleAsyncImageIndexes({
+        root,
+        conversationId: currentConversation.id,
+        images: ingestedImages,
+        settings: resolveImageSummaryProfile(imageSummaryProfile, selectedProfile),
+      });
+    }
 
     const resumedAssistant = resumeExecutionId ? currentConversation.messages.find(message =>
       message.parts?.some(part => part.type === 'model-transcript' && part.transcript.runId === resumeExecutionId
@@ -289,6 +322,7 @@ export async function runAssistantPanelTask({
             content: trimmedQuestion,
             contextItems: messageContextItems,
             contextPlan: submittedContextPlan,
+            images: ingestedImages,
           }),
         },
         {
@@ -466,6 +500,7 @@ export async function runAssistantPanelTask({
       composerSnapshot: submittedComposerSnapshot,
       conversationId: currentConversation.id,
       conversationHistory: currentConversation.messages,
+      images: ingestedImages,
       currentEntry: runEntry,
       currentNote: runNote,
       currentSegment: runSegment,
@@ -761,6 +796,11 @@ export async function runAssistantPanelTask({
     syncAssistantBackgroundRunState({ abortController: runAbortController,
       error: terminalError, streamingMessageId: null });
   } finally {
+    for (const item of pendingImages) {
+      if (item.revokeOnCleanup) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
     acceptingEvents = false;
     if (streamRenderTimer !== null) {
       window.clearTimeout(streamRenderTimer);

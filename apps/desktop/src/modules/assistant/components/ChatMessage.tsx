@@ -9,6 +9,7 @@ import {
   FileMinus2,
   FileDiff,
   FileText,
+  ImageOff,
   Loader2,
   Library,
   Maximize2,
@@ -21,6 +22,11 @@ import {
 import { memo, useId, useMemo, useRef, useState } from 'react';
 import { useAssistantReading } from './AssistantReplyActionsContext';
 import { AssistantContextSummary } from './AssistantContextSummary';
+import {
+  AssistantImagePreviewDialog,
+  type AssistantImagePreviewState
+} from './AssistantImagePreviewDialog';
+import { resolveImageDisplaySrc } from './useAssistantComposerImages';
 import { AssistantSourceHover } from './AssistantSourceHover';
 import { AssistantMentionChip } from './AssistantMentionChip';
 import { inlineContextMentionIds, remarkSourceCitations } from './assistantCitationMarkdown';
@@ -50,6 +56,7 @@ import type {
   AssistantContextItem,
   AssistantComposerMention,
   AssistantEntryMetaProposal,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan
@@ -133,6 +140,7 @@ function ChatMessageComponent({
     && !streaming && !resolvedAgentRun && !resolvedPlan && resolvedToolEvents.length === 0 && !reasoning;
   const contextItems = contextItemsFromParts(messageParts);
   const contextPlan = contextPlanFromParts(messageParts);
+  const attachedImages = imagesFromParts(messageParts);
   const composer = messageParts.find(part => part.type === 'context-snapshot')?.composer;
   const mentions = message.role === 'user' ? composer?.mentions : undefined;
   const inlineIds = useMemo(() => inlineContextMentionIds(content, mentions), [content, mentions]);
@@ -199,7 +207,8 @@ function ChatMessageComponent({
         </ExecutionDetails>
       ) : null}
       {extraContextItems.length > 0 ? <AssistantContextSummary items={extraContextItems} plan={contextPlan} onOpenSource={onOpenSource} /> : null}
-      {answerContent}
+      {message.role === 'user' && attachedImages.length > 0 ? <MessageImageGrid images={attachedImages} /> : null}
+      {content.trim() || message.role === 'assistant' ? answerContent : null}
       {diagrams.map(event => <ToolDiagram key={event.id} event={event} onOpenSource={onOpenSource} />)}
       {message.role === 'assistant' && resolvedNoteProposals.length > 0 ? (
         <NoteProposalList
@@ -248,6 +257,59 @@ function ChatMessageComponent({
 }
 
 export const ChatMessage = memo(ChatMessageComponent);
+
+function imagesFromParts(parts: AssistantMessagePart[]): AssistantImageAttachment[] {
+  return parts.flatMap((part) => (part.type === 'images' ? part.images : []));
+}
+
+function MessageImageGrid({ images }: { images: readonly AssistantImageAttachment[] }) {
+  const [preview, setPreview] = useState<AssistantImagePreviewState>(null);
+  const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+
+  return (
+    <>
+      <div className="mb-2 flex flex-wrap gap-1.5" role="list" aria-label="附带的图片">
+        {images.map((image, idx) => {
+          const src = resolveImageDisplaySrc(image.previewAbsPath);
+          const key = `${image.imageId}:${idx}`;
+          const broken = brokenIds[key] || !src;
+          const label = image.fileName || image.imageId;
+          const subtitle =
+            image.width > 0 && image.height > 0 ? `${image.width} × ${image.height}` : undefined;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="listitem"
+              disabled={broken}
+              aria-label={broken ? `图片不可用 ${label}` : `查看大图 ${label}`}
+              title={broken ? `${label}（图片文件缺失）` : label}
+              onClick={() => {
+                if (!broken) setPreview({ src, title: label, subtitle });
+              }}
+              className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+            >
+              {broken ? (
+                <span className="flex flex-col items-center gap-0.5 px-1 text-[10px] text-muted-foreground">
+                  <ImageOff size={14} aria-hidden="true" />
+                  <span className="max-w-full truncate">不可用</span>
+                </span>
+              ) : (
+                <img
+                  src={src}
+                  alt={label}
+                  className="size-full object-cover"
+                  onError={() => setBrokenIds((prev) => ({ ...prev, [key]: true }))}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <AssistantImagePreviewDialog image={preview} onClose={() => setPreview(null)} />
+    </>
+  );
+}
 
 function ToolDiagram({ event, onOpenSource }: {
   event: AssistantToolTraceEvent;

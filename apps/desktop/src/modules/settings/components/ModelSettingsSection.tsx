@@ -23,6 +23,7 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
             <SettingsPage tab="models" title="模型与助手" description="选择助手使用的模型，管理服务商连接。">
                 <SettingsGroup title="默认模型">
                   <TaskModelSetting props={props} task="assistant" />
+                  <TaskModelSetting props={props} task="image_summary" />
                   <Button size="sm" variant="ghost" onClick={() => props.onSetActiveSettingsTab('translation')}>设置选中文字与整体翻译 →</Button>
                 </SettingsGroup>
                 <SettingsGroup id="models-connections" title="自定义大模型配置" action={
@@ -44,6 +45,7 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                           <span className="min-w-0 truncate text-[13px] font-semibold" title={profile.name}>{profile.name}</span>
                           <span className="flex flex-wrap gap-1">
                             {settings.assistant_profile_id === profile.id && <Badge variant="secondary">对话</Badge>}
+                            {settings.image_summary_profile_id === profile.id && <Badge variant="secondary">图片索引</Badge>}
                             {settings.translation_profile_id === profile.id && <Badge variant="secondary">默认翻译</Badge>}
                           </span>
                         </div>

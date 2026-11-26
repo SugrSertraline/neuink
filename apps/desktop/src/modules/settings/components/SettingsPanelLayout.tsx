@@ -33,6 +33,7 @@ type SettingsStateLike = {
   profiles: LlmProfileLike[];
   assistant_profile_id: string | null;
   translation_profile_id: string | null;
+  image_summary_profile_id?: string | null;
 };
 
 type WorkspaceSettingsLike = {
@@ -69,6 +70,7 @@ export type SettingsPanelLayoutProps = {
   readerPreferences: ReaderPreferences;
   draftAssistantProfileId: string | null;
   draftTranslationProfileId: string | null;
+  draftImageSummaryProfileId?: string | null;
   editingId: string | null;
   editingProfile: LlmProfileLike | null;
   effectiveParserEndpointLabel: string;
@@ -105,7 +107,7 @@ export type SettingsPanelLayoutProps = {
   onAddAgent: () => void;
   onRemoveAgent: (agentId: string) => void;
   onSelectAgent: (agentId: string) => void;
-  onSetTaskProfile: (task: 'assistant' | 'translation', profileId: string) => void;
+  onSetTaskProfile: (task: 'assistant' | 'translation' | 'image_summary', profileId: string | null) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
   onUiScaleChange: (value: UiScale) => void;
   onTest: () => void;
