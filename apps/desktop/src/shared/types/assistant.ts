@@ -69,6 +69,32 @@ export type AssistantComposerMention = {
   text?: string | null;
 };
 
+export type AssistantImageSummaryStatus = 'pending' | 'ready' | 'failed';
+
+export type AssistantImageSummary = {
+  status: AssistantImageSummaryStatus;
+  text?: string | null;
+  model?: string | null;
+  updatedAt: string;
+  error?: string | null;
+};
+
+export type AssistantImageAttachment = {
+  imageId: string;
+  originalHash: string;
+  imageUrl: string;
+  previewAbsPath: string;
+  fileName?: string | null;
+  width: number;
+  height: number;
+  previewWidth: number;
+  previewHeight: number;
+  sizeBytes: number;
+  bitmapAvailable?: boolean;
+  deduplicated?: boolean;
+  summary?: AssistantImageSummary | null;
+};
+
 export type AssistantComposerSnapshot = {
   executionMode?: 'act' | 'plan';
   mentions: AssistantComposerMention[];

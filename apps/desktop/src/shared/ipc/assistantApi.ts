@@ -7,6 +7,7 @@ import type {
   AssistantContextItem,
   AssistantContextPlan,
   AssistantEntryMetaProposal,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTaskState,
   AssistantTagProposal,
@@ -54,6 +55,8 @@ export type LlmSettingsState = {
   assistant_profile: LlmProfile | null;
   translation_profile_id: string | null;
   translation_profile: LlmProfile | null;
+  image_summary_profile_id?: string | null;
+  image_summary_profile?: LlmProfile | null;
 };
 
 type LlmSettingsListener = (settings: LlmSettingsState) => void;
@@ -208,6 +211,7 @@ export type AssistantMessagePart =
   | { type: 'local-agent'; provider: 'claude' | 'codex' | 'opencode'; sessionId: string; initialized: boolean;
       contextState?: import('../types/modelContext').NativeContextState }
   | { type: 'text'; markdown: string }
+  | { type: 'images'; images: AssistantImageAttachment[] }
   | { type: 'reasoning'; text: string }
   | { type: 'context'; items: AssistantContextItem[] }
   | {
@@ -464,6 +468,8 @@ export async function clearLlmSettings(): Promise<void> {
   publishLlmSettings({
     assistant_profile: null,
     assistant_profile_id: null,
+    image_summary_profile: null,
+    image_summary_profile_id: null,
     profiles: [],
     translation_profile: null,
     translation_profile_id: null
@@ -481,7 +487,7 @@ export async function deleteLlmProfile(profileId: string): Promise<LlmSettingsSt
 }
 
 export async function setTaskLlmProfile(
-  task: 'assistant' | 'translation',
+  task: 'assistant' | 'translation' | 'image_summary',
   profileId: string | null
 ): Promise<LlmSettingsState> {
   const nextSettings = await invoke<LlmSettingsState>('set_task_llm_profile', {

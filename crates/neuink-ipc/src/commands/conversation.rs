@@ -261,6 +261,11 @@ pub fn delete_conversation(request: ConversationRequest) -> Result<(), String> {
         request.conversation_id.as_str(),
     )
     .map_err(|error| error.to_string())?;
+    neuink_workspace::agent_image_store::unpin_conversation(
+        layout.root(),
+        request.conversation_id.as_str(),
+    )
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 

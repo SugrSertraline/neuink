@@ -1,3 +1,4 @@
+pub mod agent_images;
 pub mod annotation;
 pub mod assistant;
 pub mod assistant_proposal;
