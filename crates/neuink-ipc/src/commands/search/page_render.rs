@@ -98,11 +98,16 @@ pub fn render_page_bbox(
         return Err("片段边界框宽高为空".to_string());
     }
 
+    if !available() {
+        return Err(REASON_PDFIUM_UNAVAILABLE.to_string());
+    }
+    let pdf_bytes = std::fs::read(pdf_path)
+        .map_err(|error| format!("无法读取 PDF 文件：{error}"))?;
     let guard = slot().lock().map_err(|_| "PDFium 绑定锁被污染".to_string())?;
     let bound = guard.as_ref().ok_or_else(|| REASON_PDFIUM_UNAVAILABLE.to_string())?;
     let document = bound
         .pdfium
-        .load_pdf_from_file(pdf_path, None)
+        .load_pdf_from_byte_vec(pdf_bytes, None)
         .map_err(|error| format!("无法打开 PDF：{error}"))?;
     let page = document
         .pages()

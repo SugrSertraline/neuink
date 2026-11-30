@@ -1,8 +1,10 @@
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use neuink_domain::{EntryId, SegmentType, SegmentUid, SourceSegment};
 use neuink_workspace::{
     agent_image_processing::{render_view_from_bitmap, RenderedImageView},
+    entry_assets::MAX_ASSET_FILE_BYTES,
     Workspace, WorkspaceError,
 };
 use serde::Serialize;
@@ -23,6 +25,9 @@ pub struct SegmentImageSourceMeta {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SegmentVisualSource {
+    DiskAsset {
+        file_path: PathBuf,
+    },
     ZipAsset {
         asset_path: String,
     },
@@ -42,13 +47,13 @@ pub struct ResolvedSegmentVisual {
     pub segment_type: SegmentType,
     pub page_idx: u32,
     pub quote: String,
-    pub source: Option<SegmentVisualSource>,
-    pub fallback_pdf_bbox: Option<SegmentVisualSource>,
+    /// Ordered candidate visual sources: DiskAsset -> ZipAsset -> PdfBbox.
+    pub sources: Vec<SegmentVisualSource>,
 }
 
 impl ResolvedSegmentVisual {
     pub fn has_image(&self) -> bool {
-        self.source.is_some()
+        !self.sources.is_empty()
     }
 
     pub fn image_id(&self) -> Option<String> {
@@ -90,12 +95,104 @@ pub fn parse_segment_image_id(image_id: &str) -> Option<(EntryId, SegmentUid)> {
     ))
 }
 
-fn valid_asset_path(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
-    if trimmed.is_empty() || trimmed == "images/" || trimmed == "images" {
+fn normalize_safe_mineru_relative_path(raw: &str) -> Option<String> {
+    let mut normalized = raw.trim().replace('\\', "/");
+    while let Some(stripped) = normalized.strip_prefix("./") {
+        normalized = stripped.to_string();
+    }
+    if let Some(stripped) = normalized.strip_prefix("mineru-output/") {
+        normalized = stripped.to_string();
+    }
+    if normalized.is_empty()
+        || normalized == "images/"
+        || normalized == "images"
+        || normalized.starts_with('/')
+        || normalized
+            .as_bytes()
+            .get(1)
+            .is_some_and(|byte| *byte == b':')
+    {
         return None;
     }
-    Some(trimmed.to_string())
+    let path = Path::new(&normalized);
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                let text = part.to_str()?;
+                if text.is_empty() {
+                    continue;
+                }
+                parts.push(text);
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = parts.join("/");
+    if joined == "images" {
+        return None;
+    }
+    Some(joined)
+}
+
+fn valid_asset_path(raw: Option<&str>) -> Option<String> {
+    normalize_safe_mineru_relative_path(raw?)
+}
+
+fn extract_asset_path_from_text(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    // 1. Bare relative path such as `images/ef0829...jpg`
+    if !trimmed.contains(char::is_whitespace) {
+        if let Some(normalized) = normalize_safe_mineru_relative_path(trimmed) {
+            if normalized.starts_with("images/") && has_image_extension(&normalized) {
+                return Some(normalized);
+            }
+        }
+    }
+    // 2. Markdown image link `![alt](images/ef0829...jpg)`
+    let mut rest = trimmed;
+    while let Some(open_idx) = rest.find("](") {
+        let after = &rest[open_idx + 2..];
+        if let Some(close_idx) = after.find(')') {
+            let candidate = after[..close_idx].trim().trim_matches('<').trim_matches('>');
+            if let Some(normalized) = normalize_safe_mineru_relative_path(candidate) {
+                if normalized.starts_with("images/") && has_image_extension(&normalized) {
+                    return Some(normalized);
+                }
+            }
+            rest = &after[close_idx + 1..];
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn has_image_extension(path: &str) -> bool {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp")
+}
+
+fn segment_asset_path(segment: &SourceSegment) -> Option<String> {
+    valid_asset_path(segment.asset_path.as_deref())
+        .or_else(|| {
+            segment
+                .markdown
+                .as_deref()
+                .and_then(extract_asset_path_from_text)
+        })
+        .or_else(|| extract_asset_path_from_text(&segment.text))
 }
 
 fn valid_bbox(bbox: Option<[f32; 4]>) -> Option<[f32; 4]> {
@@ -200,19 +297,19 @@ fn resolve_visual_sibling<'a>(
     let Some(group_id) = target.visual_group_id.as_deref() else {
         return target;
     };
-    if !is_caption_or_footnote(target) && valid_asset_path(target.asset_path.as_deref()).is_some() {
+    if !is_caption_or_footnote(target) && segment_asset_path(target).is_some() {
         return target;
     }
     let group_siblings: Vec<&SourceSegment> = segments
         .iter()
         .filter(|segment| segment.visual_group_id.as_deref() == Some(group_id))
         .collect();
-    // Prefer an explicit visual body with an asset_path, then any visual body with bbox,
-    // then any group sibling carrying an asset_path.
+    // Prefer an explicit visual body with an asset path, then any visual body with bbox,
+    // then any group sibling carrying an asset path.
     group_siblings
         .iter()
         .copied()
-        .find(|segment| is_visual_body(segment) && valid_asset_path(segment.asset_path.as_deref()).is_some())
+        .find(|segment| is_visual_body(segment) && segment_asset_path(segment).is_some())
         .or_else(|| {
             group_siblings
                 .iter()
@@ -223,12 +320,27 @@ fn resolve_visual_sibling<'a>(
             group_siblings
                 .iter()
                 .copied()
-                .find(|segment| valid_asset_path(segment.asset_path.as_deref()).is_some())
+                .find(|segment| segment_asset_path(segment).is_some())
         })
         .unwrap_or(target)
 }
 
-/// Resolves authoritative visual metadata and pixel source for a workspace segment.
+fn resolve_entry_pdf_path(workspace: &Workspace, entry_id: &EntryId) -> Option<PathBuf> {
+    let primary = workspace.layout().entry_pdf_file(entry_id);
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let mineru_origin = workspace
+        .layout()
+        .entry_mineru_output_dir(entry_id)
+        .join("paper_origin.pdf");
+    if mineru_origin.is_file() {
+        return Some(mineru_origin);
+    }
+    None
+}
+
+/// Resolves authoritative visual metadata and pixel sources for a workspace segment.
 /// Never trusts caller-supplied file paths: reads exclusively from authoritative workspace data.
 pub fn resolve_segment_visual(
     workspace: &Workspace,
@@ -248,30 +360,42 @@ pub fn resolve_segment_visual(
     };
     let visual = resolve_visual_sibling(&target, &segments);
 
-    let zip_available = workspace.layout().entry_mineru_output_zip(entry_id).is_file();
-    let zip_asset = valid_asset_path(visual.asset_path.as_deref())
-        .or_else(|| valid_asset_path(target.asset_path.as_deref()))
-        .filter(|_| zip_available)
-        .map(|asset_path| SegmentVisualSource::ZipAsset { asset_path });
+    let asset_path = segment_asset_path(visual).or_else(|| segment_asset_path(&target));
+    let mut sources = Vec::new();
 
-    let pdf_path = workspace.layout().entry_pdf_file(entry_id);
-    let pdf_bbox = if supports_pdf_bbox_fallback(visual.segment_type)
-        && pdf_path.is_file()
-        && page_render::available()
-    {
-        valid_bbox(visual.bbox).map(|bbox| SegmentVisualSource::PdfBbox {
-            pdf_path,
-            page_idx: visual.page_idx,
-            bbox,
-        })
-    } else {
-        None
-    };
+    if let Some(relative_asset) = asset_path {
+        // 1. Prefer unpacked file under `<entry>/mineru-output/<asset_path>` (covers folder
+        //    imports, API JSON parses, synced entries, and extracted ZIP parses).
+        let disk_path = workspace
+            .layout()
+            .entry_mineru_output_dir(entry_id)
+            .join(&relative_asset);
+        if disk_path.is_file() {
+            sources.push(SegmentVisualSource::DiskAsset {
+                file_path: disk_path,
+            });
+        }
+        // 2. Fall back to reading straight from `<entry>/mineru-output/full.zip`.
+        if workspace.layout().entry_mineru_output_zip(entry_id).is_file() {
+            sources.push(SegmentVisualSource::ZipAsset {
+                asset_path: relative_asset,
+            });
+        }
+    }
 
-    let (source, fallback_pdf_bbox) = match zip_asset {
-        Some(asset) => (Some(asset), pdf_bbox),
-        None => (pdf_bbox, None),
-    };
+    // 3. Optional PDFium page crop fallback for visual blocks (Figure/Table/Math).
+    if supports_pdf_bbox_fallback(visual.segment_type) && page_render::available() {
+        if let (Some(pdf_path), Some(bbox)) = (
+            resolve_entry_pdf_path(workspace, entry_id),
+            valid_bbox(visual.bbox),
+        ) {
+            sources.push(SegmentVisualSource::PdfBbox {
+                pdf_path,
+                page_idx: visual.page_idx,
+                bbox,
+            });
+        }
+    }
 
     let quote = pick_quote(&target, visual, &segments);
     Ok(ResolvedSegmentVisual {
@@ -282,9 +406,18 @@ pub fn resolve_segment_visual(
         segment_type: visual.segment_type,
         page_idx: visual.page_idx,
         quote,
-        source,
-        fallback_pdf_bbox,
+        sources,
     })
+}
+
+fn read_bounded_disk_file(path: &Path) -> Result<Vec<u8>, WorkspaceError> {
+    let metadata = fs::metadata(path)?;
+    if metadata.len() > MAX_ASSET_FILE_BYTES {
+        return Err(WorkspaceError::AssetFileTooLarge(
+            path.to_string_lossy().to_string(),
+        ));
+    }
+    Ok(fs::read(path)?)
 }
 
 fn load_source_bytes(
@@ -293,6 +426,7 @@ fn load_source_bytes(
     source: &SegmentVisualSource,
 ) -> Result<Vec<u8>, WorkspaceError> {
     match source {
+        SegmentVisualSource::DiskAsset { file_path } => read_bounded_disk_file(file_path),
         SegmentVisualSource::ZipAsset { asset_path } => {
             workspace.entry_asset_bytes(entry_id, asset_path)
         }
@@ -313,23 +447,30 @@ pub fn read_segment_visual_view(
     region: Option<[u32; 4]>,
 ) -> Result<RenderedSegmentImageView, String> {
     let resolved = resolve_segment_visual(workspace, entry_id, segment_uid)?;
-    let primary = resolved
-        .source
-        .as_ref()
-        .ok_or_else(|| "该论文片段没有可读取的图片资源或 PDF 区域截图。".to_string())?;
+    if resolved.sources.is_empty() {
+        return Err("该论文片段没有可读取的图片资源或 PDF 区域截图。".to_string());
+    }
 
-    let raw_bytes = match load_source_bytes(workspace, &resolved.entry_id, primary) {
-        Ok(bytes) => bytes,
-        Err(WorkspaceError::AssetMissing(_)) => {
-            if let Some(fallback) = resolved.fallback_pdf_bbox.as_ref() {
-                load_source_bytes(workspace, &resolved.entry_id, fallback)
-                    .map_err(|error| error.to_string())?
-            } else {
-                return Err("该论文片段对应的图片文件在 MinerU 归档中缺失，且无法从 PDF 裁切兜底。".to_string());
+    let mut raw_bytes: Option<Vec<u8>> = None;
+    let mut last_error: Option<String> = None;
+    for candidate in &resolved.sources {
+        match load_source_bytes(workspace, &resolved.entry_id, candidate) {
+            Ok(bytes) if !bytes.is_empty() => {
+                raw_bytes = Some(bytes);
+                break;
+            }
+            Ok(_) => {
+                last_error = Some("图片文件内容为空。".to_string());
+            }
+            Err(error) => {
+                last_error = Some(error.to_string());
             }
         }
-        Err(error) => return Err(error.to_string()),
-    };
+    }
+
+    let raw_bytes = raw_bytes.ok_or_else(|| {
+        last_error.unwrap_or_else(|| "无法读取该论文片段对应的图片资源。".to_string())
+    })?;
 
     let view = render_view_from_bitmap(&raw_bytes, region).map_err(|error| error.to_string())?;
     let mode = if region.is_some() { "region" } else { "full" };
@@ -473,5 +614,42 @@ mod tests {
         assert!(!resolved_para.has_image());
         assert!(resolved_para.image_id().is_none());
         assert!(read_segment_visual_view(&workspace, &entry.id, &para_uid, None).is_err());
+    }
+
+    #[test]
+    fn resolves_unpacked_disk_asset_without_full_zip_and_without_explicit_asset_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::create(dir.path()).expect("workspace");
+        let entry = workspace.create_entry("Folder Imported Paper").expect("entry");
+        let images_dir = workspace
+            .layout()
+            .entry_mineru_output_dir(&entry.id)
+            .join("images");
+        fs::create_dir_all(&images_dir).expect("images dir");
+        fs::write(images_dir.join("legacy_fig.png"), sample_png_bytes(160, 120)).expect("write png");
+
+        // No `full.zip` and `asset_path` is None; path lives only in `text`.
+        let figure = SourceSegment::new(
+            SegmentType::Figure,
+            4,
+            Some([50.0, 50.0, 950.0, 450.0]),
+            "images/legacy_fig.png".to_string(),
+        );
+        let fig_uid = figure.uid.clone();
+        workspace
+            .write_segments(&entry.id, &[figure])
+            .expect("segments");
+
+        let resolved = resolve_segment_visual(&workspace, &entry.id, &fig_uid).expect("resolved");
+        assert!(resolved.has_image());
+        assert!(matches!(
+            resolved.sources.first(),
+            Some(SegmentVisualSource::DiskAsset { .. })
+        ));
+
+        let view = read_segment_visual_view(&workspace, &entry.id, &fig_uid, None).expect("view");
+        assert_eq!(view.view.source_width, 160);
+        assert_eq!(view.view.source_height, 120);
+        assert_eq!(view.source.page_idx, 4);
     }
 }

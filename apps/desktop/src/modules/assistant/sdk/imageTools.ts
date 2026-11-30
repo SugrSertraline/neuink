@@ -120,12 +120,27 @@ export function createImageReadTool(options: {
       const region = parseNormalizedRegion(input.region);
 
       const startedAt = Date.now();
-      const view = await readView({
-        root: options.root,
-        conversationId: options.conversationId,
-        imageId,
-        region
-      });
+      let view: AgentImageViewResponse;
+      try {
+        view = await readView({
+          root: options.root,
+          conversationId: options.conversationId,
+          imageId,
+          region
+        });
+      } catch (error) {
+        signal?.throwIfAborted();
+        const message = error instanceof Error ? error.message : String(error ?? '图片读取失败');
+        options.emit({
+          id: call.toolCallId,
+          toolName: 'read_image',
+          status: 'error',
+          durationMs: Math.max(0, Date.now() - startedAt),
+          input: region ? { image_id: imageId, region } : { image_id: imageId },
+          error: message
+        });
+        throw error;
+      }
       signal?.throwIfAborted();
 
       if (options.dynamicImages) {
