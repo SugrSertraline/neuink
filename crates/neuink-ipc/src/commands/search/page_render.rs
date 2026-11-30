@@ -19,6 +19,11 @@ use std::sync::{Mutex, OnceLock};
 /// Rendering DPI, matching what the service used before the move.
 pub const RENDER_DPI: f32 = 110.0;
 
+/// Higher DPI for on-demand bbox crops read by the assistant vision tool.
+const BBOX_CROP_DPI: f32 = 220.0;
+const BBOX_CROP_MAX_PAGE_EDGE: f32 = 3600.0;
+const MIN_BBOX_CROP_PIXELS: u32 = 16;
+
 /// Fixed reason reported when PDFium could not be bound.
 pub const REASON_PDFIUM_UNAVAILABLE: &str = "pdfium_unavailable";
 
@@ -73,6 +78,72 @@ pub fn available() -> bool {
 /// Renders one page to PNG bytes at [`RENDER_DPI`].
 pub fn render_page(pdf_path: &Path, page_index: u32) -> Result<Vec<u8>, String> {
     render_crops(pdf_path, page_index, None)?.into_iter().next().ok_or_else(|| "渲染结果为空".to_string())
+}
+
+/// Renders one PDF page in its unrotated MinerU coordinate space and crops a normalized
+/// `0..=1000` `[x0, y0, x1, y1]` bounding box to PNG bytes.
+pub fn render_page_bbox(
+    pdf_path: &Path,
+    page_index: u32,
+    bbox: [f32; 4],
+) -> Result<Vec<u8>, String> {
+    if bbox.iter().any(|v| !v.is_finite()) {
+        return Err("片段边界框坐标无效".to_string());
+    }
+    let x0 = bbox[0].min(bbox[2]).clamp(0.0, 1000.0);
+    let y0 = bbox[1].min(bbox[3]).clamp(0.0, 1000.0);
+    let x1 = bbox[0].max(bbox[2]).clamp(0.0, 1000.0);
+    let y1 = bbox[1].max(bbox[3]).clamp(0.0, 1000.0);
+    if x1 <= x0 || y1 <= y0 {
+        return Err("片段边界框宽高为空".to_string());
+    }
+
+    let guard = slot().lock().map_err(|_| "PDFium 绑定锁被污染".to_string())?;
+    let bound = guard.as_ref().ok_or_else(|| REASON_PDFIUM_UNAVAILABLE.to_string())?;
+    let document = bound
+        .pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(|error| format!("无法打开 PDF：{error}"))?;
+    let page = document
+        .pages()
+        .get(page_index as i32)
+        .map_err(|error| format!("无法读取第 {page_index} 页：{error}"))?;
+
+    let page_width_pt = page.width().value.max(1.0);
+    let page_height_pt = page.height().value.max(1.0);
+    let desired_scale = BBOX_CROP_DPI / 72.0;
+    let max_edge_pt = page_width_pt.max(page_height_pt);
+    let clamped_scale = if max_edge_pt * desired_scale > BBOX_CROP_MAX_PAGE_EDGE {
+        BBOX_CROP_MAX_PAGE_EDGE / max_edge_pt
+    } else {
+        desired_scale
+    };
+    let target_width = ((page_width_pt * clamped_scale).round() as i32).max(1);
+
+    // Do NOT apply `rotate_if_landscape`: MinerU bboxes are normalized against the
+    // page's native orientation (matching MineruPdfReader.tsx).
+    let image = page
+        .render_with_config(
+            &pdfium_render::prelude::PdfRenderConfig::new().set_target_width(target_width),
+        )
+        .map_err(|error| format!("渲染失败：{error}"))?
+        .as_image()
+        .map_err(|error| format!("位图转换失败：{error}"))?
+        .to_rgba8();
+
+    let width = image.width();
+    let height = image.height();
+    let px0 = ((x0 / 1000.0) * width as f32).floor().clamp(0.0, width.saturating_sub(1) as f32) as u32;
+    let py0 = ((y0 / 1000.0) * height as f32).floor().clamp(0.0, height.saturating_sub(1) as f32) as u32;
+    let px1 = ((x1 / 1000.0) * width as f32).ceil().clamp(1.0, width as f32) as u32;
+    let py1 = ((y1 / 1000.0) * height as f32).ceil().clamp(1.0, height as f32) as u32;
+    let crop_w = px1.saturating_sub(px0).max(MIN_BBOX_CROP_PIXELS.min(width.saturating_sub(px0)).max(1));
+    let crop_h = py1.saturating_sub(py0).max(MIN_BBOX_CROP_PIXELS.min(height.saturating_sub(py0)).max(1));
+    let crop_w = crop_w.min(width.saturating_sub(px0)).max(1);
+    let crop_h = crop_h.min(height.saturating_sub(py0)).max(1);
+
+    let cropped = image::imageops::crop_imm(&image, px0, py0, crop_w, crop_h);
+    encode_png(&cropped.to_image())
 }
 
 /// Renders a page and, when `regions` is set, its geometric crops.

@@ -33,6 +33,7 @@ pub mod recommendations;
 pub mod research;
 pub mod sciverse;
 pub mod search;
+pub(crate) mod segment_visual;
 pub mod selection_translation;
 pub mod settings;
 pub mod tag;

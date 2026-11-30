@@ -1,6 +1,6 @@
 mod account_parse_transaction;
 pub mod agent_execution;
-mod agent_image_processing;
+pub mod agent_image_processing;
 pub mod agent_image_store;
 #[cfg(test)]
 mod agent_image_store_tests;
