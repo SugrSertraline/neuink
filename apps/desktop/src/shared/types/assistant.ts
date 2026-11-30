@@ -1,4 +1,4 @@
-import type { EntryId, NoteId, TagId } from './domain';
+import type { EntryId, NoteId, SegmentType, TagId } from './domain';
 
 export type AssistantSegmentContextItem = {
   id: string;
@@ -6,6 +6,7 @@ export type AssistantSegmentContextItem = {
   entryId: EntryId;
   entryTitle: string;
   segmentUid: string;
+  segmentType?: SegmentType;
   pageIdx: number;
   text: string;
   addedAt: string;
@@ -63,6 +64,7 @@ export type AssistantComposerMention = {
   marker: string;
   pageIdx?: number | null;
   role?: AssistantComposerMentionRole | null;
+  segmentType?: SegmentType | null;
   segmentUid?: string | null;
   tagId?: TagId | null;
   tagName?: string | null;
