@@ -7,10 +7,11 @@ export const RESEARCH_TOOLS = [...RESEARCH_READ_TOOLS, 'import_papers'] as const
 export function isResearchTool(name: string) { return RESEARCH_TOOLS.some(id => id === name); }
 export type ResearchSettings = { papers_enabled: boolean; web_enabled: boolean; has_web_key: boolean; use_tavily: boolean };
 export type PaperCacheSource = 'research' | 'arxiv_search';
-export type PaperSelection = { paperId: string; cacheSource: PaperCacheSource };
+export type PaperSelection = { paperId: string; cacheSource: PaperCacheSource; snapshotId?: string };
 export type ResearchPaper = {
   id: string; title: string; authors: string[]; year: string; abstract_text: string;
   doi: string; url: string; pdf_url: string | null; provider: string; evidence_level: string;
+  snapshot_id?: string;
   base_id?: string; categories?: string[]; primary_category?: string;
   published?: string; updated?: string; comment?: string; journal_ref?: string; rank?: number;
 };
@@ -35,6 +36,7 @@ function researchMetadata(row: ResearchPaper): Partial<ResearchPaper> {
   for (const key of ['base_id', 'primary_category', 'published', 'updated', 'comment', 'journal_ref'] as const) {
     if (typeof row[key] === 'string') metadata[key] = row[key];
   }
+  if (typeof row.snapshot_id === 'string') metadata.snapshot_id = row.snapshot_id;
   if (Array.isArray(row.categories)) metadata.categories = row.categories.filter(category => typeof category === 'string');
   if (typeof row.rank === 'number' && Number.isSafeInteger(row.rank) && row.rank >= 1) metadata.rank = row.rank;
   return metadata;

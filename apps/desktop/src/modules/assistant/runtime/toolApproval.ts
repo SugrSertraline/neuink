@@ -1,5 +1,6 @@
 import { AgentStoppedError, AgentToolNotExecutedError } from '../agent-core/agent';
 import { previewResearchImport, previewSelectedImport, type PaperSelection, type ResearchPaper } from '@/shared/ipc/researchApi';
+import { safeResearchSnapshotError } from '@/shared/lib/assistantDebug';
 import { allowLocalAgentPermission, hasLocalAgentPermission, localAgentPermission } from '@/shared/lib/localAgentPermissions';
 
 export type ToolApprovalRequest = { toolCallId: string; toolName: string; input: unknown; paperSelections?: PaperSelection[] };
@@ -38,9 +39,9 @@ export function requestToolApproval(root: string, conversationId: string): Reque
         throw new AgentToolNotExecutedError(undefined, 'TOOL_INVALID_ARGUMENTS');
       }
       try { researchPapers = frozenRequest.paperSelections ? await previewSelectedImport(root, frozenRequest.paperSelections) : await previewResearchImport(root, ids); }
-      catch {
+      catch (error) {
         signal?.throwIfAborted();
-        throw new AgentToolNotExecutedError(undefined, 'TOOL_PREFLIGHT_FAILED');
+        throw new AgentToolNotExecutedError(safeResearchSnapshotError(error), 'TOOL_PREFLIGHT_FAILED');
       }
       signal?.throwIfAborted();
       if (!researchPapers.some(paper => paper.pdf_url?.trim())) {

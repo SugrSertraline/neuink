@@ -1,21 +1,34 @@
-use super::{crossref, providers, Paper};
+use super::{crossref, providers, Paper as LegacyPaper};
+use neuink_domain::paper::SearchHit;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, future::Future, path::Path, time::Duration};
 
 pub async fn read_only(
     root: &Path,
-    search: impl Future<Output = Result<(Vec<Paper>, BTreeMap<String, String>), String>>,
+    search: impl Future<Output = Result<(Vec<SearchHit>, BTreeMap<String, String>), String>>,
 ) -> Result<Value, String> {
     let root = neuink_workspace::validate_workspace_read_only(root).map_err(read_only_error)?;
     let (papers, errors) = search.await?;
     // The workspace may have changed while the network future was suspended.
     neuink_workspace::validate_workspace_read_only(&root).map_err(read_only_error)?;
-    super::remember(&root, &papers)?;
-    let source_errors:BTreeMap<String,super::arxiv_gate::GateError>=errors.iter()
-        .filter_map(|(source,error)|super::arxiv_gate::from_wire(error).map(|gate|(source.clone(),gate))).collect();
-    let errors:BTreeMap<String,String>=errors.into_iter().map(|(source,error)|{
-        let message=source_errors.get(&source).map(|e|e.message()).unwrap_or(error);(source,message)
-    }).collect();
+    let papers: Vec<_> = papers.into_iter().map(LegacyPaper::from).collect();
+    let papers = super::remember_import_candidates(&root, &papers)?;
+    let source_errors: BTreeMap<String, super::arxiv_gate::GateError> = errors
+        .iter()
+        .filter_map(|(source, error)| {
+            super::arxiv_gate::from_wire(error).map(|gate| (source.clone(), gate))
+        })
+        .collect();
+    let errors: BTreeMap<String, String> = errors
+        .into_iter()
+        .map(|(source, error)| {
+            let message = source_errors
+                .get(&source)
+                .map(|e| e.message())
+                .unwrap_or(error);
+            (source, message)
+        })
+        .collect();
     Ok(
         json!({"papers":papers,"errors":errors,"source_errors":source_errors,"retrieved_at":chrono::Utc::now().to_rfc3339(),
         "notice":"这些是检索元数据和摘要，不代表已读全文。只能引用返回的 URL。下载请调用 import_papers 等待用户确认；不得自行编造 PDF 地址。"}),
@@ -47,7 +60,7 @@ pub async fn search(
     query: &str,
     count: usize,
     source: &str,
-) -> Result<(Vec<Paper>, BTreeMap<String, String>), String> {
+) -> Result<(Vec<SearchHit>, BTreeMap<String, String>), String> {
     if !["all", "arxiv", "crossref", "openalex"].contains(&source) {
         return Err("不支持的论文来源".into());
     }
@@ -89,8 +102,8 @@ pub async fn search(
 fn merge<const N: usize>(
     count: usize,
     source: &str,
-    results: [(&str, Result<Vec<Paper>, String>); N],
-) -> Result<(Vec<Paper>, BTreeMap<String, String>), String> {
+    results: [(&str, Result<Vec<SearchHit>, String>); N],
+) -> Result<(Vec<SearchHit>, BTreeMap<String, String>), String> {
     let mut errors = BTreeMap::new();
     let mut sources = Vec::new();
     for (name, result) in results {
@@ -105,7 +118,12 @@ fn merge<const N: usize>(
         || errors.contains_key(source)
     {
         // Keep the exact typed host failure for single-source failures and all-source failures.
-        if let Some(error)=errors.get("arxiv").and_then(|v|super::arxiv_gate::from_wire(v)) {return Err(error.wire());}
+        if let Some(error) = errors
+            .get("arxiv")
+            .and_then(|v| super::arxiv_gate::from_wire(v))
+        {
+            return Err(error.wire());
+        }
         return Err(format!(
             "论文检索服务不可用：{}",
             errors
@@ -115,14 +133,21 @@ fn merge<const N: usize>(
                 .join("；")
         ));
     }
-    let mut papers: Vec<Paper> = Vec::new();
+    let mut papers: Vec<SearchHit> = Vec::new();
     for index in 0..count {
         for rows in &sources {
             if let Some(p) = rows.get(index) {
                 if papers.len() < count
                     && !papers.iter().any(|old| {
-                        old.id == p.id
-                            || (!p.doi.is_empty() && old.doi.eq_ignore_ascii_case(&p.doi))
+                        old.paper.id == p.paper.id
+                            || p.paper.doi.as_ref().is_some_and(|doi| {
+                                !doi.is_empty()
+                                    && old
+                                        .paper
+                                        .doi
+                                        .as_ref()
+                                        .is_some_and(|old| old.eq_ignore_ascii_case(doi))
+                            })
                     })
                 {
                     papers.push(p.clone());
@@ -136,18 +161,22 @@ fn merge<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn paper(id: &str, doi: &str) -> Paper {
-        Paper {
-            id: id.into(),
-            doi: doi.into(),
-            title: id.into(),
-            authors: vec![],
-            year: String::new(),
-            abstract_text: String::new(),
-            url: "https://example.org".into(),
-            pdf_url: None,
-            provider: "test".into(),
+    fn paper(id: &str, doi: &str) -> SearchHit {
+        SearchHit {
+            paper: neuink_domain::paper::Paper {
+                id: id.into(),
+                doi: Some(doi.into()),
+                title: id.into(),
+                authors: vec![],
+                year: None,
+                abstract_text: None,
+                url: "https://example.org".into(),
+                pdf_url: None,
+                provider: "test".into(),
+                arxiv: None,
+            },
             evidence_level: "metadata".into(),
+            rank: None,
         }
     }
     #[test]
@@ -191,7 +220,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(papers.len(), 2);
-        assert_eq!(papers[0].id, "a");
-        assert_eq!(papers[1].id, "b");
+        assert_eq!(papers[0].paper.id, "a");
+        assert_eq!(papers[1].paper.id, "b");
     }
 }

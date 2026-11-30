@@ -44,6 +44,7 @@ fn download_probe_authorization_boundaries() {
         .map(|p| route::PaperSelection {
             paper_id: p.id.clone(),
             cache_source: route::PaperCacheSource::ArxivSearch,
+            snapshot_id: None,
         })
         .collect();
     let preview = |items: Vec<route::PaperSelection>| {
@@ -60,7 +61,8 @@ fn download_probe_authorization_boundaries() {
     assert!(
         preview(vec![route::PaperSelection {
             paper_id: "missing-probe-id".into(),
-            cache_source: route::PaperCacheSource::ArxivSearch
+            cache_source: route::PaperCacheSource::ArxivSearch,
+            snapshot_id: None,
         }])
         .is_err()
     );
@@ -94,7 +96,8 @@ fn download_probe_authorization_boundaries() {
                 root: root.clone(),
                 selections: vec![route::PaperSelection {
                     paper_id: papers[0].id.clone(),
-                    cache_source: route::PaperCacheSource::Research
+                    cache_source: route::PaperCacheSource::Research,
+                    snapshot_id: None,
                 }]
             },
             &id

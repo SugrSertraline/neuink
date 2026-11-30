@@ -4,12 +4,13 @@ pub mod schema;
 
 use chrono::{DateTime, Datelike, Days, Timelike, Utc};
 pub use ids::{normalize_id, ArxivId};
+pub(in crate::commands) use ids::split_version;
 use request::*;
 pub use request::{QueryError, SortBy, SortOrder};
 use serde::Serialize;
 use serde_json::Value;
 
-const API_URL: &str = "https://export.arxiv.org/api/query";
+pub(super) const API_URL: &str = "https://export.arxiv.org/api/query";
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct DateFilter {

@@ -125,7 +125,9 @@ async fn search(root: &PathBuf, query: &str, key: Option<&str>) -> Result<serde_
         paper_search::bounded(free_web::search(query)).await
     });
     let paper_value = match papers {
-        Ok((papers, errors)) => { remember(root, &papers)?;
+        Ok((papers, errors)) => {
+            let papers: Vec<_> = papers.into_iter().map(neuink_domain::recommendations::LegacyPaper::from).collect();
+            remember(root, &papers)?;
             let source_errors:std::collections::BTreeMap<_,_>=errors.iter().filter_map(|(source,message)|
                 crate::commands::research::arxiv_gate::from_wire(message).map(|error|(source.clone(),error))).collect();
             let errors:std::collections::BTreeMap<_,_>=errors.into_iter().map(|(source,message)|{

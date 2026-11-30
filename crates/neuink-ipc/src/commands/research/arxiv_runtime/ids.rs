@@ -3,6 +3,7 @@ use crate::commands::research::{
     arxiv_http::Transport,
     arxiv_query::{normalize_id, ArxivId, PreparedQuery},
 };
+use neuink_domain::paper::SearchHit;
 use std::collections::HashSet;
 
 pub async fn run(
@@ -40,10 +41,7 @@ pub async fn run(
             if actual.version.is_none() {
                 return Err(Failure::new("invalid_identity"));
             }
-            let Some(index) = batch.iter().position(|requested| {
-                requested.id == actual.id
-                    || (requested.version.is_none() && requested.base_id == actual.base_id)
-            }) else {
+            let Some(index) = batch.iter().position(|requested| requested.matches_returned(&actual)) else {
                 return Err(Failure::new("unexpected_id_or_version"));
             };
             if matches[index].is_some() || !returned.insert(actual.id) {
@@ -54,7 +52,11 @@ pub async fn run(
         for (requested, paper) in batch.iter().zip(matches) {
             if let Some(paper) = paper {
                 if accepted.insert(paper.id.clone()) {
-                    output.papers.push(paper);
+                    output.papers.push(SearchHit {
+                        paper,
+                        evidence_level: "abstract".into(),
+                        rank: None,
+                    });
                 }
             } else {
                 output.missing_ids.push(requested.id.clone());

@@ -44,6 +44,27 @@ fn feed(count: usize) -> String {
 }
 
 #[test]
+fn legacy_import_preview_does_not_initialize_or_repair_the_workspace() {
+    let temp = tempfile::tempdir().unwrap();
+    let selection = || Selection {
+        root: temp.path().to_path_buf(),
+        paper_ids: vec!["arxiv:2401.00001v2".into()],
+    };
+    assert!(preview_research_import(selection()).is_err());
+    assert!(snapshot(temp.path()).is_empty());
+
+    neuink_workspace::Workspace::create(temp.path()).unwrap();
+    fs::remove_dir(temp.path().join("conversations")).unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let hit = providers::parse_arxiv(&feed(1)).unwrap().remove(0);
+    let paper = super::Paper::from(hit);
+    remember(&root, std::slice::from_ref(&paper)).unwrap();
+    let before = snapshot(temp.path());
+    assert_eq!(preview_research_import(selection()).unwrap(), vec![paper]);
+    assert_eq!(snapshot(temp.path()), before);
+}
+
+#[test]
 fn step1_parser_count_metadata_and_roundtrip() {
     for count in [0, 1, 20, 21, 30, 31, 100, 1000] {
         let xml = feed(count);
@@ -277,31 +298,21 @@ fn step1_cache_capacity_is_still_a_separate_limit() {
     let root = temp.path().canonicalize().unwrap();
     let before = snapshot(temp.path());
     let papers = arxiv_feed::parse_arxiv(&feed(513)).unwrap();
-    arxiv_cache::remember(&root, &papers).unwrap();
-    let old = arxiv_cache::selected(&Selection {
-        root: root.clone(),
-        paper_ids: vec![papers[0].id.clone()],
-    });
-    let newest = arxiv_cache::selected(&Selection {
-        root: root.clone(),
-        paper_ids: vec![papers[512].id.clone()],
-    })
-    .unwrap();
-    assert!(old.is_err());
-    assert_eq!(newest, vec![papers[512].clone()]);
-    assert_eq!(
-        arxiv_cache::cache()
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| p.root == root)
-            .count(),
-        512
+    let cache = candidate_cache::Cache::default();
+    let snapshots = candidate_cache::remember(&cache, &root, &papers).unwrap();
+    let select = |index: usize| candidate_cache::select_one(
+        &cache, &root, &papers[index].id, Some(&snapshots[index]), |paper| &paper.id,
     );
+    let old = select(0);
+    let newest = select(512).unwrap();
+    let count = cache.lock().unwrap().len();
+    assert!(old.is_err());
+    assert_eq!(newest, papers[512]);
+    assert_eq!(count, 512);
     assert_eq!(snapshot(temp.path()), before);
     observe(
         "T-STEP1-CACHE-CAPACITY",
-        json!({"parsed_count":papers.len(),"cached_count":512,
-        "oldest_select_error":old.err(),"newest_select_id":newest[0].id,"workspace_unchanged":true}),
+        json!({"parsed_count":papers.len(),"cached_count":count,
+        "oldest_select_error":old.err(),"newest_select_id":newest.id,"workspace_unchanged":true}),
     );
 }

@@ -77,6 +77,9 @@ fn atom_metadata_root_and_error_entry() {
     );
     for bad in [
         "<html/>",
+        "<feed xmlns=\"urn:other\"/>",
+        "<other:feed xmlns:other=\"urn:other\"/>",
+        "<atom:feed/>",
         "garbage",
         "<feed><entry></feed>",
         "<feed/><html/>",
@@ -137,7 +140,7 @@ async fn pagination_advances_raw_offset_and_deduplicates_stably() {
         result
             .papers
             .iter()
-            .map(|p| p.arxiv.rank.unwrap())
+            .map(|p| p.rank.unwrap())
             .collect::<Vec<_>>(),
         [1, 2, 4, 5]
     );
@@ -212,6 +215,20 @@ async fn changing_total_and_ten_page_guard_are_disclosed() {
         .unwrap();
     assert!(result.warnings.contains(&"upstream_total_changed".into()));
     observe("changed_total", &result);
+
+    let result = execute(
+        &query(1, 2),
+        &Mock::new(vec![
+            reply(200, xml(0, 2, 1, &["2401.00001v1"])),
+            reply(200, xml(1, 1, 1, &[])),
+        ]),
+        &Cancellation::default(),
+    ).await.unwrap();
+    assert_eq!(result.status, "ok");
+    assert_eq!(result.next_start, Some(1));
+    assert_eq!(result.has_more, Some(false));
+    assert!(result.warnings.contains(&"upstream_total_changed".into()));
+
     let responses = (0..10)
         .map(|i| reply(200, xml(i, 20, 1, &[&format!("2401.{:05}v1", i + 1)])))
         .collect();
