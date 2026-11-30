@@ -1,5 +1,7 @@
 //! Interest extraction, deduplication and deterministic recommendation ranking.
 use super::*;
+use crate::commands::research::arxiv_query::split_version;
+use neuink_domain::paper::RecommendationItem;
 fn management_tag(value: &str) -> bool {
     value.trim().chars().all(|c| c.is_numeric())
         || [
@@ -78,29 +80,36 @@ pub(super) fn base_id(id: &str) -> String {
         value = value.trim_start_matches(prefix);
     }
     let value = value.trim_end_matches(".pdf");
-    value
-        .rsplit_once('v')
-        .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
-        .map(|(base, _)| base)
-        .unwrap_or(value)
-        .to_lowercase()
+    split_version(value).0.to_lowercase()
 }
+
+fn published(paper: &Paper) -> Option<&str> {
+    paper.arxiv.as_ref()?.published.as_deref()
+}
+
 pub(super) fn rank(
-    candidates: Vec<RecommendedPaper>,
+    candidates: Vec<Paper>,
     interests: &[String],
     history: &Recommendations,
     entries: &[EntryMeta],
     date: &str,
-) -> Vec<RecommendedPaper> {
+) -> Vec<RecommendationItem> {
     let mut seen = BTreeSet::new();
     let mut scored = Vec::new();
-    for mut p in candidates {
-        let id = base_id(&p.paper.id);
+    for paper in candidates {
+        let arxiv = paper.arxiv.as_ref();
+        let id = arxiv
+            .and_then(|metadata| metadata.base_id.as_deref())
+            .map(str::to_lowercase)
+            .unwrap_or_else(|| base_id(&paper.id));
+        let categories = arxiv
+            .and_then(|metadata| metadata.categories.as_deref())
+            .unwrap_or_default();
         let text = format!(
             "{} {} {}",
-            p.paper.title,
-            p.paper.abstract_text,
-            p.categories.join(" ")
+            paper.title,
+            paper.abstract_text.as_deref().unwrap_or_default(),
+            categories.join(" ")
         )
         .to_lowercase();
         if !seen.insert(id.clone())
@@ -112,22 +121,25 @@ pub(super) fn rank(
             continue;
         }
         if entries.iter().any(|entry| {
-            entry.title.eq_ignore_ascii_case(&p.paper.title)
+            entry.title.eq_ignore_ascii_case(&paper.title)
                 || entry.fields.iter().any(|(key, value)| {
-                    (key == "doi"
-                        && !p.paper.doi.is_empty()
-                        && value
-                            .trim_start_matches("https://doi.org/")
-                            .eq_ignore_ascii_case(&p.paper.doi))
-                        || ([
-                            "url",
-                            "source_url",
-                            "pdf_source_url",
-                            "arxiv_id",
-                            "research_id",
-                        ]
-                        .contains(&key.as_str())
-                            && base_id(value) == id)
+                    if key == "doi" {
+                        return paper.doi.as_deref().is_some_and(|doi| {
+                            !doi.is_empty()
+                                && value
+                                    .trim_start_matches("https://doi.org/")
+                                    .eq_ignore_ascii_case(doi)
+                        });
+                    }
+                    [
+                        "url",
+                        "source_url",
+                        "pdf_source_url",
+                        "arxiv_id",
+                        "research_id",
+                    ]
+                    .contains(&key.as_str())
+                        && base_id(value) == id
                 })
         }) {
             continue;
@@ -146,18 +158,18 @@ pub(super) fn rank(
         {
             continue;
         }
-        p.matched_interests = interests
+        let matched_interests: Vec<_> = interests
             .iter()
             .filter(|topic| query::matches(&text, topic))
             .cloned()
             .collect();
-        if p.matched_interests.is_empty() {
+        if matched_interests.is_empty() {
             continue;
         }
-        p.reasons = vec![
+        let reasons = vec![
             format!(
                 "与近期阅读标签「{}」相关",
-                p.matched_interests
+                matched_interests
                     .iter()
                     .take(3)
                     .cloned()
@@ -166,13 +178,17 @@ pub(super) fn rank(
             ),
             "基于 arXiv 标题、摘要与分类匹配；未验证全文".into(),
         ];
-        scored.push(p);
+        scored.push(RecommendationItem {
+            paper,
+            reasons,
+            matched_interests,
+        });
     }
     scored.sort_by(|a, b| {
         b.matched_interests
             .len()
             .cmp(&a.matched_interests.len())
-            .then(b.published.cmp(&a.published))
+            .then_with(|| published(&b.paper).cmp(&published(&a.paper)))
     });
     let mut counts = BTreeMap::new();
     let mut result = Vec::new();

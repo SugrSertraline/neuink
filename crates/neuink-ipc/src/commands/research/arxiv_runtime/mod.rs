@@ -3,6 +3,7 @@ mod boundary_tests;
 #[cfg(test)]
 mod execution_tests;
 mod fetch;
+pub(super) use fetch::body as fetch_feed;
 mod ids;
 #[cfg(test)]
 mod live_tests;
@@ -13,9 +14,10 @@ mod tests;
 use super::{
     arxiv_http::Transport,
     arxiv_query::{self, PreparedQuery},
-    arxiv_paper::ArxivPaper as Paper,
+    arxiv_paper::ArxivPaper,
 };
-use serde::Serialize;
+use neuink_domain::paper::SearchHit;
+use serde::{Serialize, Serializer};
 use std::{path::Path, time::Duration};
 
 #[derive(Clone)]
@@ -71,7 +73,8 @@ impl Failure {
 pub struct Outcome {
     pub schema_version: u32,
     pub status: &'static str,
-    pub papers: Vec<Paper>,
+    #[serde(serialize_with = "serialize_legacy_papers")]
+    pub papers: Vec<SearchHit>,
     pub returned_count: usize,
     pub errors: Vec<Failure>,
     pub warnings: Vec<String>,
@@ -86,6 +89,12 @@ pub struct Outcome {
     pub transport_calls: u32,
     pub retrieved_at: String,
     pub notice: &'static str,
+}
+
+fn serialize_legacy_papers<S: Serializer>(hits: &[SearchHit], serializer: S) -> Result<S::Ok, S::Error> {
+    let papers = hits.iter().map(|hit| super::candidate_cache::wire_paper(&ArxivPaper::from(hit)))
+        .collect::<Result<Vec<_>, _>>().map_err(serde::ser::Error::custom)?;
+    papers.serialize(serializer)
 }
 impl Outcome {
     fn new(query: &PreparedQuery) -> Self {
@@ -126,6 +135,15 @@ pub async fn execute(
     transport: &impl Transport,
     cancel: &Cancellation,
 ) -> Result<Outcome, Failure> {
+    execute_with_budget(query, transport, cancel, Duration::from_secs(180)).await
+}
+
+pub(in crate::commands) async fn execute_with_budget(
+    query: &PreparedQuery,
+    transport: &impl Transport,
+    cancel: &Cancellation,
+    budget: Duration,
+) -> Result<Outcome, Failure> {
     let mut output = Outcome::new(query);
     let work = async {
         match query {
@@ -136,7 +154,7 @@ pub async fn execute(
     let result = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err(Failure::new("cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(180), work) => {
+        result = tokio::time::timeout(budget, work) => {
             result.unwrap_or_else(|_| Err(Failure::new("total_timeout")))
         }
     };
@@ -176,6 +194,7 @@ pub async fn read_only(
     if cancel.is_cancelled() {
         return Err(Failure::new("cancelled"));
     }
-    super::arxiv_cache::remember(&canonical, &result.papers).map_err(|_| Failure::new("cache_unavailable"))?;
+    let papers: Vec<_> = result.papers.iter().map(ArxivPaper::from).collect();
+    super::arxiv_cache::remember(&canonical, &papers).map_err(|_| Failure::new("cache_unavailable"))?;
     Ok(result)
 }

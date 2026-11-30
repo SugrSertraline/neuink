@@ -8,6 +8,12 @@ pub struct ArxivId {
     pub version: Option<u32>,
 }
 
+impl ArxivId {
+    pub(in crate::commands::research) fn matches_returned(&self, actual: &Self) -> bool {
+        self.id == actual.id || (self.version.is_none() && self.base_id == actual.base_id)
+    }
+}
+
 pub fn normalize_id(input: &str) -> Result<ArxivId, QueryError> {
     text(input, MAX_ID_INPUT_CHARS, "ids")?;
     let input = input.trim();
@@ -35,18 +41,15 @@ pub fn normalize_id(input: &str) -> Result<ArxivId, QueryError> {
     } else {
         input.strip_prefix("arxiv:").unwrap_or(input).to_string()
     };
-    // A legacy archive (for example solv-int) can contain v without a version suffix.
-    let suffix = value
-        .rsplit_once('v')
-        .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()));
-    let (base, version) = if let Some((base, suffix)) = suffix {
+    let (base, suffix) = split_version(&value);
+    let version = if let Some(suffix) = suffix {
         if suffix.starts_with('0') {
             return Err(invalid_id());
         }
         let version = suffix.parse::<u32>().map_err(|_| invalid_id())?;
-        (base, Some(version))
+        Some(version)
     } else {
-        (value.as_str(), None)
+        None
     };
     let valid = if let Some((archive, serial)) = base.split_once('/') {
         archive.len() <= 64
@@ -67,6 +70,13 @@ pub fn normalize_id(input: &str) -> Result<ArxivId, QueryError> {
         id: value,
         version,
     })
+}
+
+pub(in crate::commands) fn split_version(id: &str) -> (&str, Option<&str>) {
+    // A legacy archive (for example solv-int) can contain v without a version suffix.
+    id.rsplit_once('v')
+        .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
+        .map_or((id, None), |(base, version)| (base, Some(version)))
 }
 
 fn digits(value: &str, min: usize, max: usize) -> bool {

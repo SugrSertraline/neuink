@@ -164,3 +164,73 @@ async fn missing_recent_tags_does_not_fetch_or_mark_today_completed() {
     assert!(result.unwrap_err().starts_with("暂无近期阅读标签"));
     assert!(workspace.read_recommendations().unwrap().batches.is_empty());
 }
+
+#[tokio::test]
+async fn historical_recommendation_keeps_metadata_feedback_and_importable_version() {
+    let (dir, workspace, date) = workspace();
+    let mut paper = super::tests::paper("2601.00001v2", "diffusion");
+    let metadata = paper.arxiv.as_mut().unwrap();
+    metadata.base_id = Some("2601.00001".into());
+    metadata.primary_category = Some("cs.LG".into());
+    metadata.comment = Some("Author comment".into());
+    metadata.journal_ref = Some("Journal reference".into());
+    paper.pdf_url = Some("https://arxiv.org/pdf/2601.00001v2".into());
+    let id = paper.id.clone();
+    generate_with(&workspace, &date, false, |_| async { Ok(vec![paper]) })
+        .await
+        .unwrap();
+
+    // Keep the selected batch outside the recent seven normally inserted into the import cache.
+    let historical_date = "2026-01-01";
+    workspace
+        .update_recommendations(|state| {
+            state.batches[0].date = historical_date.into();
+            for day in 2..=8 {
+                let mut batch = state.batches[0].clone();
+                batch.date = format!("2026-01-{day:02}");
+                batch.papers.clear();
+                state.batches.push(batch);
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let root = dir.path().to_path_buf();
+    daily_recommendations(Request {
+        root: root.clone(),
+        action: Action::Feedback {
+            id: id.clone(),
+            ignored: true,
+            saved: true,
+        },
+    })
+    .await
+    .unwrap();
+    let selection = || crate::commands::research::Selection {
+        root: root.clone(),
+        paper_ids: vec![id.clone()],
+    };
+    assert!(crate::commands::research::preview_research_import(selection()).is_err());
+    let state = daily_recommendations(Request {
+        root: root.clone(),
+        action: Action::Read {
+            date: Some(historical_date.into()),
+        },
+    })
+    .await
+    .unwrap();
+    assert_eq!(state.version, 1);
+    assert_eq!(state.batches[0].papers[0].categories, vec!["cs.LG"]);
+    let metadata = state.batches[0].papers[0].arxiv.as_ref().unwrap();
+    assert_eq!(metadata.base_id.as_deref(), Some("2601.00001"));
+    assert_eq!(metadata.primary_category.as_deref(), Some("cs.LG"));
+    assert_eq!(metadata.comment.as_deref(), Some("Author comment"));
+    assert_eq!(metadata.journal_ref.as_deref(), Some("Journal reference"));
+    assert!(state.feedback[0].ignored && state.feedback[0].saved);
+    let preview = crate::commands::research::preview_research_import(selection()).unwrap();
+    assert_eq!(preview[0].id, id);
+    assert_eq!(
+        preview[0].pdf_url.as_deref(),
+        Some("https://arxiv.org/pdf/2601.00001v2")
+    );
+}

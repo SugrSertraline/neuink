@@ -3,6 +3,7 @@ use crate::commands::research::{
     arxiv_http::Transport,
     arxiv_query::{normalize_id, PreparedQuery, SearchPlan},
 };
+use neuink_domain::paper::SearchHit;
 use std::collections::HashSet;
 
 pub async fn run(
@@ -38,6 +39,8 @@ pub async fn run(
             || raw > size
             || (raw > 0 && start.saturating_add(raw) > total)
             || (raw == 0 && start < total)
+            // A continuation must account for the positions already accepted in this search.
+            || (output.next_start.is_some() && total < start)
         {
             return Err(Failure::new("pagination_metadata_invalid"));
         }
@@ -53,10 +56,13 @@ pub async fn run(
         }
         output.total_results = Some(total);
         let before = output.papers.len();
-        for (index, mut paper) in page.papers.drain(..).enumerate() {
+        for (index, paper) in page.papers.drain(..).enumerate() {
             if seen.insert(paper.id.clone()) {
-                paper.arxiv.rank = Some(start + index as u64 + 1);
-                output.papers.push(paper);
+                output.papers.push(SearchHit {
+                    paper,
+                    evidence_level: "abstract".into(),
+                    rank: Some(start + index as u64 + 1),
+                });
             } else if !output.warnings.iter().any(|w| w == "duplicate_entries") {
                 output.warnings.push("duplicate_entries".into());
             }

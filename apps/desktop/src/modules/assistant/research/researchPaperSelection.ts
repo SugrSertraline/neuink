@@ -48,7 +48,8 @@ export function resolvePaperSelections(events: readonly AssistantToolTraceEvent[
   return ids.map(paperId => {
     const record = records.get(paperId);
     if (!record?.cacheSource) throw new Error('无法确定论文检索来源，请重新检索后确认');
-    return { paperId, cacheSource: record.cacheSource };
+    return { paperId, cacheSource: record.cacheSource,
+      ...(record.paper.snapshot_id ? { snapshotId: record.paper.snapshot_id } : {}) };
   });
 }
 

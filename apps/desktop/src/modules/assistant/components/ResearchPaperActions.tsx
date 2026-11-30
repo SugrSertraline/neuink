@@ -26,6 +26,11 @@ type State = { phase: 'preview' | 'confirm' | 'importing' | 'done' | 'error'; pa
 type Actions = { root: string; states: Record<string, State>; prepare: (paper: ResearchPaper, source: PaperCacheSource) => void; confirm: (id: string) => void; cancel: (id: string) => void;
   findLocal: (paper: ResearchPaper) => LocalPaperMatch | null; libraryStatus: 'loading' | 'ready' | 'error'; openEntry?: (id: string) => void };
 const Context = createContext<Actions | null>(null);
+const operationKeyFor = (root: string | null | undefined, source: PaperCacheSource | null, paper: ResearchPaper) =>
+  JSON.stringify([root, source, paper.id, paper.snapshot_id]);
+const selectionFor = (paper: ResearchPaper, cacheSource: PaperCacheSource) => ({
+  paperId: paper.id, cacheSource, ...(paper.snapshot_id ? { snapshotId: paper.snapshot_id } : {}),
+});
 const EMPTY_ENTRIES: PaperLibraryEntry[] = [];
 
 /** Workspace-scoped state is shared by chat and read-only tabs, including in-flight/finished imports. */
@@ -60,7 +65,7 @@ export function ResearchPaperActionsProvider({ root, children, entries = EMPTY_E
   }, [entries, libraryStatus, states]);
   const prepare = async (candidate: ResearchPaper, cacheSource: PaperCacheSource) => {
     const paperId = candidate.id;
-    const id = JSON.stringify([root, cacheSource, paperId]);
+    const id = operationKeyFor(root, cacheSource, candidate);
     const lockId = JSON.stringify([root, paperId]);
     if (!root || catalog.current.libraryStatus !== 'ready' || catalog.current.findLocal(candidate) || locks.current.has(lockId) || current.current[id]?.phase === 'done') return;
     if (locks.current.size >= 8) {
@@ -71,15 +76,15 @@ export function ResearchPaperActionsProvider({ root, children, entries = EMPTY_E
     let autoConfirm = false;
     locks.current.add(lockId); update(id, { phase: 'preview', cacheSource });
     try {
-      const papers = cacheSource === 'research' ? await previewResearchImport(root, [paperId])
-        : await previewSelectedImport(root, [{ paperId, cacheSource }]);
+      const papers = cacheSource === 'research' && !candidate.snapshot_id ? await previewResearchImport(root, [paperId])
+        : await previewSelectedImport(root, [selectionFor(candidate, cacheSource)]);
       if (!alive.current) return;
       const paper = papers.find(item => item.id === paperId);
       if (catalog.current.libraryStatus !== 'ready') throw new Error('本地状态暂不可用，请稍后重试。');
       if (!paper) throw new Error('检索结果已过期，请重新检索后添加。');
       if (catalog.current.findLocal(paper)) { update(id); return; }
       if (!paper.pdf_url?.trim()) throw new Error('该论文没有可下载的公开 PDF，请打开原文查看。');
-      update(id, { phase: 'confirm', paper, cacheSource });
+      update(id, { phase: 'confirm', paper: { ...paper, snapshot_id: candidate.snapshot_id }, cacheSource });
       autoConfirm = !requiresConfirmation;
     } catch (error) { update(id, { phase: 'error', cacheSource, message: String(error) }); }
     finally { locks.current.delete(lockId); }
@@ -92,7 +97,8 @@ export function ResearchPaperActionsProvider({ root, children, entries = EMPTY_E
     if (!root || catalog.current.libraryStatus !== 'ready' || locks.current.has(lockId) || state?.phase !== 'confirm' || !state.paper || !state.cacheSource) return;
     const paper = state.paper;
     const cacheSource = state.cacheSource;
-    const selections = [{ paperId: paper.id, cacheSource }];
+    const selections = [selectionFor(paper, cacheSource)];
+    const legacy = cacheSource === 'research' && !paper.snapshot_id;
     if (catalog.current.findLocal(paper)) { update(id); return; }
     locks.current.add(lockId); update(id, { phase: 'importing', paper, cacheSource });
     const controller = new AbortController();
@@ -104,10 +110,10 @@ export function ResearchPaperActionsProvider({ root, children, entries = EMPTY_E
       noteProposalsByMessageId: {}, toolEventsByMessageId: {} });
     try {
       controller.signal.throwIfAborted();
-      if (cacheSource === 'research') await approveResearchImport(root, [paper.id], [paper], callId);
+      if (legacy) await approveResearchImport(root, [paper.id], [paper], callId);
       else await approveSelectedImport(root, selections, [paper], callId);
       controller.signal.throwIfAborted();
-      rememberResearchConsent(root, callId, callId, cacheSource === 'research' ? undefined : selections);
+      rememberResearchConsent(root, callId, callId, legacy ? undefined : selections);
       const output = await runResearchTool('import_papers', { root, paper_ids: [paper.id] }, controller.signal, callId) as {
         results?: Array<{ id: string; status: string; entry_id?: string; error?: string }>;
       };
@@ -145,7 +151,7 @@ export function ResearchPaperAction({ paper, cacheSource = 'research', children,
   const [preferenceError, setPreferenceError] = useState('');
   const actions = useContext(Context);
   // Provider is workspace scoped; include the source so two previews never overwrite each other.
-  const operationKey = JSON.stringify([actions?.root, cacheSource, paper.id]);
+  const operationKey = operationKeyFor(actions?.root, cacheSource, paper);
   const state = operationKey ? actions?.states[operationKey] : undefined;
   const local = actions?.libraryStatus === 'ready' ? actions.findLocal(paper) : null;
   const card = variant === 'card';

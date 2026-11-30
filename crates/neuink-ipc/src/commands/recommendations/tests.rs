@@ -1,6 +1,9 @@
 use super::ranking::base_id;
 use super::*;
-use neuink_domain::recommendations::Paper;
+use neuink_domain::{
+    paper::{ArxivMetadata, RecommendationItem},
+    recommendations::RecommendedPaper,
+};
 
 #[test]
 fn changed_interests_can_refresh_and_failed_fetches_have_short_retry_delay() {
@@ -12,7 +15,7 @@ fn changed_interests_can_refresh_and_failed_fetches_have_short_retry_delay() {
         generated_at: now.to_rfc3339(),
         interest_key: "old".into(),
         interests: vec![],
-        papers: vec![paper("2601.00001", "diffusion")],
+        papers: vec![saved_paper("2601.00001", "diffusion")],
     });
     assert!(refresh_delay(&history, "old", now, "2026-10-23").is_some());
     assert!(
@@ -132,9 +135,7 @@ async fn real_daily_recommendations_cache_and_feedback() {
             Ok(())
         })
         .unwrap();
-    let cache =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/recommendation-test-cache");
-    let result = generate(&workspace, &date, false, &cache).await.unwrap();
+    let result = generate(&workspace, &date, false).await.unwrap();
     let batch = result.batches.last().unwrap();
     assert_eq!(batch.date, date);
     assert!(
@@ -149,7 +150,7 @@ async fn real_daily_recommendations_cache_and_feedback() {
             paper.paper.id, paper.paper.title, paper.matched_interests
         );
     }
-    let cached = generate(&workspace, &date, false, &cache).await.unwrap();
+    let cached = generate(&workspace, &date, false).await.unwrap();
     assert_eq!(
         cached.batches.last().unwrap().generated_at,
         batch.generated_at
@@ -163,25 +164,32 @@ async fn real_daily_recommendations_cache_and_feedback() {
         batch.papers.len()
     );
 }
-pub(super) fn paper(id: &str, topic: &str) -> RecommendedPaper {
-    RecommendedPaper {
-        paper: Paper {
-            id: format!("arxiv:{id}"),
-            title: format!("{topic} research {id}"),
-            authors: vec![],
-            year: "2026".into(),
-            abstract_text: topic.into(),
-            doi: String::new(),
-            url: format!("https://arxiv.org/abs/{id}"),
-            pdf_url: None,
-            provider: "arxiv".into(),
-            evidence_level: "abstract".into(),
-        },
-        published: "2026-10-20T00:00:00Z".into(),
-        updated: "2026-10-22T00:00:00Z".into(),
-        categories: vec!["cs.LG".into()],
-        matched_interests: vec![],
+fn saved_paper(id: &str, topic: &str) -> RecommendedPaper {
+    RecommendationItem {
+        paper: paper(id, topic),
         reasons: vec![],
+        matched_interests: vec![],
+    }
+    .into()
+}
+
+pub(super) fn paper(id: &str, topic: &str) -> Paper {
+    Paper {
+        id: format!("arxiv:{id}"),
+        title: format!("{topic} research {id}"),
+        authors: vec![],
+        year: Some("2026".into()),
+        abstract_text: Some(topic.into()),
+        doi: None,
+        url: format!("https://arxiv.org/abs/{id}"),
+        pdf_url: None,
+        provider: "arxiv".into(),
+        arxiv: Some(ArxivMetadata {
+            published: Some("2026-10-20T00:00:00Z".into()),
+            updated: Some("2026-10-22T00:00:00Z".into()),
+            categories: Some(vec!["cs.LG".into()]),
+            ..Default::default()
+        }),
     }
 }
 #[test]
@@ -219,7 +227,7 @@ fn deduplicates_versions_imported_urls_feedback_and_recent_batches() {
         generated_at: String::new(),
         interest_key: String::new(),
         interests: vec![],
-        papers: vec![paper("2601.00003v1", "diffusion")],
+        papers: vec![saved_paper("2601.00003v1", "diffusion")],
     });
     let mut entry = EntryMeta::new("Existing").unwrap();
     entry.fields.insert(
@@ -252,7 +260,7 @@ fn calendar_window_expires_old_recommendations() {
         generated_at: String::new(),
         interest_key: String::new(),
         interests: vec![],
-        papers: vec![paper("2601.00001", "diffusion")],
+        papers: vec![saved_paper("2601.00001", "diffusion")],
     });
     assert_eq!(
         rank(

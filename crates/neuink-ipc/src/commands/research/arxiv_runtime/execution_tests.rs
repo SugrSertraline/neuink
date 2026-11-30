@@ -25,7 +25,7 @@ async fn ids_preserve_order_versions_missing_and_same_base_batches() {
         result
             .papers
             .iter()
-            .map(|p| p.id.as_str())
+            .map(|p| p.paper.id.as_str())
             .collect::<Vec<_>>(),
         [
             "arxiv:2401.00001v2",
@@ -35,7 +35,7 @@ async fn ids_preserve_order_versions_missing_and_same_base_batches() {
     );
     assert_eq!(result.missing_ids, ["2401.00003"]);
     assert!(result.unresolved_ids.is_empty());
-    assert!(result.papers.iter().all(|p| p.arxiv.rank.is_none()));
+    assert!(result.papers.iter().all(|p| p.rank.is_none()));
     assert_eq!(mock.urls.lock().unwrap().len(), 2);
     observe("ids_order_versions_missing", &result);
 }

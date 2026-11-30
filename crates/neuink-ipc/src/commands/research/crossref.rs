@@ -1,7 +1,8 @@
-use super::{free_web::plain, network, providers::short, Paper};
+use super::{free_web::plain, network, providers::short};
+use neuink_domain::paper::{Paper, SearchHit};
 use serde_json::Value;
 
-pub async fn search(query: &str, count: usize) -> Result<Vec<Paper>, String> {
+pub async fn search(query: &str, count: usize) -> Result<Vec<SearchHit>, String> {
     let mut url = network::public_url("https://api.crossref.org/works")?;
     url.query_pairs_mut()
         .append_pair("query", query)
@@ -10,7 +11,7 @@ pub async fn search(query: &str, count: usize) -> Result<Vec<Paper>, String> {
     parse(&serde_json::from_slice(&bytes).map_err(|_| "Crossref 响应格式无效")?)
 }
 
-fn parse(value: &Value) -> Result<Vec<Paper>, String> {
+fn parse(value: &Value) -> Result<Vec<SearchHit>, String> {
     let rows = value["message"]["items"]
         .as_array()
         .ok_or("Crossref 缺少结果列表")?;
@@ -38,10 +39,10 @@ fn parse(value: &Value) -> Result<Vec<Paper>, String> {
             let mut url = network::public_url("https://doi.org/").ok()?;
             // set_path encodes '?' and '#' instead of treating DOI suffixes as URL components.
             url.set_path(doi);
-            Some(Paper {
+            let paper = Paper {
                 id: format!("crossref:{}", doi.to_ascii_lowercase()),
                 title: short(title, 2000),
-                doi: doi.into(),
+                doi: Some(doi.into()),
                 url: url.into(),
                 authors: p["author"]
                     .as_array()
@@ -62,13 +63,17 @@ fn parse(value: &Value) -> Result<Vec<Paper>, String> {
                     .collect(),
                 year: p["published"]["date-parts"][0][0]
                     .as_u64()
-                    .map(|n| n.to_string())
-                    .unwrap_or_default(),
+                    .map(|n| n.to_string()),
                 // Crossref TDM links are not evidence of open access; do not offer paywalled links as public PDFs.
                 pdf_url: None,
-                abstract_text,
-                evidence_level,
+                abstract_text: (!abstract_text.is_empty()).then_some(abstract_text),
                 provider: "crossref".into(),
+                arxiv: None,
+            };
+            Some(SearchHit {
+                paper,
+                evidence_level,
+                rank: None,
             })
         })
         .collect())
@@ -83,21 +88,28 @@ mod tests {
         let papers = parse(&json!({"message":{"items":[{"DOI":"10.1234/abc?x","title":["Paper"],"link":[{"URL":"https://publisher.org/paid.pdf","content-type":"application/pdf"}]},{"DOI":"bad","title":["Invalid"]}]}})).unwrap();
         assert_eq!(papers.len(), 1);
         assert_eq!(papers[0].evidence_level, "metadata");
-        assert_eq!(papers[0].url, "https://doi.org/10.1234/abc%3Fx");
-        assert!(papers[0].pdf_url.is_none());
+        assert_eq!(papers[0].paper.url, "https://doi.org/10.1234/abc%3Fx");
+        assert!(papers[0].paper.pdf_url.is_none());
     }
     #[test]
     fn cleans_jats_abstract_and_keeps_authors() {
         let papers = parse(&json!({"message":{"items":[{"DOI":"10.1234/test","title":["Paper"],"abstract":"<jats:p>Hello &amp; world</jats:p>","author":[{"given":"A","family":"B"}],"published":{"date-parts":[[2025,1]]}}]}})).unwrap();
-        assert_eq!(papers[0].abstract_text, "Hello & world");
-        assert_eq!(papers[0].year, "2025");
-        assert_eq!(papers[0].authors, vec!["A B"]);
+        assert_eq!(
+            papers[0].paper.abstract_text.as_deref(),
+            Some("Hello & world")
+        );
+        assert_eq!(papers[0].paper.year.as_deref(), Some("2025"));
+        assert_eq!(papers[0].paper.authors, vec!["A B"]);
     }
     #[tokio::test]
     #[ignore = "Public Crossref request; no credentials or writes"]
     async fn live_crossref_search() {
         let papers = search("Attention is all you need", 2).await.unwrap();
         assert!(!papers.is_empty());
-        assert!(papers.iter().all(|p| p.doi.starts_with("10.")));
+        assert!(papers.iter().all(|p| p
+            .paper
+            .doi
+            .as_ref()
+            .is_some_and(|doi| doi.starts_with("10."))));
     }
 }
