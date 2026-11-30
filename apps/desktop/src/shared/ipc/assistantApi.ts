@@ -403,6 +403,10 @@ export type AssistantPinnedSegmentSnapshot = {
   text: string;
   text_char_count: number;
   truncated: boolean;
+  segment_type?: import('../types/domain').SegmentType | null;
+  has_image?: boolean;
+  image_id?: string | null;
+  visual_segment_uid?: string | null;
 };
 
 export type AssistantContextSnapshot = {

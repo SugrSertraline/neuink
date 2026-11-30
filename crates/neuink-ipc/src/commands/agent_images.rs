@@ -10,6 +10,10 @@ use neuink_workspace::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::segment_visual::{
+    parse_segment_image_id, read_segment_visual_view, SegmentImageSourceMeta,
+};
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestAgentImageBytesRequest {
@@ -69,7 +73,8 @@ pub struct AgentImageOriginalResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ReadAgentImageViewRequest {
     pub root: PathBuf,
-    pub conversation_id: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
     pub image_id: String,
     #[serde(default)]
     pub region: Option<[u32; 4]>,
@@ -89,6 +94,8 @@ pub struct AgentImageViewResponse {
     pub output_width: u32,
     pub output_height: u32,
     pub byte_size: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SegmentImageSourceMeta>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -176,10 +183,34 @@ pub fn read_agent_image_original(
 pub fn read_agent_image_view(
     request: ReadAgentImageViewRequest,
 ) -> Result<AgentImageViewResponse, String> {
-    Workspace::open(&request.root).map_err(|e| e.to_string())?;
+    let workspace = Workspace::open(&request.root).map_err(|e| e.to_string())?;
+    if let Some((entry_id, segment_uid)) = parse_segment_image_id(&request.image_id) {
+        let rendered =
+            read_segment_visual_view(&workspace, &entry_id, &segment_uid, request.region)?;
+        let byte_size = rendered.view.bytes.len();
+        return Ok(AgentImageViewResponse {
+            image_id: rendered.image_id,
+            mode: rendered.mode.to_string(),
+            region: rendered.region,
+            base64_data: base64::engine::general_purpose::STANDARD.encode(&rendered.view.bytes),
+            mime_type: rendered.view.mime_type.to_string(),
+            source_width: rendered.view.source_width,
+            source_height: rendered.view.source_height,
+            output_width: rendered.view.output_width,
+            output_height: rendered.view.output_height,
+            byte_size,
+            source: Some(rendered.source),
+        });
+    }
+    let conversation_id = request
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "缺少会话标识，无法读取会话图片。".to_string())?;
     let view = read_view(
         &request.root,
-        &request.conversation_id,
+        conversation_id,
         &request.image_id,
         request.region,
     )
@@ -196,6 +227,7 @@ pub fn read_agent_image_view(
         output_width: view.output_width,
         output_height: view.output_height,
         byte_size,
+        source: None,
     })
 }
 
@@ -276,7 +308,7 @@ mod tests {
 
         let view = read_agent_image_view(ReadAgentImageViewRequest {
             root: dir.clone(),
-            conversation_id: "conv_ipc_1".into(),
+            conversation_id: Some("conv_ipc_1".into()),
             image_id: meta.image_id.clone(),
             region: Some([0, 0, 500, 500]),
         })
@@ -284,6 +316,7 @@ mod tests {
         assert_eq!(view.mode, "region");
         assert_eq!(view.output_width, 32);
         assert_eq!(view.output_height, 24);
+        assert!(view.source.is_none());
 
         let updated = update_agent_image_summary(UpdateAgentImageSummaryRequest {
             root: dir.clone(),
@@ -307,5 +340,57 @@ mod tests {
         assert_eq!(list.len(), 1);
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_agent_image_view_dispatches_segment_handles_without_conversation_id() {
+        use neuink_domain::{SegmentType, SourceSegment};
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::create(dir.path()).expect("workspace");
+        let entry = workspace.create_entry("Paper With Figure").expect("entry");
+        let mut zip_writer = ZipWriter::new(Cursor::new(Vec::new()));
+        zip_writer
+            .start_file("images/fig1.png", SimpleFileOptions::default())
+            .expect("zip start");
+        zip_writer.write_all(&sample_png_bytes()).expect("zip write");
+        let zip_bytes = zip_writer.finish().expect("zip finish").into_inner();
+        workspace
+            .write_mineru_output_zip(&entry.id, &zip_bytes)
+            .expect("zip");
+
+        let figure = SourceSegment::new(
+            SegmentType::Figure,
+            1,
+            Some([100.0, 100.0, 800.0, 500.0]),
+            "Figure 1 caption".to_string(),
+        )
+        .with_asset_path(Some("images/fig1.png".to_string()));
+        let fig_uid = figure.uid.clone();
+        workspace
+            .write_segments(&entry.id, &[figure])
+            .expect("segments");
+
+        let image_id = format!("seg:{}:{}", entry.id, fig_uid);
+        let view = read_agent_image_view(ReadAgentImageViewRequest {
+            root: dir.path().to_path_buf(),
+            conversation_id: None,
+            image_id: image_id.clone(),
+            region: None,
+        })
+        .expect("segment view");
+
+        assert_eq!(view.image_id, image_id);
+        assert_eq!(view.mode, "full");
+        assert_eq!(view.source_width, 64);
+        assert_eq!(view.source_height, 48);
+        let source = view.source.expect("source metadata");
+        assert_eq!(source.entry_id, entry.id.as_str());
+        assert_eq!(source.entry_title, "Paper With Figure");
+        assert_eq!(source.segment_uid, fig_uid.as_str());
+        assert_eq!(source.page_idx, 1);
+        assert_eq!(source.quote, "Figure 1 caption");
     }
 }

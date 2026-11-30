@@ -19,6 +19,14 @@ export type AgentImageOriginalResponse = {
   byteSize: number;
 };
 
+export type AgentImageSourceMeta = {
+  entryId: string;
+  entryTitle: string;
+  segmentUid: string;
+  pageIdx: number;
+  quote: string;
+};
+
 export type AgentImageViewResponse = {
   imageId: string;
   mode: 'full' | 'region';
@@ -30,6 +38,7 @@ export type AgentImageViewResponse = {
   outputWidth: number;
   outputHeight: number;
   byteSize: number;
+  source?: AgentImageSourceMeta | null;
 };
 
 export async function ingestAgentImageBytes(request: {
@@ -92,14 +101,14 @@ export async function readAgentImageOriginal(request: {
 
 export async function readAgentImageView(request: {
   root: string;
-  conversationId: string;
+  conversationId?: string | null;
   imageId: string;
   region?: [number, number, number, number];
 }): Promise<AgentImageViewResponse> {
   return invoke<AgentImageViewResponse>('read_agent_image_view', {
     request: {
       root: request.root,
-      conversationId: request.conversationId,
+      conversationId: request.conversationId ?? null,
       imageId: request.imageId,
       region: request.region ?? null
     }

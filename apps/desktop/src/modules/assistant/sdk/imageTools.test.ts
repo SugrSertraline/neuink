@@ -109,4 +109,76 @@ describe('read_image tool', () => {
       readTool.execute!({ image_id: 'img_1234', region: [0, 0, 5, 5] }, { toolCallId: 'c3', messages: [] })
     ).rejects.toBeInstanceOf(AgentToolNotExecutedError);
   });
+
+  it('reads pinned paper segment images without conversationId and registers [S#] evidence', async () => {
+    const dynamicImages = createDynamicImageRuntimeState({ runId: 'run-seg' });
+    const addSource = vi.fn(() => 4);
+    const emit = vi.fn();
+    const observe = vi.fn();
+    const readView = vi.fn(async () => ({
+      imageId: 'seg:paper-1:fig-2',
+      mode: 'full' as const,
+      base64Data: SAMPLE_B64,
+      mimeType: 'image/png',
+      sourceWidth: 1200,
+      sourceHeight: 800,
+      outputWidth: 1200,
+      outputHeight: 800,
+      byteSize: 11,
+      source: {
+        entryId: 'paper-1',
+        entryTitle: 'Vision Paper',
+        segmentUid: 'fig-2',
+        pageIdx: 3,
+        quote: 'Figure 2: Results overview.'
+      }
+    }));
+
+    const readTool = createImageReadTool({
+      root: 'D:/workspace',
+      allowedImageIds: new Set(['seg:paper-1:fig-2']),
+      dynamicImages,
+      addSource,
+      emit,
+      observe,
+      readView
+    });
+
+    const result = await readTool.execute!(
+      { image_id: 'seg:paper-1:fig-2' },
+      { toolCallId: 'call-seg', messages: [] }
+    );
+
+    expect(result).toMatchObject({
+      kind: 'read_image',
+      image_id: 'seg:paper-1:fig-2',
+      marker: '[S4]',
+      entry_id: 'paper-1',
+      entry_title: 'Vision Paper',
+      segment_uid: 'fig-2',
+      page: 4,
+      delivery: 'dynamic_block'
+    });
+    expect(addSource).toHaveBeenCalledWith({
+      entry_id: 'paper-1',
+      entry_title: 'Vision Paper',
+      segment_uid: 'fig-2',
+      page_idx: 3,
+      quote: 'Figure 2: Results overview.'
+    });
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: 'read_image',
+        status: 'done',
+        sources: [
+          expect.objectContaining({
+            entry_id: 'paper-1',
+            segment_uid: 'fig-2',
+            page_idx: 3
+          })
+        ]
+      })
+    );
+    expect(dynamicImages.activeToolImages.get('call-seg')?.imageId).toBe('seg:paper-1:fig-2');
+  });
 });

@@ -395,7 +395,7 @@ export async function createAssistantTools({
   const enabledToolIds = new Set<AgentToolId>(permissionAudit.allowedToolIds);
 
   if (enabledToolIds.has('read_context_reference')) {
-    tools.read_context_reference = createContextReferenceTool({ assistantContext, history: conversationHistory,
+    tools.read_context_reference = createContextReferenceTool({ assistantContext, contextSnapshot, history: conversationHistory,
       scopes: [scope, ...Object.values(tagMentionScopes)],
       signal: abortSignal, addSource, emit, observe: output => {
         observations.push({ output, toolName: 'read_context_reference' });
@@ -411,7 +411,7 @@ export async function createAssistantTools({
     });
   }
 
-  const allowedImageIds = extractConversationImageIds(conversationHistory, images);
+  const allowedImageIds = extractConversationImageIds(conversationHistory, images, contextSnapshot);
   if (
     enabledToolIds.has('read_image') &&
     (!activeExecution || activeExecution.agent.kind === 'main_assistant') &&
@@ -424,6 +424,7 @@ export async function createAssistantTools({
       allowedImageIds,
       dynamicImages,
       signal: abortSignal,
+      addSource,
       emit,
       observe: (output) => {
         observations.push({ output, toolName: 'read_image' });

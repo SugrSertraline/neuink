@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai';
 import { AgentStoppedError } from '../agent-core/agent';
 import {
   createDynamicImageRuntimeState,
+  extractConversationImageIds,
   FIRST_TURN_ORIGINAL_IMAGE_LIMIT,
   formatAttachedImagesBlock,
   projectDynamicImageBlocks,
@@ -279,5 +280,98 @@ describe('multimodalError', () => {
     expect(() => throwIfUnsupportedMultimodalError(providerError, true)).toThrowError(NON_MULTIMODAL_MODEL_MESSAGE);
     // Does not misclassify when no dynamic images were sent.
     expect(() => throwIfUnsupportedMultimodalError(providerError, false)).not.toThrow();
+  });
+});
+
+describe('extractConversationImageIds', () => {
+  it('collects current pinned figure images and multi-turn historical visual handles without including ordinary paragraphs', () => {
+    const ids = extractConversationImageIds(
+      [
+        {
+          message_id: 'm1',
+          role: 'user',
+          content: 'Explain figure',
+          created_at: '',
+          source_links: [],
+          parts: [
+            {
+              type: 'context-snapshot',
+              items: [
+                {
+                  id: 's-fig',
+                  kind: 'segment',
+                  entryId: 'paper-a',
+                  entryTitle: 'A',
+                  segmentUid: 'fig-1',
+                  segmentType: 'figure',
+                  pageIdx: 0,
+                  text: 'images/fig1.png',
+                  addedAt: ''
+                },
+                {
+                  id: 's-para',
+                  kind: 'segment',
+                  entryId: 'paper-a',
+                  entryTitle: 'A',
+                  segmentUid: 'para-1',
+                  segmentType: 'paragraph',
+                  pageIdx: 0,
+                  text: 'Plain paragraph',
+                  addedAt: ''
+                }
+              ]
+            },
+            {
+              type: 'model-transcript',
+              transcript: {
+                version: 2,
+                runId: 'r1',
+                capturedAt: '',
+                profileId: 'p',
+                model: 'm',
+                protocol: 'openai_compatible',
+                messages: [],
+                inputMessages: [
+                  {
+                    role: 'user',
+                    content:
+                      '<workspace_context>\n{"pinned_segments":[{"entry_id":"paper-b","segment_uid":"cap-1","image_id":"seg:paper-b:cap-1"}]}\n</workspace_context>',
+                    providerOptions: { neuink: { context: 'workspace_context' } }
+                  }
+                ],
+                sources: []
+              }
+            }
+          ]
+        }
+      ],
+      [],
+      {
+        metadata_only: true,
+        active_entry: null,
+        active_note: null,
+        document: null,
+        pinned_segments: [
+          {
+            entry_id: 'paper-c',
+            entry_title: 'C',
+            segment_uid: 'tbl-1',
+            page_idx: 2,
+            text: '',
+            text_char_count: 0,
+            truncated: true,
+            segment_type: 'table',
+            has_image: true,
+            image_id: 'seg:paper-c:tbl-1'
+          }
+        ],
+        warnings: []
+      }
+    );
+
+    expect(ids.has('seg:paper-a:fig-1')).toBe(true);
+    expect(ids.has('seg:paper-b:cap-1')).toBe(true);
+    expect(ids.has('seg:paper-c:tbl-1')).toBe(true);
+    expect(ids.has('seg:paper-a:para-1')).toBe(false);
   });
 });

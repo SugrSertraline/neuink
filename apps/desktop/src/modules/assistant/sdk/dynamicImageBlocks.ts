@@ -4,8 +4,26 @@ import {
   readAgentImageOriginal,
   readAgentImagePreview
 } from '@/shared/ipc/agentImageApi';
-import type { ConversationMessage, LlmApiProtocol } from '@/shared/ipc/assistantApi';
+import type {
+  AssistantContextSnapshot,
+  ConversationMessage,
+  LlmApiProtocol
+} from '@/shared/ipc/assistantApi';
 import type { AssistantImageAttachment } from '@/shared/types/assistant';
+
+export const SEGMENT_IMAGE_PREFIX = 'seg:';
+
+export function formatSegmentImageId(entryId: string, segmentUid: string): string {
+  return `${SEGMENT_IMAGE_PREFIX}${entryId}:${segmentUid}`;
+}
+
+export function isSegmentImageId(imageId: string): boolean {
+  const trimmed = imageId.trim();
+  if (!trimmed.startsWith(SEGMENT_IMAGE_PREFIX)) return false;
+  const rest = trimmed.slice(SEGMENT_IMAGE_PREFIX.length);
+  const sep = rest.indexOf(':');
+  return sep > 0 && sep < rest.length - 1;
+}
 
 /** Maximum attached images in a single turn sent as uncompressed originals on Turn 1. */
 export const FIRST_TURN_ORIGINAL_IMAGE_LIMIT = 4;
@@ -134,20 +152,69 @@ export function extractAttachedImagesFromMessage(message: ModelMessage): Attache
 
 export function extractConversationImageIds(
   history: readonly ConversationMessage[],
-  currentImages?: readonly AssistantImageAttachment[]
+  currentImages?: readonly AssistantImageAttachment[],
+  contextSnapshot?: AssistantContextSnapshot | null
 ): Set<string> {
   const ids = new Set<string>();
+  const addSegmentWorkspaceIds = (messages: readonly ModelMessage[] | undefined) => {
+    for (const msg of messages ?? []) {
+      if (msg.role !== 'user' || typeof msg.content !== 'string') continue;
+      if (msg.providerOptions?.neuink?.context !== 'workspace_context') continue;
+      const start = '<workspace_context>\n';
+      const end = '\n</workspace_context>';
+      if (!msg.content.startsWith(start) || !msg.content.endsWith(end)) continue;
+      try {
+        const parsed = JSON.parse(msg.content.slice(start.length, -end.length)) as {
+          pinned_segments?: Array<{ image_id?: unknown }>;
+        };
+        for (const pinned of parsed.pinned_segments ?? []) {
+          if (typeof pinned?.image_id === 'string' && isSegmentImageId(pinned.image_id)) {
+            ids.add(pinned.image_id);
+          }
+        }
+      } catch {
+        // Ignore malformed historical workspace blocks.
+      }
+    }
+  };
+
   for (const message of history) {
     for (const part of message.parts ?? []) {
       if (part.type === 'images') {
         for (const image of part.images) {
           if (image?.imageId) ids.add(image.imageId);
         }
+      } else if (part.type === 'context-snapshot') {
+        for (const item of part.items) {
+          if (
+            item.kind === 'segment' &&
+            item.entryId &&
+            item.segmentUid &&
+            (item.segmentType === 'figure' ||
+              item.segmentType === 'table' ||
+              item.segmentType === 'math')
+          ) {
+            ids.add(formatSegmentImageId(item.entryId, item.segmentUid));
+          }
+        }
+      } else if (part.type === 'model-transcript') {
+        addSegmentWorkspaceIds(part.transcript.inputMessages);
+        addSegmentWorkspaceIds(part.transcript.messages);
+      } else if (part.type === 'tool-call' && part.toolName === 'read_image') {
+        const args = part.args as { image_id?: unknown } | undefined;
+        if (typeof args?.image_id === 'string' && isSegmentImageId(args.image_id)) {
+          ids.add(args.image_id);
+        }
       }
     }
   }
   for (const image of currentImages ?? []) {
     if (image?.imageId) ids.add(image.imageId);
+  }
+  for (const pinned of contextSnapshot?.pinned_segments ?? []) {
+    if (pinned.has_image && pinned.image_id && isSegmentImageId(pinned.image_id)) {
+      ids.add(pinned.image_id);
+    }
   }
   return ids;
 }
