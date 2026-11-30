@@ -27,8 +27,16 @@ export function useInlineSegmentContext(editor: Editor | null, items: AssistantC
   const seen = useRef(new Set<string>());
   const previous = useRef({ scope, resetKey });
   useEffect(() => {
-    if (previous.current.scope !== scope || previous.current.resetKey !== resetKey) {
-      seen.current.clear(); previous.current = { scope, resetKey };
+    if (previous.current.scope !== scope) {
+      seen.current.clear();
+      previous.current.scope = scope;
+    }
+    if (previous.current.resetKey !== resetKey) {
+      previous.current.resetKey = resetKey;
+      // Do not re-insert stale segment items during the commit that resets the composer;
+      // once the parent clears them from `items`, pruning below allows re-adding them later.
+      seen.current = new Set(items.map(item => item.id));
+      return;
     }
     if (!editor) return;
     const currentIds = new Set(items.map(item => item.id));
