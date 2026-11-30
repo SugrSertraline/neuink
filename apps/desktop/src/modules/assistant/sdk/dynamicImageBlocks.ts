@@ -1,8 +1,20 @@
 import type { ModelMessage } from 'ai';
 
-import { readAgentImagePreview } from '@/shared/ipc/agentImageApi';
+import {
+  readAgentImageOriginal,
+  readAgentImagePreview
+} from '@/shared/ipc/agentImageApi';
 import type { ConversationMessage, LlmApiProtocol } from '@/shared/ipc/assistantApi';
 import type { AssistantImageAttachment } from '@/shared/types/assistant';
+
+/** Maximum attached images in a single turn sent as uncompressed originals on Turn 1. */
+export const FIRST_TURN_ORIGINAL_IMAGE_LIMIT = 4;
+
+export type FirstTurnImageDelivery = 'original' | 'thumbnail';
+
+export function resolveFirstTurnImageDelivery(imageCount: number): FirstTurnImageDelivery {
+  return imageCount > FIRST_TURN_ORIGINAL_IMAGE_LIMIT ? 'thumbnail' : 'original';
+}
 
 export type AttachedImageDescriptor = {
   imageId: string;
@@ -28,7 +40,7 @@ export type ToolImagePayload = {
   byteSize: number;
 };
 
-export type CachedPreviewImage = {
+export type CachedDynamicImage = {
   bytes: Uint8Array;
   mimeType: string;
   width: number;
@@ -39,8 +51,15 @@ export type DynamicImageRuntimeState = {
   runId: string;
   root?: string;
   conversationId?: string;
-  previewCache: Map<string, CachedPreviewImage>;
+  originalCache: Map<string, CachedDynamicImage>;
+  previewCache: Map<string, CachedDynamicImage>;
   activeToolImages: Map<string, ToolImagePayload>;
+  readOriginal?: (imageId: string) => Promise<{
+    base64Data: string;
+    mimeType: string;
+    width: number;
+    height: number;
+  }>;
   readPreview?: (imageId: string) => Promise<{
     base64Data: string;
     mimeType: string;
@@ -53,14 +72,17 @@ export function createDynamicImageRuntimeState(options: {
   runId: string;
   root?: string;
   conversationId?: string;
+  readOriginal?: DynamicImageRuntimeState['readOriginal'];
   readPreview?: DynamicImageRuntimeState['readPreview'];
 }): DynamicImageRuntimeState {
   return {
     runId: options.runId,
     root: options.root,
     conversationId: options.conversationId,
+    originalCache: new Map(),
     previewCache: new Map(),
     activeToolImages: new Map(),
+    readOriginal: options.readOriginal,
     readPreview: options.readPreview
   };
 }
@@ -87,12 +109,14 @@ export function toAttachedImageDescriptor(image: AssistantImageAttachment): Atta
 }
 
 export function formatAttachedImagesBlock(images: readonly AttachedImageDescriptor[]): string {
+  const firstTurnDelivery = resolveFirstTurnImageDelivery(images.length);
   const items = images.map((img) => ({
     image_id: img.imageId,
     url: img.imageUrl,
     ...(img.fileName ? { file_name: img.fileName } : {}),
     width: img.width,
-    height: img.height
+    height: img.height,
+    first_turn_delivery: firstTurnDelivery
   }));
   return `<attached_images>\n${JSON.stringify(items)}\n</attached_images>`;
 }
@@ -128,10 +152,41 @@ export function extractConversationImageIds(
   return ids;
 }
 
+async function loadOriginalCached(
+  runtime: DynamicImageRuntimeState,
+  imageId: string
+): Promise<CachedDynamicImage | null> {
+  const cached = runtime.originalCache.get(imageId);
+  if (cached) return cached;
+
+  try {
+    const fetched = runtime.readOriginal
+      ? await runtime.readOriginal(imageId)
+      : runtime.root && runtime.conversationId
+        ? await readAgentImageOriginal({
+            root: runtime.root,
+            conversationId: runtime.conversationId,
+            imageId
+          })
+        : null;
+    if (!fetched) return null;
+    const entry: CachedDynamicImage = {
+      bytes: base64ToUint8Array(fetched.base64Data),
+      mimeType: fetched.mimeType || 'image/png',
+      width: fetched.width,
+      height: fetched.height
+    };
+    runtime.originalCache.set(imageId, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 async function loadPreviewCached(
   runtime: DynamicImageRuntimeState,
   imageId: string
-): Promise<CachedPreviewImage | null> {
+): Promise<CachedDynamicImage | null> {
   const cached = runtime.previewCache.get(imageId);
   if (cached) return cached;
 
@@ -146,7 +201,7 @@ async function loadPreviewCached(
           })
         : null;
     if (!fetched) return null;
-    const entry: CachedPreviewImage = {
+    const entry: CachedDynamicImage = {
       bytes: base64ToUint8Array(fetched.base64Data),
       mimeType: fetched.mimeType || 'image/jpeg',
       width: fetched.width,
@@ -163,8 +218,10 @@ async function loadPreviewCached(
  * Projects canonical base64-free transcript messages into an ephemeral per-step
  * ModelMessage array with dynamic image blocks hydrated:
  *
- * 1. User-turn low-res preview dynamic block: hydrated ONLY for the active run's
- *    newly submitted user message (`dynamicPreviewRunId === runtime.runId`).
+ * 1. User-turn dynamic block: hydrated ONLY for the active run's newly submitted
+ *    user message (`dynamicPreviewRunId === runtime.runId`):
+ *    - 1–4 images: uncompressed original images (`user_original`).
+ *    - >4 images (5–10): bounded low-res thumbnails (`user_preview`).
  *    Previous user turns stay text/handle-only (covered by `<image_indexes>`).
  * 2. Tool-result (`read_image`) dynamic block: hydrated ONLY for the trailing
  *    unconsumed tool batch after the last assistant message, supporting parallel
@@ -219,12 +276,13 @@ export async function projectDynamicImageBlocks(options: {
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i];
 
-    // 1. Hydrate active-turn user low-res preview dynamic blocks.
+    // 1. Hydrate active-turn user dynamic blocks (<=4 images: uncompressed original; >4: thumbnail).
     if (message.role === 'user') {
       const neuink = message.providerOptions?.neuink as Record<string, unknown> | undefined;
       const isCurrentTurnPreview = neuink?.dynamicPreviewRunId === runtime.runId;
       const attached = isCurrentTurnPreview ? extractAttachedImagesFromMessage(message) : [];
       if (attached.length > 0 && typeof message.content === 'string') {
+        const delivery = resolveFirstTurnImageDelivery(attached.length);
         const parts: Array<
           | { type: 'text'; text: string }
           | {
@@ -235,19 +293,30 @@ export async function projectDynamicImageBlocks(options: {
             }
         > = [{ type: 'text', text: message.content }];
         for (const item of attached) {
-          const preview = await loadPreviewCached(runtime, item.imageId);
-          if (preview) {
+          let loaded: CachedDynamicImage | null = null;
+          let dynamicBlock: 'user_original' | 'user_preview' =
+            delivery === 'original' ? 'user_original' : 'user_preview';
+          if (delivery === 'original') {
+            loaded = await loadOriginalCached(runtime, item.imageId);
+            if (!loaded) {
+              loaded = await loadPreviewCached(runtime, item.imageId);
+              dynamicBlock = 'user_preview';
+            }
+          } else {
+            loaded = await loadPreviewCached(runtime, item.imageId);
+          }
+          if (loaded) {
             hasDynamicImages = true;
             parts.push({
               type: 'image',
-              image: preview.bytes,
-              mediaType: preview.mimeType,
+              image: loaded.bytes,
+              mediaType: loaded.mimeType,
               providerOptions: {
                 neuink: {
-                  dynamicBlock: 'user_preview',
+                  dynamicBlock,
                   imageId: item.imageId,
-                  width: preview.width,
-                  height: preview.height
+                  width: loaded.width,
+                  height: loaded.height
                 }
               }
             });

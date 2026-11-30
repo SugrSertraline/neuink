@@ -18,8 +18,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub translation_llm_profile_id: Option<String>,
     #[serde(default)]
-    pub image_summary_llm_profile_id: Option<String>,
-    #[serde(default)]
     pub translation_automation: TranslationAutomationSettings,
     #[serde(default)]
     pub translation_routing: TranslationRoutingSettings,

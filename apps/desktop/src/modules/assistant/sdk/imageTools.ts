@@ -158,7 +158,7 @@ export function createImageReadTool(options: {
       options.observe(output);
       const summary = region
         ? `已裁剪读取图片 ${view.imageId} 区域 [${region.join(', ')}]（${view.outputWidth}×${view.outputHeight}）。`
-        : `已读取完整图片 ${view.imageId}（${view.outputWidth}×${view.outputHeight}）。`;
+        : `已读取完整图片 ${view.imageId}。`;
       options.emit({
         id: call.toolCallId,
         toolName: 'read_image',

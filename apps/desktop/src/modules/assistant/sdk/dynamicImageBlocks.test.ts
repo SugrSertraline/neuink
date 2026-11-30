@@ -4,7 +4,11 @@ import type { ModelMessage } from 'ai';
 import { AgentStoppedError } from '../agent-core/agent';
 import {
   createDynamicImageRuntimeState,
+  FIRST_TURN_ORIGINAL_IMAGE_LIMIT,
+  formatAttachedImagesBlock,
   projectDynamicImageBlocks,
+  resolveFirstTurnImageDelivery,
+  type AttachedImageDescriptor,
   type ToolImagePayload
 } from './dynamicImageBlocks';
 import {
@@ -32,8 +36,31 @@ function makeToolImagePayload(imageId: string, mode: 'full' | 'region' = 'full')
   };
 }
 
+function makeAttached(index: number): AttachedImageDescriptor {
+  return {
+    imageId: `img_${index}`,
+    imageUrl: `neuink-image://img_${index}`,
+    width: 2400,
+    height: 1600,
+    previewWidth: 512,
+    previewHeight: 341
+  };
+}
+
 describe('dynamicImageBlocks', () => {
-  it('hydrates low-res preview only on current run turn and strips pixels on historical turns', async () => {
+  it('hydrates uncompressed original only on current run turn for <=4 images and strips pixels on historical turns', async () => {
+    expect(FIRST_TURN_ORIGINAL_IMAGE_LIMIT).toBe(4);
+    expect(resolveFirstTurnImageDelivery(1)).toBe('original');
+    expect(resolveFirstTurnImageDelivery(4)).toBe('original');
+    expect(resolveFirstTurnImageDelivery(5)).toBe('thumbnail');
+
+    const readOriginal = vi.fn(async (imageId: string) => ({
+      base64Data: TINY_PNG_B64,
+      mimeType: 'image/png',
+      width: 2400,
+      height: 1600,
+      imageId
+    }));
     const readPreview = vi.fn(async () => ({
       base64Data: TINY_JPEG_B64,
       mimeType: 'image/jpeg',
@@ -42,8 +69,13 @@ describe('dynamicImageBlocks', () => {
     }));
     const runtime = createDynamicImageRuntimeState({
       runId: 'run-2',
+      readOriginal,
       readPreview
     });
+
+    const turn2Images = [makeAttached(1), makeAttached(2), makeAttached(3), makeAttached(4)];
+    const attachedBlock = formatAttachedImagesBlock(turn2Images);
+    expect(attachedBlock).toContain('"first_turn_delivery":"original"');
 
     const messages: ModelMessage[] = [
       {
@@ -68,20 +100,11 @@ describe('dynamicImageBlocks', () => {
       { role: 'assistant', content: 'Turn 1 answer' },
       {
         role: 'user',
-        content: 'Turn 2 question\n<attached_images>[{"image_id":"img_new"}]</attached_images>',
+        content: `Turn 2 question\n${attachedBlock}`,
         providerOptions: {
           neuink: {
             dynamicPreviewRunId: 'run-2',
-            attachedImages: [
-              {
-                imageId: 'img_new',
-                imageUrl: 'neuink-image://img_new',
-                width: 1200,
-                height: 900,
-                previewWidth: 512,
-                previewHeight: 384
-              }
-            ]
+            attachedImages: turn2Images
           }
         }
       }
@@ -94,16 +117,91 @@ describe('dynamicImageBlocks', () => {
     });
 
     expect(projected.hasDynamicImages).toBe(true);
-    // Turn 1 stays plain string (no preview pixels re-sent).
+    // Turn 1 stays plain string (no pixels re-sent).
     expect(typeof projected.messages[0].content).toBe('string');
-    // Turn 2 is hydrated with text + low-res image part.
+    // Turn 2 (4 images) is hydrated with text + 4 uncompressed original image parts.
     expect(Array.isArray(projected.messages[2].content)).toBe(true);
-    const turn2Parts = projected.messages[2].content as Array<{ type: string }>;
-    expect(turn2Parts.map((p) => p.type)).toEqual(['text', 'image']);
-    expect(readPreview).toHaveBeenCalledTimes(1);
-    expect(readPreview).toHaveBeenCalledWith('img_new');
+    const turn2Parts = projected.messages[2].content as Array<{
+      type: string;
+      mediaType?: string;
+      providerOptions?: { neuink?: { dynamicBlock?: string; width?: number; height?: number } };
+    }>;
+    expect(turn2Parts.map((p) => p.type)).toEqual(['text', 'image', 'image', 'image', 'image']);
+    expect(turn2Parts[1].mediaType).toBe('image/png');
+    expect(turn2Parts[1].providerOptions?.neuink).toMatchObject({
+      dynamicBlock: 'user_original',
+      width: 2400,
+      height: 1600
+    });
+    expect(readOriginal).toHaveBeenCalledTimes(4);
+    expect(readPreview).not.toHaveBeenCalled();
     // Canonical input message was not mutated.
     expect(typeof messages[2].content).toBe('string');
+
+    // Subsequent step in the same run reuses cached originals without re-reading IPC.
+    await projectDynamicImageBlocks({
+      messages,
+      protocol: 'openai_compatible',
+      runtime
+    });
+    expect(readOriginal).toHaveBeenCalledTimes(4);
+  });
+
+  it('uses low-res thumbnails on first turn when more than 4 images are attached', async () => {
+    const readOriginal = vi.fn(async () => ({
+      base64Data: TINY_PNG_B64,
+      mimeType: 'image/png',
+      width: 2400,
+      height: 1600
+    }));
+    const readPreview = vi.fn(async () => ({
+      base64Data: TINY_JPEG_B64,
+      mimeType: 'image/jpeg',
+      width: 512,
+      height: 341
+    }));
+    const runtime = createDynamicImageRuntimeState({
+      runId: 'run-many',
+      readOriginal,
+      readPreview
+    });
+
+    const fiveImages = [1, 2, 3, 4, 5].map(makeAttached);
+    const attachedBlock = formatAttachedImagesBlock(fiveImages);
+    expect(attachedBlock).toContain('"first_turn_delivery":"thumbnail"');
+
+    const projected = await projectDynamicImageBlocks({
+      messages: [
+        {
+          role: 'user',
+          content: `Compare these 5 charts\n${attachedBlock}`,
+          providerOptions: {
+            neuink: {
+              dynamicPreviewRunId: 'run-many',
+              attachedImages: fiveImages
+            }
+          }
+        }
+      ],
+      protocol: 'openai_compatible',
+      runtime
+    });
+
+    expect(projected.hasDynamicImages).toBe(true);
+    const parts = projected.messages[0].content as Array<{
+      type: string;
+      mediaType?: string;
+      providerOptions?: { neuink?: { dynamicBlock?: string; width?: number; height?: number } };
+    }>;
+    expect(parts.map((p) => p.type)).toEqual(['text', 'image', 'image', 'image', 'image', 'image']);
+    expect(parts[1].mediaType).toBe('image/jpeg');
+    expect(parts[1].providerOptions?.neuink).toMatchObject({
+      dynamicBlock: 'user_preview',
+      width: 512,
+      height: 341
+    });
+    expect(readPreview).toHaveBeenCalledTimes(5);
+    expect(readOriginal).not.toHaveBeenCalled();
   });
 
   it('hydrates parallel read_image batch natively for anthropic/google and via ephemeral user observation for openai_compatible, then evicts once consumed', async () => {

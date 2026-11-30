@@ -87,6 +87,8 @@ export function AssistantComposerEditor({
   const lastResetKeyRef = useRef(resetKey);
   const onAddImageFilesRef = useRef(onAddImageFiles);
   onAddImageFilesRef.current = onAddImageFiles;
+  const onSubmitRef = useRef(onSubmit);
+  onSubmitRef.current = onSubmit;
   const [imageDragActive, setImageDragActive] = useState(false);
   const suggestionListId = useId();
   const suggestionListRef = useRef<HTMLDivElement>(null);
@@ -145,7 +147,7 @@ export function AssistantComposerEditor({
 
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
-          onSubmit();
+          onSubmitRef.current();
           return true;
         }
         return false;

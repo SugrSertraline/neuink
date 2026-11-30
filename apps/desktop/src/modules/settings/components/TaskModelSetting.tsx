@@ -2,46 +2,15 @@ import { Button } from '@/components/ui/button';
 import { SettingSelect } from './SettingsPrimitives';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 
-const FOLLOW_ASSISTANT_SENTINEL = '__follow_assistant__';
-
 export function TaskModelSetting({
   props,
   task,
   showManageLink = true
 }: {
   props: SettingsPanelLayoutProps;
-  task: 'assistant' | 'translation' | 'image_summary';
+  task: 'assistant' | 'translation';
   showManageLink?: boolean;
 }) {
-  if (task === 'image_summary') {
-    const selected = props.draftImageSummaryProfileId ?? null;
-    const options = [
-      { value: FOLLOW_ASSISTANT_SENTINEL, label: '跟随主助手模型（默认）' },
-      ...props.settings.profiles.map((profile) => ({
-        value: profile.id,
-        label: `${profile.name} · ${profile.model}`
-      }))
-    ];
-    return (
-      <div className="settings-form" data-setting-id="models-image-summary" tabIndex={-1}>
-        <SettingSelect
-          label="图片目录索引模型"
-          description="用于在后台异步生成图片简短目录索引（100 字以内）。置空时默认跟随当前主助手模型，选择后自动保存。"
-          value={selected ?? FOLLOW_ASSISTANT_SENTINEL}
-          disabled={props.busy || props.settings.profiles.length === 0 || props.modelsUnavailable}
-          placeholder={props.modelsUnavailable ? '配置尚未就绪' : '跟随主助手模型（默认）'}
-          options={options}
-          onValueChange={(value) =>
-            props.onSetTaskProfile(
-              'image_summary',
-              value === FOLLOW_ASSISTANT_SENTINEL ? null : value
-            )
-          }
-        />
-      </div>
-    );
-  }
-
   const translation = task === 'translation';
   const selected = translation ? props.draftTranslationProfileId : props.draftAssistantProfileId;
   const title = translation ? '统一默认翻译模型' : '助手对话模型';

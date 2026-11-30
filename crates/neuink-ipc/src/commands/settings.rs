@@ -41,7 +41,6 @@ pub struct SetTaskLlmProfileRequest {
 pub enum LlmProfileTask {
     Assistant,
     Translation,
-    ImageSummary,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -51,8 +50,6 @@ pub struct LlmSettingsState {
     pub assistant_profile: Option<LlmProfile>,
     pub translation_profile_id: Option<String>,
     pub translation_profile: Option<LlmProfile>,
-    pub image_summary_profile_id: Option<String>,
-    pub image_summary_profile: Option<LlmProfile>,
 }
 
 #[tauri::command]
@@ -125,7 +122,6 @@ pub fn clear_llm_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     settings.active_llm_profile_id = None;
     settings.assistant_llm_profile_id = None;
     settings.translation_llm_profile_id = None;
-    settings.image_summary_llm_profile_id = None;
     write_settings(&app, &settings)
 }
 
@@ -155,9 +151,6 @@ pub fn delete_llm_profile<R: Runtime>(
     if settings.translation_llm_profile_id.as_deref() == Some(request.profile_id.as_str()) {
         settings.translation_llm_profile_id = replacement_profile_id;
     }
-    if settings.image_summary_llm_profile_id.as_deref() == Some(request.profile_id.as_str()) {
-        settings.image_summary_llm_profile_id = None;
-    }
     settings.llm = legacy_active_profile(&settings).map(legacy_settings);
     write_settings(&app, &settings)?;
     Ok(settings_state(&settings))
@@ -183,7 +176,6 @@ pub fn set_task_llm_profile<R: Runtime>(
     match request.task {
         LlmProfileTask::Assistant => settings.assistant_llm_profile_id = request.profile_id,
         LlmProfileTask::Translation => settings.translation_llm_profile_id = request.profile_id,
-        LlmProfileTask::ImageSummary => settings.image_summary_llm_profile_id = request.profile_id,
     }
 
     write_settings(&app, &settings)?;
@@ -258,9 +250,6 @@ pub(super) fn ensure_legacy_profile(settings: &mut AppSettings) {
     if !has_profile(settings.translation_llm_profile_id.as_deref()) {
         settings.translation_llm_profile_id = migration_profile_id;
     }
-    if !has_profile(settings.image_summary_llm_profile_id.as_deref()) {
-        settings.image_summary_llm_profile_id = None;
-    }
 }
 
 fn settings_state(settings: &AppSettings) -> LlmSettingsState {
@@ -272,12 +261,6 @@ fn settings_state(settings: &AppSettings) -> LlmSettingsState {
         translation_profile_id: settings.translation_llm_profile_id.clone(),
         translation_profile: task_profile(settings.translation_llm_profile_id.as_deref(), settings)
             .cloned(),
-        image_summary_profile_id: settings.image_summary_llm_profile_id.clone(),
-        image_summary_profile: task_profile(
-            settings.image_summary_llm_profile_id.as_deref(),
-            settings,
-        )
-        .cloned(),
     }
 }
 
@@ -419,5 +402,15 @@ mod tests {
         }"#;
         let profile: LlmProfile = serde_json::from_str(json).unwrap();
         assert_eq!(profile.api_protocol, LlmApiProtocol::OpenaiCompatible);
+    }
+
+    #[test]
+    fn ignores_removed_image_summary_profile_field_in_saved_settings() {
+        let json = r#"{
+            "assistant_llm_profile_id": "first",
+            "image_summary_llm_profile_id": "legacy_vision"
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.assistant_llm_profile_id.as_deref(), Some("first"));
     }
 }

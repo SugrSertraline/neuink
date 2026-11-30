@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use base64::Engine as _;
 use neuink_workspace::{
     agent_image_store::{
-        ingest_bytes, ingest_path, list_conversation_images, read_preview, read_view,
-        update_summary, AgentImageMeta,
+        ingest_bytes, ingest_path, list_conversation_images, read_original, read_preview,
+        read_view, update_summary, AgentImageMeta,
     },
     Workspace,
 };
@@ -44,6 +44,25 @@ pub struct AgentImagePreviewResponse {
     pub mime_type: String,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadAgentImageOriginalRequest {
+    pub root: PathBuf,
+    pub conversation_id: String,
+    pub image_id: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentImageOriginalResponse {
+    pub image_id: String,
+    pub base64_data: String,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub byte_size: usize,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -136,6 +155,24 @@ pub fn read_agent_image_preview(
 }
 
 #[tauri::command]
+pub fn read_agent_image_original(
+    request: ReadAgentImageOriginalRequest,
+) -> Result<AgentImageOriginalResponse, String> {
+    Workspace::open(&request.root).map_err(|e| e.to_string())?;
+    let original = read_original(&request.root, &request.conversation_id, &request.image_id)
+        .map_err(|e| e.to_string())?;
+    let byte_size = original.bytes.len();
+    Ok(AgentImageOriginalResponse {
+        image_id: original.image_id,
+        base64_data: base64::engine::general_purpose::STANDARD.encode(&original.bytes),
+        mime_type: original.mime_type,
+        width: original.width,
+        height: original.height,
+        byte_size,
+    })
+}
+
+#[tauri::command]
 pub fn read_agent_image_view(
     request: ReadAgentImageViewRequest,
 ) -> Result<AgentImageViewResponse, String> {
@@ -210,7 +247,7 @@ mod tests {
         let meta = ingest_agent_image_bytes(IngestAgentImageBytesRequest {
             root: dir.clone(),
             conversation_id: "conv_ipc_1".into(),
-            base64_data: b64,
+            base64_data: b64.clone(),
             file_name: Some("diagram.png".into()),
         })
         .expect("ingest");
@@ -225,6 +262,17 @@ mod tests {
         .expect("preview");
         assert_eq!(preview.mime_type, "image/jpeg");
         assert!(!preview.base64_data.is_empty());
+
+        let original = read_agent_image_original(ReadAgentImageOriginalRequest {
+            root: dir.clone(),
+            conversation_id: "conv_ipc_1".into(),
+            image_id: meta.image_id.clone(),
+        })
+        .expect("original");
+        assert_eq!(original.mime_type, "image/png");
+        assert_eq!(original.width, 64);
+        assert_eq!(original.height, 48);
+        assert_eq!(original.base64_data, b64);
 
         let view = read_agent_image_view(ReadAgentImageViewRequest {
             root: dir.clone(),

@@ -10,6 +10,15 @@ export type AgentImagePreviewResponse = {
   height: number;
 };
 
+export type AgentImageOriginalResponse = {
+  imageId: string;
+  base64Data: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  byteSize: number;
+};
+
 export type AgentImageViewResponse = {
   imageId: string;
   mode: 'full' | 'region';
@@ -59,6 +68,20 @@ export async function readAgentImagePreview(request: {
   imageId: string;
 }): Promise<AgentImagePreviewResponse> {
   return invoke<AgentImagePreviewResponse>('read_agent_image_preview', {
+    request: {
+      root: request.root,
+      conversationId: request.conversationId,
+      imageId: request.imageId
+    }
+  });
+}
+
+export async function readAgentImageOriginal(request: {
+  root: string;
+  conversationId: string;
+  imageId: string;
+}): Promise<AgentImageOriginalResponse> {
+  return invoke<AgentImageOriginalResponse>('read_agent_image_original', {
     request: {
       root: request.root,
       conversationId: request.conversationId,

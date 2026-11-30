@@ -21,7 +21,9 @@ pub const MIN_CROP_PIXELS: u32 = 16;
 pub struct NormalizedImagePayload {
     pub width: u32,
     pub height: u32,
-    pub bitmap_png_bytes: Vec<u8>,
+    pub bitmap_bytes: Vec<u8>,
+    pub bitmap_ext: &'static str,
+    pub bitmap_mime_type: &'static str,
     pub preview_jpeg_bytes: Vec<u8>,
     pub preview_width: u32,
     pub preview_height: u32,
@@ -75,14 +77,25 @@ pub fn decode_and_normalize_image(
         .decode()
         .map_err(|_| invalid("图片解码失败，文件可能已损坏"))?;
 
-    let bitmap_png_bytes = encode_png(&decoded)?;
+    // Preserve original raw bytes for formats natively supported by all vision APIs
+    // (PNG/JPEG/WebP) to avoid lossy recompression or JPEG->PNG size blowup;
+    // convert BMP/GIF losslessly to full-resolution PNG.
+    let (bitmap_bytes, bitmap_ext, bitmap_mime_type) = match format {
+        ImageFormat::Png => (raw_bytes.to_vec(), "png", "image/png"),
+        ImageFormat::Jpeg => (raw_bytes.to_vec(), "jpg", "image/jpeg"),
+        ImageFormat::WebP => (raw_bytes.to_vec(), "webp", "image/webp"),
+        ImageFormat::Gif | ImageFormat::Bmp => (encode_png(&decoded)?, "png", "image/png"),
+        _ => return Err(invalid("仅支持 PNG、JPEG、WebP、GIF、BMP 图片格式")),
+    };
     let (preview_jpeg_bytes, preview_width, preview_height) =
         encode_bounded_jpeg(&decoded, PREVIEW_MAX_EDGE, PREVIEW_MAX_BYTES)?;
 
     Ok(NormalizedImagePayload {
         width: decoded.width(),
         height: decoded.height(),
-        bitmap_png_bytes,
+        bitmap_bytes,
+        bitmap_ext,
+        bitmap_mime_type,
         preview_jpeg_bytes,
         preview_width,
         preview_height,
@@ -90,10 +103,12 @@ pub fn decode_and_normalize_image(
 }
 
 pub fn render_view_from_bitmap(
-    bitmap_png_bytes: &[u8],
+    bitmap_bytes: &[u8],
     region: Option<[u32; 4]>,
 ) -> Result<RenderedImageView, WorkspaceError> {
-    let decoded = ImageReader::with_format(Cursor::new(bitmap_png_bytes), ImageFormat::Png)
+    let decoded = ImageReader::new(Cursor::new(bitmap_bytes))
+        .with_guessed_format()
+        .map_err(|_| invalid("本地缓存原图格式无法识别"))?
         .decode()
         .map_err(|_| invalid("本地缓存位图已损坏"))?;
     let source_width = decoded.width();

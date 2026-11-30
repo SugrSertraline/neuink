@@ -223,7 +223,6 @@ export function AssistantPanel({
   const researchChat = useResearchChat(root, research);
   useEffect(() => { if (researchOpenRequest) { setResearchMode(true); if (research.status?.active?.id && !research.status.active.installation) research.select(research.status.active.id); } }, [researchOpenRequest]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
-  const [imageSummaryProfileId, setImageSummaryProfileId] = useState<string | null>(null);
   const composerImages = useAssistantComposerImages(notify);
   const [composerImagePreview, setComposerImagePreview] = useState<AssistantImagePreviewState>(null);
   const localAgentEnabled = useLocalAgentEnabled();
@@ -299,10 +298,6 @@ export function AssistantPanel({
   const localDetection = localProvider ? localDetections[localProvider] : null;
   const selectedProfile = localProvider ? (localAgentEnabled && localDetection?.status === 'detected' ? localAgentProfile(localProvider) : null)
     : profiles.find(profile => profile.id === selectedProfileId) ?? null;
-  const imageSummaryProfile = useMemo(
-    () => (imageSummaryProfileId ? profiles.find(profile => profile.id === imageSummaryProfileId) ?? null : null),
-    [imageSummaryProfileId, profiles]
-  );
   const visibleMessages = useMemo(
     () => [...(conversation?.messages ?? []), ...optimisticMessages],
     [conversation?.messages, optimisticMessages]
@@ -408,7 +403,6 @@ export function AssistantPanel({
       setSelectedProfileId(
         settingsState.assistant_profile_id
       );
-      setImageSummaryProfileId(settingsState.image_summary_profile_id ?? null);
     };
     const unsubscribe = subscribeLlmSettings((settingsState) => {
       publishedVersion += 1;
@@ -614,7 +608,6 @@ export function AssistantPanel({
       conversation: continuedConversation ?? conversation,
       entries,
       forceNextScroll: guard(forceNextScroll),
-      imageSummaryProfile,
       messageContextItems,
       noteProposalsByMessageId,
       onAddAssistantContext: guard(onAddAssistantContext),

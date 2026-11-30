@@ -23,13 +23,6 @@ export const IMAGE_INDEX_SYSTEM = [
 
 const inFlightImageIndexes = new Map<string, Promise<void>>();
 
-export function resolveImageSummaryProfile(
-  configuredProfile: LlmProfile | null | undefined,
-  fallbackMainProfile: LlmProfile
-): LlmProfile {
-  return configuredProfile ?? fallbackMainProfile;
-}
-
 export function normalizeImageIndexText(raw: string): string {
   const cleaned = raw
     .replace(/^```[\w-]*\s*/u, '')

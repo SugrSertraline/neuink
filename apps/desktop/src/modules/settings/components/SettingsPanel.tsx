@@ -128,8 +128,6 @@ export function SettingsPanel({
   const [settings, setSettings] = useState<LlmSettingsState>({
     assistant_profile: null,
     assistant_profile_id: null,
-    image_summary_profile: null,
-    image_summary_profile_id: null,
     profiles: [],
     translation_profile: null,
     translation_profile_id: null
@@ -181,7 +179,6 @@ export function SettingsPanel({
   const [savedTranslationAutomation, setSavedTranslationAutomation] = useState(DEFAULT_TRANSLATION_AUTOMATION);
   const [draftAssistantProfileId, setDraftAssistantProfileId] = useState<string | null>(null);
   const [draftTranslationProfileId, setDraftTranslationProfileId] = useState<string | null>(null);
-  const [draftImageSummaryProfileId, setDraftImageSummaryProfileId] = useState<string | null>(null);
   const [draftAgentRuntimeSettings, setDraftAgentRuntimeSettings] = useState<AgentRuntimeSettings>(() =>
     readAgentRuntimeSettings()
   );
@@ -319,18 +316,16 @@ export function SettingsPanel({
   const taskAssignments = useMemo(
     () => ({
       assistant: draftAssistantProfileId,
-      translation: draftTranslationProfileId,
-      imageSummary: draftImageSummaryProfileId
+      translation: draftTranslationProfileId
     }),
-    [draftAssistantProfileId, draftTranslationProfileId, draftImageSummaryProfileId]
+    [draftAssistantProfileId, draftTranslationProfileId]
   );
   const savedTaskAssignments = useMemo(
     () => ({
       assistant: settings.assistant_profile_id,
-      translation: settings.translation_profile_id,
-      imageSummary: settings.image_summary_profile_id ?? null
+      translation: settings.translation_profile_id
     }),
-    [settings.assistant_profile_id, settings.translation_profile_id, settings.image_summary_profile_id]
+    [settings.assistant_profile_id, settings.translation_profile_id]
   );
   const taskSave = useSettingsAutosave({
     recovery: {
@@ -340,7 +335,6 @@ export function SettingsPanel({
       restore: value => {
         setDraftAssistantProfileId(value.assistant);
         setDraftTranslationProfileId(value.translation);
-        setDraftImageSummaryProfileId(value.imageSummary ?? null);
       }
     },
     closeScope: 'settings',
@@ -348,19 +342,14 @@ export function SettingsPanel({
     save: async value => {
       if (value.assistant && value.assistant !== savedTaskAssignments.assistant) await setTaskLlmProfile('assistant', value.assistant);
       if (value.translation && value.translation !== savedTaskAssignments.translation) await setTaskLlmProfile('translation', value.translation);
-      if (value.imageSummary !== savedTaskAssignments.imageSummary) await setTaskLlmProfile('image_summary', value.imageSummary);
     },
     onSaved: value => {
       const next = {
         ...settings,
         assistant_profile_id: value.assistant,
         translation_profile_id: value.translation,
-        image_summary_profile_id: value.imageSummary,
         assistant_profile: settings.profiles.find(profile => profile.id === value.assistant) ?? null,
-        translation_profile: settings.profiles.find(profile => profile.id === value.translation) ?? null,
-        image_summary_profile: value.imageSummary
-          ? (settings.profiles.find(profile => profile.id === value.imageSummary) ?? null)
-          : null
+        translation_profile: settings.profiles.find(profile => profile.id === value.translation) ?? null
       };
       setSettings(next);
       onSettingsChanged?.(next);
@@ -382,7 +371,6 @@ export function SettingsPanel({
     setSettings(nextSettings);
     setDraftAssistantProfileId(nextSettings.assistant_profile_id);
     setDraftTranslationProfileId(nextSettings.translation_profile_id);
-    setDraftImageSummaryProfileId(nextSettings.image_summary_profile_id ?? null);
     onSettingsChanged?.(nextSettings);
   };
 
@@ -619,8 +607,6 @@ export function SettingsPanel({
       const empty = {
         assistant_profile: null,
         assistant_profile_id: null,
-        image_summary_profile: null,
-        image_summary_profile_id: null,
         profiles: [],
         translation_profile: null,
         translation_profile_id: null
@@ -657,7 +643,6 @@ export function SettingsPanel({
       readerPreferences={draftReaderPreferences}
       draftAssistantProfileId={draftAssistantProfileId}
       draftTranslationProfileId={draftTranslationProfileId}
-      draftImageSummaryProfileId={draftImageSummaryProfileId}
       editingId={editingId}
       editingProfile={editingProfile}
       effectiveParserEndpointLabel={formatEndpointForDisplay(effectiveParserEndpoint)}
@@ -734,7 +719,6 @@ export function SettingsPanel({
       }}
       onSetTaskProfile={(task, profileId) => {
         if (task === 'assistant') setDraftAssistantProfileId(profileId);
-        else if (task === 'image_summary') setDraftImageSummaryProfileId(profileId);
         else setDraftTranslationProfileId(profileId);
       }}
       onTemperatureChange={setTemperature}

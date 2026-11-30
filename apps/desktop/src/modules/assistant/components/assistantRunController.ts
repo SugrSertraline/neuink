@@ -6,10 +6,7 @@ import { AgentStoppedError } from '../agent-core/agent';
 import { requestUserInput } from '../runtime/userInput';
 import { runLocalAgentHarness } from '../local-agent/runner';
 import { visibleAssistantAnswer } from '../sdk/assistantAnswerMarkup';
-import {
-  resolveImageSummaryProfile,
-  scheduleAsyncImageIndexes
-} from '../sdk/imageSummary';
+import { scheduleAsyncImageIndexes } from '../sdk/imageSummary';
 import {
   ingestPendingComposerImages,
   pendingImagesToOptimisticAttachments,
@@ -98,7 +95,6 @@ type AssistantRunControllerOptions = {
   conversation: Conversation | null;
   entries: LibraryEntry[];
   forceNextScroll: () => void;
-  imageSummaryProfile?: LlmProfile | null;
   messageContextItems: AssistantContextItem[];
   noteProposalsByMessageId: Record<string, AssistantNoteProposal[]>;
   onAddAssistantContext: (context: AssistantContextInput) => void;
@@ -141,7 +137,6 @@ export async function runAssistantPanelTask({
   conversation,
   entries,
   forceNextScroll,
-  imageSummaryProfile,
   messageContextItems,
   noteProposalsByMessageId,
   onAddAssistantContext,
@@ -298,7 +293,7 @@ export async function runAssistantPanelTask({
         root,
         conversationId: currentConversation.id,
         images: ingestedImages,
-        settings: resolveImageSummaryProfile(imageSummaryProfile, selectedProfile),
+        settings: selectedProfile,
       });
     }
 

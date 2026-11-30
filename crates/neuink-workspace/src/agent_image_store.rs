@@ -1,7 +1,8 @@
 //! Sidecar image store for NeuInk Agent conversations.
 //!
 //! - Hashes raw uploaded bytes with BLAKE3 *before* bitmap conversion for deduplication.
-//! - Normalizes supported formats into lossless PNG bitmaps + bounded low-res JPEG previews.
+//! - Preserves uncompressed originals (raw PNG/JPEG/WebP; lossless PNG for BMP/GIF)
+//!   + bounded low-res JPEG previews (for chat UI preview & >4-image first turns).
 //! - Single conversation has unlimited pinned images; global high-res bitmaps follow LRU=50
 //!   evicting only older non-active bitmaps while preserving metadata, index text, and previews.
 
@@ -39,6 +40,10 @@ pub struct AgentImageSummary {
     pub error: Option<String>,
 }
 
+fn default_bitmap_mime_type() -> String {
+    "image/png".to_string()
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentImageRecord {
@@ -50,6 +55,8 @@ pub struct AgentImageRecord {
     pub height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bitmap_file: Option<String>,
+    #[serde(default = "default_bitmap_mime_type")]
+    pub bitmap_mime_type: String,
     pub bitmap_bytes: u64,
     pub preview_file: String,
     pub preview_width: u32,
@@ -101,6 +108,15 @@ pub struct AgentImageMeta {
 
 #[derive(Clone, Debug)]
 pub struct AgentImagePreviewBytes {
+    pub image_id: String,
+    pub bytes: Vec<u8>,
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct AgentImageOriginalBytes {
     pub image_id: String,
     pub bytes: Vec<u8>,
     pub mime_type: String,
@@ -372,11 +388,11 @@ pub(crate) fn ingest_bytes_with_limit(
     }
 
     let normalized = decode_and_normalize_image(raw_bytes)?;
-    let bitmap_rel = format!("bitmaps/{original_hash}.png");
+    let bitmap_rel = format!("bitmaps/{original_hash}.{}", normalized.bitmap_ext);
     let preview_rel = format!("previews/{original_hash}.jpg");
     atomic_write(
         resolve_asset_path(&store_dir, &bitmap_rel)?,
-        &normalized.bitmap_png_bytes,
+        &normalized.bitmap_bytes,
     )?;
     atomic_write(
         resolve_asset_path(&store_dir, &preview_rel)?,
@@ -403,7 +419,8 @@ pub(crate) fn ingest_bytes_with_limit(
         width: normalized.width,
         height: normalized.height,
         bitmap_file: Some(bitmap_rel),
-        bitmap_bytes: normalized.bitmap_png_bytes.len() as u64,
+        bitmap_mime_type: normalized.bitmap_mime_type.to_string(),
+        bitmap_bytes: normalized.bitmap_bytes.len() as u64,
         preview_file: preview_rel,
         preview_width: normalized.preview_width,
         preview_height: normalized.preview_height,
@@ -484,6 +501,58 @@ pub fn read_preview(
         mime_type: "image/jpeg".to_string(),
         width: record.preview_width,
         height: record.preview_height,
+    };
+    record.last_used_at = Utc::now().to_rfc3339();
+    write_index(&store_dir, &index)?;
+    Ok(result)
+}
+
+pub fn read_original(
+    root: &Path,
+    conversation_id: &str,
+    image_id: &str,
+) -> Result<AgentImageOriginalBytes, WorkspaceError> {
+    if !safe_identifier(conversation_id) || !safe_identifier(image_id) {
+        return Err(invalid("图片或对话标识无效"));
+    }
+    let _guard = STORE_LOCK
+        .lock()
+        .map_err(|_| invalid("图片存储锁不可用"))?;
+    let store_dir = ensure_store_dirs(root)?;
+    let _file_lock = store_file_lock(&store_dir)?;
+    let mut index = read_index(&store_dir)?;
+    let record = find_by_image_id_mut(&mut index, image_id)
+        .ok_or_else(|| invalid("找不到指定的图片记录"))?;
+    if !record
+        .pinned_conversations
+        .iter()
+        .any(|id| id == conversation_id)
+    {
+        return Err(invalid("无权访问不属于当前对话的图片"));
+    }
+    let Some(bitmap_rel) = record.bitmap_file.clone() else {
+        return Err(invalid(
+            "IMAGE_EVICTED: 该历史图片的高清原图缓存已超出全局 50 张 LRU 上限并被清理，仅保留目录索引与低清缩略图。",
+        ));
+    };
+    let bitmap_path = resolve_asset_path(&store_dir, &bitmap_rel)?;
+    if !bitmap_path.is_file() {
+        return Err(invalid(
+            "IMAGE_EVICTED: 该图片的高清原图文件已不存在，仅保留目录索引与缩略图。",
+        ));
+    }
+    let bytes = fs::read(bitmap_path)?;
+    let mime_type = if record.bitmap_mime_type.trim().is_empty() {
+        default_bitmap_mime_type()
+    } else {
+        record.bitmap_mime_type.clone()
+    };
+    let result = AgentImageOriginalBytes {
+        image_id: record.image_id.clone(),
+        bytes,
+        mime_type,
+        width: record.width,
+        height: record.height,
     };
     record.last_used_at = Utc::now().to_rfc3339();
     write_index(&store_dir, &index)?;
