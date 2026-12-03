@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SourceSegment } from '@/shared/types/domain';
 
 import { SegmentOutlinePanel } from './SegmentOutlinePanel';
+
+afterEach(cleanup);
 
 describe('SegmentOutlinePanel', () => {
   it('renders a collapsible hierarchy and jumps to a heading', () => {
@@ -57,3 +59,20 @@ function segment(
     mineru_metadata: level ? { level: String(level) } : {}
   };
 }
+
+it('opens a saved block note from the notes navigation and shows an empty annotation state', () => {
+  const openNote = vi.fn(), changeView = vi.fn();
+  const source = segment('body', 'Source', null, 'paragraph');
+  render(<SegmentOutlinePanel activeSegmentUid={null} focusSegmentUid={null} open initialView="notes" onViewChange={changeView}
+    segments={[source]} notesBySegmentUid={new Map([['body', { segment_uid: 'body', text: 'Saved research note', created_at: '', updated_at: '' }]])}
+    annotationsBySegmentUid={new Map()} onOpenNote={openNote} onOpenAnnotation={vi.fn()}
+    onClose={vi.fn()} onJumpToSegment={vi.fn()}/>);
+  fireEvent.click(screen.getByRole('button', { name: /Saved research note/ }));
+  expect(openNote).toHaveBeenCalledWith(source);
+  fireEvent.click(screen.getByRole('button', { name: '批注 0' }));
+  expect(changeView).toHaveBeenLastCalledWith('annotations');
+  expect(screen.getByRole('button', { name: '批注 0' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('status').textContent).toContain('暂无批注');
+  fireEvent.click(screen.getByRole('button', { name: '笔记 1' }));
+  expect(screen.getByText('Saved research note')).toBeTruthy();
+});

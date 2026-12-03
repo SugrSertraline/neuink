@@ -16,3 +16,7 @@ export function clearNotificationHistory() {
   records = [];
   listeners.forEach(listener => listener());
 }
+export function removeNotification(id: string) {
+  records = records.filter(record => record.id !== id);
+  listeners.forEach(listener => listener());
+}

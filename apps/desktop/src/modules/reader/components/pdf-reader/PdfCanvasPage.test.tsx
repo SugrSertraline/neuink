@@ -319,7 +319,7 @@ describe('PdfCanvasPage', () => {
     expect(highlight).not.toBeNull();
     expect((highlight as HTMLElement).style.left).toBe('10%');
     expect((highlight as HTMLElement).style.top).toBe('20%');
-    expect((highlight as HTMLElement).style.mixBlendMode).toBe('multiply');
+    expect((highlight as HTMLElement).style.borderBottomWidth).toBe('2px');
     expect(highlight?.getAttribute('data-pdf-annotation-active')).toBe('true');
     expect(highlight?.classList.contains('pdf-annotation-highlight-active')).toBe(true);
     expect(textLayer?.classList.contains('z-[2]')).toBe(true);
@@ -597,3 +597,25 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+it('paints a translucent highlight and only one baseline for overlapping same-line rectangles', () => {
+  const view = render(<PdfTextSelectionHighlightLayer highlights={[
+    { color: 'yellow', id: 'a:0', rect: [100, 200, 300, 220] },
+    { color: 'yellow', id: 'a:1', rect: [100, 201, 300, 222] }
+  ]}/>);
+  const marks = view.container.querySelectorAll<HTMLElement>('[data-pdf-text-highlight]');
+  expect(marks.length).toBe(1);
+  expect(marks[0].style.top).toBe('20%');
+  expect(marks[0].style.height).toBe('2.2%');
+  expect(marks[0].style.borderBottomWidth).toBe('2px');
+  expect(marks[0].style.backgroundColor).toBeTruthy();
+});
+
+it('keeps neighbouring lines and different annotation colours separate', () => {
+  const view = render(<PdfTextSelectionHighlightLayer highlights={[
+    { color: 'yellow', id: 'a:0', rect: [100, 200, 300, 220] },
+    { color: 'yellow', id: 'a:1', rect: [100, 225, 300, 245] },
+    { color: 'blue', id: 'b:0', rect: [100, 200, 300, 220] }
+  ]}/>);
+  expect(view.container.querySelectorAll('[data-pdf-text-highlight]').length).toBe(3);
+});

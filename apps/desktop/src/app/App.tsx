@@ -108,9 +108,8 @@ import { useSurfaceCloseGuard } from './useSurfaceCloseGuard';
 import { useSidebarResize } from './useSidebarResize';
 import { useUnsavedWindowCloseGuard } from './useUnsavedWindowCloseGuard';
 import { UnsavedWindowDialog } from './UnsavedWindowDialog';
-import { RecoveryCenter } from './useRecoveryCenter';
 import { EditRecoveryRoot } from '@/shared/hooks/useFormRecovery';
-import { recoverySurface, unsavedSurface } from './editRecoveryNavigation';
+import { unsavedSurface } from './editRecoveryNavigation';
 import type { PdfJumpRequest, SidePaneState, SidePaneTarget } from '../modules/reader/types';
 import { SearchDialog } from '../modules/search/components/SearchDialog';
 import { AssistantReplyActionsContext } from '../modules/assistant/components/AssistantReplyActionsContext';
@@ -1841,10 +1840,7 @@ export function App() {
         if (!await saveMarkdownNotesForOwner(entryId) || !await saveEntrySegmentEditorsBeforeCopy(entryId)) throw new Error('来源条目仍有未保存内容。请保存笔记或条目信息后再导入本地副本。');
       }}>
     <div className="app gap-0">
-      <TitleBar onOpenSearch={() => setSearchDialogOpen(true)} recoveryAction={<RecoveryCenter root={workspace.root} onOpen={draft => {
-        const surface = recoverySurface(draft);
-        openWorkspaceSurface(['note', 'owned-note', 'segment-notes', 'entry-overview'].includes(surface.kind) ? { ...surface, viewId: `recovery:${crypto.randomUUID()}` } : surface);
-      }} />} />
+      <TitleBar onOpenSearch={() => setSearchDialogOpen(true)} />
       {duplicateReview.dialog}
       {pdfDropImport.dragActive ? (
         <div

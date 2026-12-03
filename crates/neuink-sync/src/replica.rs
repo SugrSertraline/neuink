@@ -1,6 +1,7 @@
 //! Durable replica journal. Desktop content adapters must commit through this
 //! interface before treating a remote update as applied to the user workspace.
 mod lifecycle;
+mod reading;
 mod rebaseline;
 mod resolution;
 pub use resolution::ResolutionMember;
@@ -333,7 +334,19 @@ impl Replica {
             .as_ref()
             .is_some_and(|(content, _, dirty)| *dirty && *content != incoming)
         {
-            tx.execute("INSERT INTO conflicts(id,remote) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET remote=?2",params![change.object_id,encode(change)?]).map_err(error)?;
+            let merged = if change.kind == ObjectKind::ReadingState {
+                current.as_ref().and_then(|(local,_,_)| local.as_deref())
+                    .zip(change.content.as_ref()).and_then(|(local,remote)| reading::merge(local,remote))
+            } else { None };
+            if let Some(merged) = merged {
+                let merged = encode(&merged)?;
+                tx.execute("UPDATE documents SET content=?2,base_content=?3,revision=?4,dirty=?5 WHERE id=?1",
+                    params![change.object_id,merged,incoming,change.revision,Some(&merged)!=incoming.as_ref()]).map_err(error)?;
+                tx.execute("DELETE FROM outbox WHERE object_id=?1",[&change.object_id]).map_err(error)?;
+                tx.execute("DELETE FROM conflicts WHERE id=?1",[&change.object_id]).map_err(error)?;
+            } else {
+                tx.execute("INSERT INTO conflicts(id,remote) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET remote=?2",params![change.object_id,encode(change)?]).map_err(error)?;
+            }
         } else {
             tx.execute("INSERT INTO documents(id,kind,content,base_content,revision,dirty) VALUES(?1,?2,?3,?3,?4,0) ON CONFLICT(id) DO UPDATE SET content=?3,base_content=?3,revision=?4,dirty=0",params![change.object_id,encode(&change.kind)?,incoming,change.revision]).map_err(error)?;
             tx.execute("DELETE FROM outbox WHERE object_id=?1", [&change.object_id])

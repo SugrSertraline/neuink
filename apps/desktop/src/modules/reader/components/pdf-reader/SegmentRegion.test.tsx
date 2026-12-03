@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { cloneElement } from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +14,37 @@ describe('PDF segment preview layout', () => {
     expect(long.contentStyle.fontSize).toBe(short.contentStyle.fontSize);
     expect(long.contentStyle.lineHeight).toBe(short.contentStyle.lineHeight);
     expect(long.contentStyle.columnCount).toBe(1);
+  });
+
+  it('offers a direct add-note button on hover without selecting the block', () => {
+    const open = vi.fn(), toggle = vi.fn(), annotations = vi.fn();
+    const region = <SegmentRegion active={false} flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
+      pageIdx={0} previewPosition={null} previewAnnotations={[]} previewNote={null}
+      previewShowOriginal={false} previewShowTranslation={false} previewShowNote={false} previewShowAnnotation={false} previewShowRegion={false}
+      regionBbox={[100, 100, 800, 300]} regionId="note-hover" segment={{ uid: 'note-hover', markdown: null, segment_type: 'paragraph', page_idx: 0, text: 'Text', bbox: [100, 100, 800, 300] }}
+      showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
+      onOpenNote={open} onOpenAnnotation={annotations} annotationCount={3} onToggleSegment={toggle} />;
+    const ui = render(region);
+    fireEvent.click(ui.getByRole('button', { name: '添加块笔记' }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(toggle).not.toHaveBeenCalled();
+    ui.rerender(cloneElement(region, { openedPanel: 'segment' }));
+    expect(ui.queryByRole('button', { name: '添加块笔记' })).toBeNull();
+    fireEvent.click(ui.getByRole('button', { name: '添加块批注' }));
+    expect(annotations).toHaveBeenCalledOnce();
+    ui.rerender(cloneElement(region, { openedPanel: 'annotation' }));
+    expect(ui.queryByRole('button', { name: '添加块批注' })).toBeNull();
+    expect(ui.getByRole('button', { name: '添加块笔记' })).toBeTruthy();
+    const first = { annotation_id: 'a1', segment_uid: 'note-hover', kind: 'comment', content: 'First', importance: 'normal' as const, created_at: '', updated_at: '' };
+    const second = { ...first, annotation_id: 'a2', content: 'Second' };
+    ui.rerender(cloneElement(region, { previewAnnotations: [first, second], openedPanel: undefined }));
+    fireEvent.pointerEnter(ui.getByRole('button', { name: '打开批注 2' }));
+    expect(ui.container.querySelector('[data-annotation-anchor-preview]')).toBeTruthy();
+    fireEvent.click(ui.getByRole('button', { name: '打开批注 2' }));
+    expect(annotations).toHaveBeenLastCalledWith(region.props.segment, 'a2');
+    ui.rerender(cloneElement(region, { previewAnnotations: [first, second], openedPanel: 'annotation', openedAnnotationId: 'a2' }));
+    expect(ui.queryByRole('button', { name: '打开批注 2' })).toBeNull();
+    expect(ui.getByRole('button', { name: '打开批注 1' })).toBeTruthy();
   });
 
   it('lets paragraph previews receive pointers and scroll without closing or selecting the source', () => {
@@ -173,7 +205,7 @@ describe('PDF segment preview layout', () => {
     expect(document.body.textContent).toContain('Note and annotation preview content');
   });
 
-  it('keeps expanded corner indicators fully outside the selectable segment text', () => {
+  it('places note and annotation actions on opposite sides outside the block', () => {
     render(
       <SegmentRegion
         active
@@ -210,13 +242,15 @@ describe('PDF segment preview layout', () => {
         translationStatus={null}
         translationVisible={false}
         workspaceRoot={null}
+        onOpenNote={vi.fn()}
+        onOpenAnnotation={vi.fn()}
         onAddSourceLink={vi.fn()}
         onToggleSegment={vi.fn()}
       />
     );
 
-    expect(document.querySelector('[title="片段笔记"]')?.className).toContain('-translate-x-full');
-    expect(document.querySelector('[title="批注"]')?.className).toContain('translate-x-full');
+    expect((document.querySelector('[data-block-action="note"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
+    expect((document.querySelector('[data-block-action="annotation"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
     expect(document.querySelector('[title="1 个笔记引用"]')?.className).toContain('-translate-x-full');
   });
 

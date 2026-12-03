@@ -146,12 +146,12 @@ export function CloudSyncControls({ active }: { active: boolean }) {
           }}>取消本次</Button>}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs leading-5 text-muted-foreground">本地变更合并后自动同步，每分钟检查云端。关闭开关会暂停同步并停止本次任务，已完成内容和队列保留。</p>
+          <p className="text-xs leading-5 text-muted-foreground">本地变更稳定约 15 秒后自动同步，每 5 分钟检查云端。关闭开关会暂停同步并停止本次任务，已完成内容和队列保留。</p>
           <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setMaintenance(true)}>同步维护</Button>
         </div>
         <Dialog open={maintenance} onOpenChange={setMaintenance}>
           <DialogContent layout="bounded" className="h-auto max-h-[calc(100%-2rem)]">
-            <DialogHeader><DialogTitle>同步维护</DialogTitle><DialogDescription>恢复服务器备份或设备长期离线后，可在这里重新核对。日常同步无需使用。</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle>同步维护</DialogTitle><DialogDescription>服务器恢复、设备长期离线或旧版本快照缺失时，可在这里重新核对。</DialogDescription></DialogHeader>
             <DialogBody className="space-y-3 text-sm">
               <p>重新核对会先比较本地与云端，确认后才更新同步基线；不会直接覆盖尚未确认的冲突。</p>
               <CloudRebaseline key={state.root + ':rebaseline'} root={state.root} disabled={state.task.running} onChanged={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />
@@ -170,6 +170,7 @@ export function CloudSyncControls({ active }: { active: boolean }) {
       {state.binding && <CloudSyncConflicts key={state.root} root={state.root} showTrigger={conflictCount > 0 || !!state.conflict_error} disabled={state.task.running} onResolved={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />}
       {result && <div role="status" className="space-y-1 text-xs">
         {(result.failures.length > 0 || conflictCount > 0 || result.uploads_blocked) && <h4 className="font-medium">同步问题</h4>}
+        {result.failures.some(([, reason]) => reason.includes('旧版本快照')) && <div className="space-y-1"><p>同步队列引用的旧快照已不可用。反复重试无法补回快照，请先核对云端版本；当前文件会保留，双方修改会作为冲突处理。</p><Button size="sm" variant="outline" onClick={() => setMaintenance(true)}>修复旧快照同步问题</Button></div>}
         {result.failures.some(([, reason]) => reason.includes('依赖尚未就绪')) && <p>依赖未就绪不属于版本冲突。请先确认相关来源条目、解析结果及标签可用，再点击“重试同步”；待同步内容已保留。</p>}
         {!!result.pending && <p>仍有 {result.pending} 项等待后续同步；删除前快照确认后才发布删除。</p>}
         {result.uploads_blocked && <p>配额不足，自动上传已暂停，云端下载继续。释放空间或增加配额后自动恢复，也可点击“重试同步”；本地内容和队列已保留。</p>}

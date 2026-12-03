@@ -50,6 +50,10 @@ export function forgetEditRecovery(root: string, key: string) {
   schedule(root, state); emit();
 }
 export function claimEditRecovery(root: string, key: string) { store(root).restorable.delete(key); emit(); }
+export function releaseEditRecovery(root: string, key: string) {
+  const state = store(root), draft = state.drafts.get(key);
+  if (draft) { state.restorable.set(key, draft); emit(); }
+}
 export function requestEditRecovery(root: string, key: string) { store(root).requested = key; emit(); }
 function schedule(root: string, state: Store) {
   // Bounded delay: continuous typing cannot postpone the checkpoint indefinitely.

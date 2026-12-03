@@ -1,5 +1,6 @@
 //! Verified downloads are published only by Workspace, behind a recovery journal.
 mod cache;
+mod collections;
 mod entries;
 mod ideation;
 mod journal;

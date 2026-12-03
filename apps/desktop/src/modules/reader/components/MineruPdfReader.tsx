@@ -58,7 +58,7 @@ import {
 import { mergePdfAnnotationAnchorSegments } from "./pdf-reader/pdfPageAnnotations";
 import { ReaderToolbar } from "./pdf-reader/ReaderToolbar";
 import { ReaderSurfaceFrame } from "./ReaderSurfaceFrame";
-import { SegmentNoteEditor } from "./pdf-reader/SegmentNoteEditor";
+import { BlockNotePanel } from "./pdf-reader/BlockNotePanel";
 import { SegmentRail } from "./pdf-reader/SegmentRail";
 import { SegmentRailLayout } from "./pdf-reader/SegmentRailLayout";
 import {
@@ -499,7 +499,7 @@ function MineruPdfReaderBody({
   } = usePdfReaderZoom({
     entryId: entry.id,
     onInteractionStart: () => setHoveredSegmentUid(null),
-    viewportWidth: pdfViewportWidth,
+    viewportWidth: bookMode ? pdfViewportWidth : Math.max(320, pdfViewportWidth - (segmentOverlayVisible ? 336 : 72)),
     pageDisplayMode: effectivePageDisplayMode,
   });
   const {
@@ -776,12 +776,14 @@ function MineruPdfReaderBody({
 
   const openSegmentNotePane = (segment: SourceSegment) => {
     if (!activateSegment(segment, { mode: "segment" })) return;
+    updateZoom(() => 1);
     setSegmentOverlayOpen(true);
   };
 
   const openSegmentAnnotationPane = (segment: SourceSegment, annotationId?: string) => {
     if (!activateSegment(segment, { mode: "annotation" })) return;
-    if (annotationId) setAnnotationFocusId(annotationId);
+    setAnnotationFocusId(annotationId ?? null);
+    updateZoom(() => 1);
     setSegmentOverlayOpen(true);
   };
 
@@ -1032,6 +1034,74 @@ function MineruPdfReaderBody({
     );
   }
 
+  const recordSide = selectedSegment?.bbox && (selectedSegment.bbox[0] + selectedSegment.bbox[2]) / 2 > 500 ? 'right' : 'left';
+  const segmentPanel = (
+selectedSegment ? (
+              <FloatingSegmentPanel
+                onClose={closeSegmentOverlay}
+                open={segmentOverlayVisible}
+                storageKey={noteMode === "annotation" ? "neuink.reader.segmentPanel.pdf" : `neuink.reader.blockNote.${entry.id}.${selectedSegment.uid}`}
+                compact={!bookMode}
+                preferredSide={recordSide}
+                layoutVersion={pageWidth}
+                label={noteMode === "annotation" ? "批注" : "块笔记"}
+                sourceSegmentUid={selectedSegment.uid}
+              >
+                {noteMode === "annotation" ? (
+                  <SegmentAnnotationEditor
+                    compact={!bookMode}
+                    annotations={annotations}
+                    busy={annotationBusy}
+                    draftScopeKey={editorScopeKey}
+                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
+                    selectedAnnotationId={annotationFocusId}
+                    showCloseButton={false}
+                    relatedSegmentUids={navigableSegments
+                      .filter(
+                        (segment) =>
+                          logicalSegmentUid(segment) === logicalSegmentUid(selectedSegment),
+                      )
+                      .map((segment) => segment.uid)}
+                    segments={navigableSegments}
+                    segment={selectedSegment}
+                    sourceEntryId={entry.id}
+                    workspaceRoot={workspaceRoot}
+                    onClose={closeSegmentOverlay}
+                    onDelete={scheduleAnnotationDelete}
+                    onModeChange={switchReaderPanelMode}
+                    onSave={saveAnnotation}
+                    onSelectAnnotation={(annotation) =>
+                      focusPdfAnnotation(annotation, selectedSegment)
+                    }
+                  />
+                ) : (
+                  <BlockNotePanel
+                    textScale={zoom}
+                    showModeSwitch={false}
+                    annotationCount={
+                      annotationsBySegmentUid.get(selectedSegment.uid)?.length ?? 0
+                    }
+                    busy={noteBusy}
+                    dirty={noteDirty}
+                    noteText={noteText}
+                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
+                    segment={selectedSegment}
+                    showCloseButton={false}
+                    sourceEntryId={entry.id}
+                    translatedText={
+                      translationBySegmentUid.get(selectedSegment.uid)?.translated_text ?? null
+                    }
+                    workspaceRoot={workspaceRoot}
+                    onClose={closeSegmentOverlay}
+                    onModeChange={switchReaderPanelMode}
+                    onNoteTextChange={updateNoteText}
+                    onSave={saveSegmentNote}
+                  />
+                )}
+              </FloatingSegmentPanel>
+            ) : null
+  );
+
   return (
     <PaperReferencesProvider segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} pdfDocument={pdfState.status === "ready" ? pdfState.document : null} hoverEnabled={readerPreferences.paperReferenceHoverEnabled && !readingSession?.resizing}>
     <ReaderSurfaceFrame className="pdf-reader-surface bg-muted/30" toolbar={
@@ -1140,66 +1210,11 @@ function MineruPdfReaderBody({
         }}
       >
         <SegmentRailLayout
-          overlay={
-            selectedSegment ? (
-              <FloatingSegmentPanel
-                onClose={closeSegmentOverlay}
-                open={segmentOverlayVisible}
-                storageKey="neuink.reader.segmentPanel.pdf"
-              >
-                {noteMode === "annotation" ? (
-                  <SegmentAnnotationEditor
-                    annotations={annotations}
-                    busy={annotationBusy}
-                    draftScopeKey={editorScopeKey}
-                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
-                    selectedAnnotationId={annotationFocusId}
-                    showCloseButton={false}
-                    relatedSegmentUids={navigableSegments
-                      .filter(
-                        (segment) =>
-                          logicalSegmentUid(segment) === logicalSegmentUid(selectedSegment),
-                      )
-                      .map((segment) => segment.uid)}
-                    segments={navigableSegments}
-                    segment={selectedSegment}
-                    sourceEntryId={entry.id}
-                    workspaceRoot={workspaceRoot}
-                    onClose={closeSegmentOverlay}
-                    onDelete={scheduleAnnotationDelete}
-                    onModeChange={switchReaderPanelMode}
-                    onSave={saveAnnotation}
-                    onSelectAnnotation={(annotation) =>
-                      focusPdfAnnotation(annotation, selectedSegment)
-                    }
-                  />
-                ) : (
-                  <SegmentNoteEditor
-                    annotationCount={
-                      annotationsBySegmentUid.get(selectedSegment.uid)?.length ?? 0
-                    }
-                    busy={noteBusy}
-                    dirty={noteDirty}
-                    noteText={noteText}
-                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
-                    segment={selectedSegment}
-                    showCloseButton={false}
-                    sourceEntryId={entry.id}
-                    translatedText={
-                      translationBySegmentUid.get(selectedSegment.uid)?.translated_text ?? null
-                    }
-                    workspaceRoot={workspaceRoot}
-                    onClose={closeSegmentOverlay}
-                    onModeChange={switchReaderPanelMode}
-                    onNoteTextChange={updateNoteText}
-                    onSave={saveSegmentNote}
-                  />
-                )}
-              </FloatingSegmentPanel>
-            ) : null
-          }
+          overlay={bookMode ? segmentPanel : undefined}
           rail={
             <SegmentRail
+              onOpenNote={segment => { scrollToMountedOrPendingSegment(segment); openSegmentNotePane(segment); }}
+              onOpenAnnotation={(segment, id) => { scrollToMountedOrPendingSegment(segment); openSegmentAnnotationPane(segment, id); }}
               flashSegmentUid={flashSegmentUid}
               activeSegmentUid={activeScrollSegmentUid}
               annotationsBySegmentUid={annotationsBySegmentUid}
@@ -1228,6 +1243,11 @@ function MineruPdfReaderBody({
         >
 
           <PdfReaderDocumentPane
+            noteOverlay={!bookMode ? segmentPanel : undefined}
+            noteMargin={bookMode ? 0 : segmentOverlayVisible ? 300 : 36}
+            noteSide={recordSide}
+            openedPanel={segmentOverlayVisible ? (noteMode === "annotation" ? "annotation" : "segment") : undefined}
+            openedPanelSegmentUid={segmentOverlayVisible && selectedSegment ? logicalSegmentUid(selectedSegment) : undefined}
             activeAnnotationId={annotationFocusId}
             activeSearchPageIdx={pdfTextSearch.activeMatch?.pageIdx ?? null}
             autoTranslateTextSelection={readerPreferences.autoTranslateTextSelection}
@@ -1286,11 +1306,9 @@ function MineruPdfReaderBody({
             onTranslateSegment={!translationBusy ? translateSingleSegment : undefined}
             onAddSourceLink={readingSession ? (readingSession.note ? createSourceLinkForMarkdownNote : undefined) : activeMarkdownNoteTarget ? createSourceLinkForMarkdownNote : undefined}
             onAddAssistantContext={addSegmentToAssistantContext}
-            onCloseSegmentOverlay={() => {
-              if (readerPreferences.closeSegmentOverlayOnBlankClick) {
-                closeSegmentOverlay();
-              }
-            }}
+            // Open records stay visible while selecting text or clicking paper/viewport whitespace.
+            // The panel close button remains the explicit, draft-guarded dismissal route.
+            onCloseSegmentOverlay={() => {}}
             onCreateTextSelectionAnnotation={createTextSelectionAnnotation}
             onTranslateTextSelection={translateSelectedText}
             onToggleSegment={guardedToggleSegment}

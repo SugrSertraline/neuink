@@ -64,6 +64,7 @@ type AnnotationDraft = {
 };
 
 export function SegmentAnnotationEditor({
+  compact = false,
   annotations,
   busy: externalBusy,
   className,
@@ -83,6 +84,7 @@ export function SegmentAnnotationEditor({
   sourceEntryId,
   workspaceRoot,
 }: {
+  compact?: boolean;
   annotations: Annotation[];
   busy: boolean;
   className?: string;
@@ -373,7 +375,7 @@ export function SegmentAnnotationEditor({
   };
 
   return (
-    <aside ref={editorElement} data-guide={segment ? 'annotation-editor' : undefined} className={cn(
+    <aside ref={editorElement} data-compact-annotation={compact || undefined} data-guide={segment ? 'annotation-editor' : undefined} className={cn(
       "grid min-h-0 min-w-0 max-w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-white",
       className,
     )}>
@@ -381,7 +383,7 @@ export function SegmentAnnotationEditor({
         <EditRecoveryNotice recovery={recovery} />
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">当前片段批注</div>
+            <div className="truncate text-sm font-semibold">{compact ? "当前批注" : "当前片段批注"}</div>
             <div className="mt-0.5 truncate text-xs text-muted-foreground">
               {segment
                 ? `${segmentTypeLabel(segment.segment_type)} · ${pageLabel(segment.page_idx)}`
@@ -415,7 +417,7 @@ export function SegmentAnnotationEditor({
           </div>
         </div>
 
-        <ReaderModeSwitch
+        {!compact && <ReaderModeSwitch
           className="mt-2"
           items={[
             { label: "片段笔记", value: "segment" },
@@ -429,7 +431,7 @@ export function SegmentAnnotationEditor({
           onValueChange={(mode) => {
             if (!dirty) onModeChange(mode);
           }}
-        />
+        />}
       </div>
 
       <div className="min-h-0 min-w-0 overflow-auto p-3">
@@ -440,15 +442,15 @@ export function SegmentAnnotationEditor({
             title="选择一个片段"
           />
         ) : editorMode === "idle" ? (
-          <div className="grid min-h-full min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-2">
-            <SegmentSourceContextPreview
+          <div className={cn("grid min-h-full min-w-0 gap-2", compact ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[auto_auto_minmax(0,1fr)]")}>
+            {!compact && <SegmentSourceContextPreview
               defaultExpanded={sourceInitiallyExpanded}
               highlightSelections={highlightSelections}
               pdfDocument={pdfDocument}
               segment={segment}
               sourceEntryId={sourceEntryId}
               workspaceRoot={workspaceRoot}
-            />
+            />}
 
             <div className="flex min-h-8 items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -481,7 +483,7 @@ export function SegmentAnnotationEditor({
                   </div>
                 ) : (
                   <div className="grid gap-2">
-                    {currentSegmentAnnotations.map((annotation) => {
+                    {(compact ? currentSegmentAnnotations.filter(annotation => annotation.annotation_id === (selectedAnnotationId ?? focusedAnnotationId ?? currentSegmentAnnotations[0]?.annotation_id)) : currentSegmentAnnotations).map((annotation) => {
                       const isSelected =
                         selectedAnnotationId === annotation.annotation_id;
                       return (

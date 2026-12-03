@@ -31,11 +31,13 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
   const recovery = useFormRecovery({ id: 'cloud-profile:' + account.server_id + ':' + account.account_id,
     ownerId: 'cloud-account', label: '云端个人资料', targetId: 'account-profile', value: profile, dirty,
     ready: !!profile, restore: value => { if (value) { setProfile(value); setDirty(true); setEditing(true); } } });
+  const explicitSave = useRef<() => Promise<boolean>>(async () => false);
   const latest = useRef({ busy, dirty, recovery }); latest.current = { busy, dirty, recovery };
   useEffect(() => {
     const unregister = registerSegmentEditorCloseHandler('settings', owner, {
       ...recovery.handlers, settingsTargetId: 'account-profile', isBusy: () => latest.current.busy,
       isDirty: () => latest.current.dirty,
+      saveRecovery: () => explicitSave.current(),
       save: async () => { setMessage('请先保存或放弃个人资料修改。'); return !latest.current.dirty; },
       discard: () => { latest.current.recovery.discard(); setProfile(baseline.current); setDirty(false); },
     });
@@ -52,15 +54,16 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
     return () => { current = false; };
   }, [reload]);
   async function save() {
-    if (!profile || busy || recovery.blocked) return;
+    if (!profile || busy || recovery.blocked) return false;
     setBusy(true); setMessage(''); setError(false);
     try {
       const result = await cloudAccount<{profile_revision:number}>({ action: 'save_profile', profile });
       baseline.current = { ...profile, profile_revision: result.profile_revision };
-      recovery.discard(); setProfile(baseline.current); setDirty(false); setRemote(null); setEditing(false); setMessage('个人资料已保存。');
-    } catch (caught) { setError(true); setMessage(typeof caught === 'string' ? caught : '保存失败，修改仍保留在当前页面。'); }
+      recovery.discard(); setProfile(baseline.current); setDirty(false); setRemote(null); setEditing(false); setMessage('个人资料已保存。'); return true;
+    } catch (caught) { setError(true); setMessage(typeof caught === 'string' ? caught : '保存失败，修改仍保留在当前页面。'); return false; }
     finally { setBusy(false); }
   }
+  explicitSave.current = save;
   return <section id="account-profile" aria-label="个人资料" className="space-y-4">
     {recovery.notice}
     <div className="flex flex-wrap items-start gap-5">

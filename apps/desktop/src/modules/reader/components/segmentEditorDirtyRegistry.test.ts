@@ -100,3 +100,15 @@ describe('segmentEditorDirtyRegistry', () => {
     unregister();
   });
 });
+
+ it('restores an existing editor registration after a recovery editor with the same scope unmounts', async () => {
+  const scope = 'recovery-stack', original = vi.fn(async () => true), dialog = vi.fn(async () => true);
+  const stopOriginal = registerSegmentEditorCloseHandler(scope, 'same-owner', { save: original, discard: () => {} });
+  const stopDialog = registerSegmentEditorCloseHandler(scope, 'same-owner', { save: dialog, discard: () => {} });
+  setSegmentEditorDirty(scope, 'same-owner', true);
+  await saveSegmentEditorsBeforeClose(scope);
+  expect(dialog).toHaveBeenCalledOnce(); expect(original).not.toHaveBeenCalled();
+  stopDialog(); setSegmentEditorDirty(scope, 'same-owner', true);
+  await saveSegmentEditorsBeforeClose(scope);
+  expect(original).toHaveBeenCalledOnce(); stopOriginal();
+});

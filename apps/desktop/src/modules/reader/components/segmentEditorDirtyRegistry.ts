@@ -1,6 +1,8 @@
 type SegmentEditorCloseHandler = {
   discard: () => void;
   save: () => Promise<boolean>;
+  /** Explicit recovery confirmation may submit forms that must not save on close. */
+  saveRecovery?: () => Promise<boolean>;
   isDirty?: () => boolean;
   isBusy?: () => boolean;
   label?: () => string;
@@ -12,6 +14,12 @@ type SegmentEditorCloseHandler = {
 
 const dirtyOwnersByScope = new Map<string, Set<string>>();
 const closeHandlersByScope = new Map<string, Map<string, SegmentEditorCloseHandler>>();
+const registrations = new Map<string, Map<string, SegmentEditorCloseHandler[]>>();
+
+export function recoveryEditorHandlers(root: string, key: string) {
+  return [...closeHandlersByScope.values()].flatMap(handlers => [...handlers.values()])
+    .filter(handler => { const reference = handler.recovery?.(); return reference?.root === root && reference.key === key; });
+}
 
 export function listUnsavedEditors() {
   return [...dirtyOwnersByScope].flatMap(([scopeKey, owners]) => [...owners].map(ownerId => ({
@@ -53,12 +61,19 @@ export function registerSegmentEditorCloseHandler(
 ) {
   scopeKey = normalizeSegmentEditorScope(scopeKey);
   const handlers = closeHandlersByScope.get(scopeKey) ?? new Map();
+  const owners = registrations.get(scopeKey) ?? new Map();
+  const stack = owners.get(ownerId) ?? [];
+  stack.push(handler); owners.set(ownerId, stack); registrations.set(scopeKey, owners);
   handlers.set(ownerId, handler);
   closeHandlersByScope.set(scopeKey, handlers);
 
   return () => {
     const current = closeHandlersByScope.get(scopeKey);
-    current?.delete(ownerId);
+    const index = stack.indexOf(handler);
+    if (index >= 0) stack.splice(index, 1);
+    if (stack.length) current?.set(ownerId, stack[stack.length - 1]);
+    else { current?.delete(ownerId); owners.delete(ownerId); }
+    if (!owners.size) registrations.delete(scopeKey);
     if (current?.size === 0) {
       closeHandlersByScope.delete(scopeKey);
     }

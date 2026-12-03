@@ -425,7 +425,7 @@ export function PdfTextSelectionHighlightLayer({
 }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-[2]" aria-hidden="true">
-      {highlights.map(({ active = false, color, id, rect }) => (
+      {mergeHighlightRows(highlights).map(({ active = false, color, id, rect }) => (
         <span
           className={`absolute rounded-[1px] ${active ? 'pdf-annotation-highlight-active' : ''}`}
           data-pdf-annotation-active={active ? 'true' : undefined}
@@ -475,8 +475,11 @@ function textSelectionHighlightStyle(
 ) {
   const [x0, y0, x1, y1] = rect;
   return {
-    backgroundColor: textSelectionColor(color),
+    backgroundColor: textSelectionColor(color).replace(/0\.9(?:5)?\)/, '0.18)'),
+    borderBottom: `2px solid ${textSelectionColor(color)}`,
+    boxSizing: 'border-box' as const,
     mixBlendMode: 'multiply' as const,
+
     left: `${x0 / 10}%`,
     top: `${y0 / 10}%`,
     width: `${Math.max(0.4, x1 - x0) / 10}%`,
@@ -485,8 +488,28 @@ function textSelectionHighlightStyle(
 }
 
 function textSelectionColor(color: AnnotationHighlightColor) {
-  if (color === 'green') return 'rgb(110 231 183 / 0.38)';
-  if (color === 'blue') return 'rgb(125 211 252 / 0.38)';
-  if (color === 'pink') return 'rgb(249 168 212 / 0.38)';
-  return 'rgb(253 224 71 / 0.4)';
+  if (color === 'green') return 'rgb(5 150 105 / 0.9)';
+  if (color === 'blue') return 'rgb(2 132 199 / 0.9)';
+  if (color === 'pink') return 'rgb(219 39 119 / 0.9)';
+  return 'rgb(202 138 4 / 0.95)';
+}
+
+// PDF text runs can describe one visual line with overlapping boxes and slightly
+// different baselines. Merge only overlapping runs of the same colour and row.
+function mergeHighlightRows(highlights: PdfTextSelectionHighlight[]) {
+  const rows: PdfTextSelectionHighlight[] = [];
+  for (const item of [...highlights].sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0])) {
+    const [left, top, right, bottom] = item.rect;
+    const row = rows.find(candidate => {
+      const [x0, y0, x1, y1] = candidate.rect;
+      const overlap = Math.min(bottom, y1) - Math.max(top, y0);
+      return candidate.color === item.color && overlap >= Math.max(bottom - top, y1 - y0) * 0.65
+        && left <= x1 + 0.5 && right >= x0 - 0.5;
+    });
+    if (row) {
+      row.rect = [Math.min(row.rect[0], left), Math.min(row.rect[1], top), Math.max(row.rect[2], right), Math.max(row.rect[3], bottom)];
+      row.active = row.active || item.active;
+    } else rows.push({ ...item, rect: [...item.rect] });
+  }
+  return rows;
 }

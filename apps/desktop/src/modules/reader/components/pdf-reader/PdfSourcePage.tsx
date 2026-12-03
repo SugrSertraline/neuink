@@ -55,6 +55,7 @@ import { pdfPreviewTextMetrics } from './pdfPreviewTypography';
 const EMPTY_ANNOTATIONS: Annotation[] = [];
 
 function PdfSourcePageImpl({
+  openedPanel, openedPanelSegmentUid,
   activeAnnotationId = null,
   autoTranslateTextSelection = false,
   flashSegmentUid,
@@ -108,6 +109,8 @@ function PdfSourcePageImpl({
   sentenceHoverEnabled = false,
   altClickOpensNote = false,
 }: {
+  openedPanel?: 'segment' | 'annotation';
+  openedPanelSegmentUid?: string;
   activeAnnotationId?: string | null;
   autoTranslateTextSelection?: boolean;
   flashSegmentUid: string | null;
@@ -805,7 +808,7 @@ function PdfSourcePageImpl({
       <div
         ref={hitLayerRef}
         tabIndex={-1}
-        className={`relative w-fit overflow-hidden rounded-md border bg-white shadow-sm ${blockDrag.dragItem
+        className={`relative w-fit overflow-visible rounded-md border bg-white shadow-sm ${blockDrag.dragItem
           ? 'cursor-grabbing [&_.pdf-text-layer]:!cursor-grabbing [&_.pdf-text-layer_span]:!cursor-grabbing'
           : armedRegion ? 'cursor-grab [&_.pdf-text-layer]:!cursor-grab [&_.pdf-text-layer_span]:!cursor-grab' : ''} ${
           searchActive
@@ -1022,11 +1025,11 @@ function PdfSourcePageImpl({
                   }
                   previewNotice={fallback ? [
                     fallback.source && sentenceSelectionEnabled ? '点击句子右上方按钮选中整句；双击选词，拖动自由选字。选中后仍可悬停其他句子。' : null,
-                    hoverPreviewShowOriginal && sentenceHoverShowOriginal && !fallback.source ? '逐句原文暂不可用，已显示整段原文' : null,
-                    hoverPreviewShowTranslation && translationVisible && sentenceHoverShowTranslation && !fallback.translation ? (fallback.paragraphTranslation ? '逐句译文暂不可用，已显示整段译文' : '逐句译文暂不可用，已回退整段；本段尚无译文') : null,
+                    hoverPreviewShowOriginal && sentenceHoverShowOriginal && !fallback.source ? (hoverPreviewShowRegion ? '逐句原文暂不可用，已显示整段原文' : '当前句原文暂不可用') : null,
+                    hoverPreviewShowTranslation && translationVisible && sentenceHoverShowTranslation && !fallback.translation ? (!hoverPreviewShowRegion ? '当前句译文暂不可用' : fallback.paragraphTranslation ? '逐句译文暂不可用，已显示整段译文' : '逐句译文暂不可用，已回退整段；本段尚无译文') : null,
                   ].filter(Boolean).join('；') || null : null}
-                  previewOriginalText={fallback ? (sentenceHoverShowOriginal && fallback.source ? fallback.source : fallback.paragraphSource) : undefined}
-                  previewTranslatedText={fallback ? (sentenceHoverShowTranslation && fallback.translation ? fallback.translation : fallback.paragraphTranslation) : undefined}
+                  previewOriginalText={fallback ? (sentenceHoverShowOriginal ? (fallback.source || (hoverPreviewShowRegion ? fallback.paragraphSource : '')) : fallback.paragraphSource) : undefined}
+                  previewTranslatedText={fallback ? (sentenceHoverShowTranslation ? (fallback.translation || (hoverPreviewShowRegion ? fallback.paragraphTranslation : null)) : fallback.paragraphTranslation) : undefined}
                   previewFontSize={hoverPreviewFontSize}
                   previewSize={hoverPreviewSize}
                   previewShowRegion={hoverPreviewShowRegion}
@@ -1072,6 +1075,11 @@ function PdfSourcePageImpl({
                   replacementFontSize={pageWidth * 9 / 595}
                   translationVisible={translationVisible}
                   workspaceRoot={workspaceRoot}
+                  onOpenNote={onOpenSegmentNote}
+                  onOpenAnnotation={onOpenSegmentAnnotation}
+                  openedAnnotationId={activeAnnotationId ?? undefined}
+                  annotationCount={(annotationsBySegmentUid.get(region.segment.uid) ?? []).length}
+                  openedPanel={openedPanelSegmentUid === region.segment.uid || openedPanelSegmentUid === region.sourceSegment.uid || openedPanelSegmentUid === logicalSegmentUid(region.segment) ? openedPanel : undefined}
                   onAddSourceLink={
                     onAddSourceLink
                       ? () => onAddSourceLink(region.segment)
@@ -1199,7 +1207,7 @@ function PdfSourcePageImpl({
 export const PdfSourcePage = memo(
   PdfSourcePageImpl,
   (previous, next) => {
-    for (const key of Object.keys(previous) as Array<keyof typeof previous>) {
+    for (const key of Array.from(new Set([...Object.keys(previous), ...Object.keys(next)])) as Array<keyof typeof previous>) {
       // Offscreen placeholders still own document geometry. Skipping pageWidth
       // leaves old wide rows in scrollWidth after a split and miscenters the PDF.
       // PdfCanvasPage gates expensive raster/text work with renderEnabled.

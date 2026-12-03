@@ -1,4 +1,5 @@
-import { asSchema, streamText, type ModelMessage, type ToolSet } from 'ai';
+import { ASSISTANT_READ_FAILURES } from '@/shared/lib/assistantReadFailure';
+import { asSchema, generateText, streamText, type ModelMessage, type ToolSet } from 'ai';
 import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
 import type { LlmProfile } from '@/shared/ipc/assistantApi';
@@ -111,9 +112,34 @@ export function createAgentDriver(options: {
       }
       requestSignal.throwIfAborted();
       // Preserve provider reasoning/signatures and tool-call metadata, not just text.
-      const result = await response.response;
+      let result = await response.response;
+      let finishReason = await response.finishReason;
       const usage = await response.usage;
       options.budget?.usage(usage.inputTokens, usage.outputTokens);
+      // An empty stream is a provider/transport failure, not a citation violation.
+      // No tool was requested or executed, so retrying this model turn cannot replay effects.
+      if (!text.trim() && !calls.length && finishReason !== 'length') {
+        options.budget?.turn();
+        const recovered = await generateText({
+          model: createNeuinkModel(options.settings), ...generationSettings(options.settings),
+          system, messages: projected, tools: availability.tools,
+          toolChoice: availability.finish ? 'none' : 'auto', abortSignal: requestSignal, maxRetries: 0
+        });
+        requestSignal.throwIfAborted();
+        options.budget?.usage(recovered.usage.inputTokens, recovered.usage.outputTokens);
+        text = recovered.text;
+        result = recovered.response;
+        finishReason = recovered.finishReason;
+        for (const call of recovered.toolCalls) calls.push({
+          id: call.toolCallId, name: call.toolName, input: call.input,
+          error: call.invalid ? toolCallError(call.toolName, call.error, availability.tools) : undefined,
+          errorCode: call.invalid ? Object.prototype.hasOwnProperty.call(availability.tools, call.toolName)
+            ? 'TOOL_INVALID_ARGUMENTS' : 'TOOL_NOT_AVAILABLE' : undefined
+        });
+        if (!text.trim() && !calls.length && finishReason !== 'length') {
+          throw new AgentStoppedError(ASSISTANT_READ_FAILURES.emptyModel);
+        }
+      }
       projector.recordUsage(usage.inputTokens, requestLength);
       const contextUsage = projector.contextUsage();
       if (contextUsage) {
@@ -124,7 +150,7 @@ export function createAgentDriver(options: {
       if (availability.finish && calls.length) {
         throw new AgentStoppedError('模型在总结阶段仍尝试调用工具，已安全停止，未执行这些操作。');
       }
-      if (await response.finishReason === 'length') {
+      if (finishReason === 'length') {
         for (const call of calls) {
           call.error = 'Model output was truncated. Reissue a complete tool call; no action was executed.';
           call.errorCode = 'TOOL_INVALID_ARGUMENTS';

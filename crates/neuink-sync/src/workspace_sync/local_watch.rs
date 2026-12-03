@@ -36,6 +36,7 @@ fn relevant(path: &str) -> bool {
     ) || matches!(
         path,
         "neuink.workspace.json"
+            | "field-definitions.json"
             | "user-preferences.json"
             | "lifecycle-sequence.json"
             | "child-lifecycle-sequence.json"

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { safeAssistantReadFailure } from './assistantReadFailure';
+import { ASSISTANT_READ_FAILURES, safeAssistantReadFailure } from './assistantReadFailure';
 import { safeArxivGateMessage } from './arxivGateStatus';
 import { safeAssistantModelError } from './assistantModelErrors';
 
@@ -66,6 +66,8 @@ export function assistantToolErrorNotice({ streaming, hasAnswer, runStatus }: {
 export function assistantErrorDiagnostic(error: unknown): string {
   if (safeAssistantModelError(error)) return '模型服务余额或额度不足 · HTTP 402';
   const knownFailure = safeAssistantReadFailure(error);
+  if (knownFailure === ASSISTANT_READ_FAILURES.emptyModel) return '模型返回空响应';
+  if (knownFailure === ASSISTANT_READ_FAILURES.modelEndpoint) return '模型 API 地址错误';
   if (knownFailure && /引用|来源核实/.test(knownFailure)) return '引用或输出要求未满足';
   let text = '';
   try {

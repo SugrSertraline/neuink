@@ -76,6 +76,7 @@ export function SegmentNoteEditor({
   pdfDocument,
   sourceInitiallyExpanded = false,
   showCloseButton = true,
+  showModeSwitch = true,
   segment,
   sourceEntryId,
   translatedText,
@@ -95,6 +96,7 @@ export function SegmentNoteEditor({
   pdfDocument?: PDFDocumentProxy | null;
   sourceInitiallyExpanded?: boolean;
   showCloseButton?: boolean;
+  showModeSwitch?: boolean;
   segment: SourceSegment | null;
   sourceEntryId: string;
   translatedText?: string | null;
@@ -248,7 +250,7 @@ export function SegmentNoteEditor({
           </div>
         </div>
 
-        <ReaderModeSwitch
+        {showModeSwitch && <ReaderModeSwitch
           className="mt-2"
           items={[
             { label: '片段笔记', value: 'segment' },
@@ -256,7 +258,7 @@ export function SegmentNoteEditor({
           ]}
           value="segment"
           onValueChange={onModeChange}
-        />
+        />}
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden p-3">

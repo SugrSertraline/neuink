@@ -90,7 +90,7 @@ describe('PdfSourcePage performance boundaries', () => {
       fireEvent.pointerMove(hit, { buttons: 0, clientX: 100, clientY: 70 });
       act(() => vi.advanceTimersByTime(20));
       expect(ui.container.querySelector('[data-pdf-hover-sentence]')).toBeNull();
-      expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('逐句原文暂不可用');
+      expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('当前句原文暂不可用');
       ui.rerender(cloneElement(pdfSourcePage(page), { hoverPreviewEnabled: false, sentenceHoverEnabled: false,
         sentenceLinkEnabled: true, onToggleSegment }));
       expect(ui.container.querySelector('[data-pdf-hover-sentence]')).toBeNull();

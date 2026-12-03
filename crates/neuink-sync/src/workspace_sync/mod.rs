@@ -6,6 +6,8 @@ pub mod entry_status;
 pub mod cloud_contents;
 mod children;
 pub mod conflicts;
+#[cfg(test)]
+mod personal_data_tests;
 mod inbound;
 mod lifecycle;
 mod observe;

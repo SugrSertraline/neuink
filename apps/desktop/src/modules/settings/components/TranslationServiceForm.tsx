@@ -38,12 +38,14 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
     reveal });
   useEffect(() => { if (recovery.pending && disclosure.current) disclosure.current.open = true; }, [recovery.pending?.key]);
   const recoveryRef = useRef(recovery); recoveryRef.current = recovery;
+  const explicitSave = useRef<() => Promise<boolean>>(async () => false);
   const latest = useRef({ dirty, saved }); latest.current = { dirty, saved };
   useEffect(() => {
     mounted.current = true;
     const unregister = registerSegmentEditorCloseHandler('settings', owner, {
       ...recovery.handlers,
       isBusy: () => pending.current,
+      saveRecovery: () => explicitSave.current(),
       settingsTargetId: 'translation-sources',
       label: () => `${translationServices[latest.current.saved.provider as TranslationServiceProvider].label} · 翻译服务配置`,
       reveal,
@@ -61,7 +63,7 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
     setDraft(current => current && { ...current, ...value }); setTestResult(''); setError('');
   };
   const run = async (test: boolean) => {
-    if (!draft || pending.current || recovery.blocked) return;
+    if (!draft || pending.current || recovery.blocked) return false;
     const version = generation.current;
     pending.current = true; setBusy(true); setError(''); setTestResult('');
     const { has_key: _, ...config } = draft;
@@ -72,13 +74,15 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
         if (mounted.current && version === generation.current) setTestResult(`测试译文：${result}`);
       } else {
         await testSelectionTranslationService(request);
-        if (!mounted.current || version !== generation.current) return;
+        if (!mounted.current || version !== generation.current) return false;
         const result = await saveTranslationService(request);
         if (mounted.current && version === generation.current) { setSaved(result); setDraft(result); setApiKey(''); setTestResult('验证成功，配置已保存。可在下方“翻译行为”中选择使用。'); }
       }
-    } catch (caught) { if (mounted.current && version === generation.current) setError(typeof caught === 'string' ? caught : '操作未完成，请检查配置后重试。'); }
+      return mounted.current && version === generation.current;
+    } catch (caught) { if (mounted.current && version === generation.current) setError(typeof caught === 'string' ? caught : '操作未完成，请检查配置后重试。'); return false; }
     finally { pending.current = false; if (mounted.current) setBusy(false); }
   };
+  explicitSave.current = () => run(false);
   const preset = translationServices[draft.provider as TranslationServiceProvider];
   const input = (field: 'endpoint' | 'model' | 'region', label: string, placeholder = '') => <div className="grid min-w-0 gap-1.5">
     <Label htmlFor={`${owner}-${field}`}>{label}</Label>

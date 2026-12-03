@@ -62,7 +62,7 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     bbox: [10, 20, 650, 140], text, markdown: text };
   const props: Props = {
     page: groupSegmentsByPage([source], 1)[0], pageWidth: 800, pdfDocument: {} as PDFDocumentProxy,
-    flashSegmentUid: null, hoveredSegmentUid: null, hoverPreviewEnabled: true, hoverPreviewShowRegion: false,
+    flashSegmentUid: null, hoveredSegmentUid: null, hoverPreviewEnabled: true, hoverPreviewShowRegion: true,
     hoverPreviewShowOriginal: false, hoverPreviewShowNote: false, hoverPreviewShowAnnotation: false,
     hoverPreviewShowTranslation: true, inlineAnnotationHoverEnabled: false, sentenceHoverEnabled: true,
     sentenceHoverShowOriginal: false, sentenceHoverShowTranslation: true, notesBySegmentUid: new Map(),
@@ -97,6 +97,45 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
 }
 
 describe('PDF sentence translation fallback', () => {
+  it('does not expand an unaligned sentence into a paragraph when region highlighting is off', () => {
+    const ui = setup({ hoverPreviewShowRegion: false, hoverPreviewShowOriginal: true,
+      sentenceHoverShowOriginal: true });
+    ui.hover();
+    const preview = ui.getByRole('region', { name: '片段悬停预览' });
+    expect(preview.textContent).toContain('The model predicts future traffic.');
+    expect(preview.textContent).not.toContain('Traffic flow changes rapidly.');
+    expect(preview.textContent).not.toContain(paragraphText);
+    expect(preview.textContent).toContain('当前句译文暂不可用');
+    ui.update({ hoverPreviewShowRegion: true });
+    expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain(paragraphText);
+  });
+
+  it('does not show paragraph source when sentence geometry is missing and regions are off', () => {
+    const ui = setup({ geometry: false, hoverPreviewShowRegion: false, hoverPreviewShowOriginal: true,
+      sentenceHoverShowOriginal: true, hoverPreviewShowTranslation: false });
+    ui.hover();
+    expect(ui.queryByText(sourceText)).toBeNull();
+    expect(ui.getByText('当前句原文暂不可用')).toBeTruthy();
+  });
+
+  it('shows only the hovered aligned sentence with regions off', () => {
+    const ui = setup({ hoverPreviewShowRegion: false, translated: alignedText,
+      hoverPreviewShowOriginal: true, sentenceHoverShowOriginal: true });
+    ui.hover();
+    const preview = ui.getByRole('region', { name: '片段悬停预览' });
+    expect(preview.textContent).toContain('The model predicts future traffic.');
+    expect(preview.textContent).toContain('模型预测未来交通流量。');
+    expect(preview.textContent).not.toContain('Traffic flow changes rapidly.');
+    expect(preview.textContent).not.toContain('交通流量迅速变化。');
+    const region = ui.hit.querySelector<HTMLElement>('[data-segment-uid="paragraph"]')!;
+    expect(region.style.backgroundColor).toBe('transparent');
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence="1"]')).toBeTruthy();
+    ui.update({ hoverPreviewShowRegion: true });
+    expect(region.style.backgroundColor).not.toBe('transparent');
+    ui.update({ hoverPreviewShowRegion: false });
+    expect(region.style.backgroundColor).toBe('transparent');
+  });
+
   it('selects visible translated sentences and shows their original without an API request', async () => {
     Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
       value() { return new DOMRect(20, 60, 400, 20); } });

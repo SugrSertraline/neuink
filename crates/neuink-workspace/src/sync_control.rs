@@ -41,6 +41,7 @@ pub fn change_stamp(root: &Path) -> io::Result<String> {
     let mut stamps = BTreeMap::new();
     for name in [
         "neuink.workspace.json",
+        "field-definitions.json",
         "ideation/state.json",
         "lifecycle-sequence.json",
         "child-lifecycle-sequence.json",

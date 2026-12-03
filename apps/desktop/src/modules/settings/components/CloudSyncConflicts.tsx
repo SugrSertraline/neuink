@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { RecoveryEditorContext } from '@/shared/lib/recoveryEditorContext';
 import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
 import { CloudDeletionGroup } from './CloudDeletionGroup';
@@ -19,6 +20,7 @@ function describe(value: unknown): string {
 /** Comparison state belongs to this dialog; DialogBody owns all scrolling. */
 export function CloudSyncConflicts({ root, disabled, onResolved, showTrigger = true }: { root: string; disabled: boolean; onResolved: () => void; showTrigger?: boolean }) {
   const owner = useId();
+  const recoveryDialog = useContext(RecoveryEditorContext);
   const [mergeToken, setMergeToken] = useState('');
   const [merge, setMerge] = useState<string | null>(null);
   const [mergeConfirm, setMergeConfirm] = useState(false);
@@ -28,15 +30,31 @@ export function CloudSyncConflicts({ root, disabled, onResolved, showTrigger = t
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (recoveryDialog?.draft.ownerId !== 'cloud-conflict' || recoveryDialog.root !== root) return;
+    let live = true;
+    setOpen(true); setBusy(true); setError('');
+    void (async () => {
+      const parts: unknown = JSON.parse(recoveryDialog.draft.key);
+      const key = Array.isArray(parts) ? parts[parts.length - 1] : null;
+      if (typeof key !== 'string' || !key.startsWith('cloud-conflict:')) throw new Error('冲突草稿标识无效');
+      const id = key.slice('cloud-conflict:'.length);
+      const result = await cloudAccount<CloudConflict>({ action: 'sync_conflict_notes', root, id });
+      if (live) { setIds([id]); setDetail(result); }
+    })().catch(reason => { if (live) setError(String(reason)); }).finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [recoveryDialog?.draft.key, root]);
   const recovery = useFormRecovery({ root, id: 'cloud-conflict:' + (detail?.remote.object_id ?? 'unselected'),
     ownerId: 'cloud-conflict', targetId: 'data-cloud-account', label: '同步冲突合并',
     value: { markdown: merge ?? '', token: mergeToken }, dirty: merge !== null, ready: !!detail,
     restore: value => { setMerge(value.markdown); setMergeToken(value.token); setMergeConfirm(false); } });
   const current = useRef({ merge, busy, recovery }); current.current = { merge, busy, recovery };
+  const explicitSave = useRef<() => Promise<boolean>>(async () => false);
   useEffect(() => {
     const stop = registerSegmentEditorCloseHandler('settings', owner, {
       ...recovery.handlers, settingsTargetId: 'data-cloud-account', isBusy: () => current.current.busy,
       isDirty: () => current.current.merge !== null,
+      saveRecovery: () => explicitSave.current(),
       save: async () => { setError('请先在冲突窗口确认保存合并正文，或保留草稿后退出。'); return false; },
       discard: () => { current.current.recovery.discard(); setMerge(null); setMergeConfirm(false); },
     });
@@ -53,6 +71,15 @@ export function CloudSyncConflicts({ root, disabled, onResolved, showTrigger = t
     setDetail(null); setConfirm(null); setMerge(null); setMergeConfirm(false);
     setIds(await cloudAccount<string[]>({ action: 'sync_conflicts', root }));
   }
+  explicitSave.current = async () => {
+    if (!detail || merge === null || busy || recovery.blocked) return false;
+    setBusy(true); setError('');
+    try {
+      await cloudAccount({ action: 'sync_merge_note', root, id: detail.remote.object_id, token: mergeToken, markdown: merge });
+      recovery.discard(); await reload(); onResolved(); return true;
+    } catch (reason) { setError(String(reason)); return false; }
+    finally { setBusy(false); }
+  };
   return <>
     {showTrigger && <Button size="sm" variant="outline" disabled={disabled} onClick={() => { setOpen(true); void perform(reload); }}>查看及处理冲突</Button>}
     <Dialog open={open} onOpenChange={value => { if (!busy && (value || merge === null)) setOpen(value); }}>

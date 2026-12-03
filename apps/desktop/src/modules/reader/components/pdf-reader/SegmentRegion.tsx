@@ -66,7 +66,8 @@ function SegmentRegionImpl({
   onAddSourceLink,
   onPreviewPointerEnter,
   onPreviewPointerLeave,
-  onToggleSegment
+  onToggleSegment,
+  onOpenNote, onOpenAnnotation, openedPanel, openedAnnotationId
 }: {
   flashed: boolean;
   hasAnnotation: boolean;
@@ -111,7 +112,20 @@ function SegmentRegionImpl({
   onPreviewPointerEnter?: () => void;
   onPreviewPointerLeave?: () => void;
   onToggleSegment: (segment: SourceSegment) => void;
+  onOpenNote?: (segment: SourceSegment) => void;
+  onOpenAnnotation?: (segment: SourceSegment, annotationId?: string) => void;
+  openedAnnotationId?: string;
+  openedPanel?: 'segment' | 'annotation';
+  annotationCount?: number;
 }) {
+  const [hoveredAnnotationButton, setHoveredAnnotationButton] = useState<Annotation | null>(null);
+  const [noteActionHeld, setNoteActionHeld] = useState(false);
+  const [noteActionVisible, setNoteActionVisible] = useState(hovered || active);
+  useEffect(() => {
+    if (hovered || active || noteActionHeld) { setNoteActionVisible(true); return; }
+    const timer = window.setTimeout(() => setNoteActionVisible(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [hovered, active, noteActionHeld]);
   const [hoveredListItemBbox, setHoveredListItemBbox] = useState<ListItemRegion['bbox'] | null>(null);
   const [x0, y0, x1, y1] = regionBbox;
   const color = segmentColor(segment.segment_type);
@@ -186,7 +200,7 @@ function SegmentRegionImpl({
           : showTranslationMask
             ? '1.5px solid transparent'
             : `1.5px solid ${visible ? color : 'transparent'}`,
-        backgroundColor: showTranslationMask
+        backgroundColor: showTranslationMask || !visible
           ? 'transparent'
           : active
             ? `${color}24`
@@ -232,30 +246,46 @@ function SegmentRegionImpl({
         />
       ) : null}
 
-      {hasNote ? (
-        <span
-          className={cn(
-            segmentIndicatorClassName('top-left', indicatorsExpanded),
-            'bg-primary text-primary-foreground ring-primary/15'
-          )}
-          title="片段笔记"
-        >
-          <StickyNote size={11} aria-hidden="true" />
-          {indicatorsExpanded ? <span className="pr-0.5">笔记</span> : null}
-        </span>
+      {noteActionVisible && openedPanel !== 'segment' && onOpenNote && !interactionSuppressed ? (
+        <button type="button" data-block-action="note"
+          className="absolute top-0 z-[8] inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm"
+          style={{ right: 'calc(100% + 6px)', transform: 'translateY(-100%)', pointerEvents: 'auto' }}
+          aria-label={hasNote ? '打开块笔记' : '添加块笔记'} title={hasNote ? '打开这个块的笔记' : '为这个块添加笔记'}
+          onPointerEnter={() => setNoteActionHeld(true)} onPointerLeave={() => setNoteActionHeld(false)}
+          onFocus={() => setNoteActionHeld(true)} onBlur={() => setNoteActionHeld(false)}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); onOpenNote(segment); }}><StickyNote size={12}/><span>笔记</span></button>
       ) : null}
-
-      {hasAnnotation ? (
-        <span
-          className={cn(
-            segmentIndicatorClassName('top-right', indicatorsExpanded),
-            'bg-warning text-white ring-warning/20'
-          )}
-          title="批注"
-        >
-          <MessageCircle size={11} aria-hidden="true" />
-          {indicatorsExpanded ? <span className="pr-0.5">批注</span> : null}
-        </span>
+      {noteActionVisible && onOpenAnnotation && !interactionSuppressed ? (
+        <div className="absolute top-0 z-[8] flex max-h-40 flex-col gap-1 overflow-y-auto" data-block-action="annotation"
+          style={{ ...( (x0 + x1) / 2 <= 500 ? { right: 'calc(100% + 6px)' } : { left: 'calc(100% + 6px)' }), top: 4, pointerEvents: 'auto' }}
+          onPointerEnter={() => setNoteActionHeld(true)} onPointerLeave={() => { setNoteActionHeld(false); setHoveredAnnotationButton(null); }}>
+          {previewAnnotations.map((annotation, index) => openedPanel === 'annotation' && openedAnnotationId === annotation.annotation_id ? null : (
+            <button key={annotation.annotation_id} type="button"
+              className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm"
+              aria-label={`打开批注 ${index + 1}`} title={annotation.text_selection?.text || segment.text}
+              onPointerEnter={() => setHoveredAnnotationButton(annotation)} onPointerLeave={() => setHoveredAnnotationButton(null)}
+              onFocus={() => { setNoteActionHeld(true); setHoveredAnnotationButton(annotation); }} onBlur={() => { setNoteActionHeld(false); setHoveredAnnotationButton(null); }}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => { event.stopPropagation(); setHoveredAnnotationButton(null); onOpenAnnotation(segment, annotation.annotation_id); }}>
+              <MessageCircle size={12}/><span>批注 {index + 1}</span>
+            </button>
+          ))}
+          {previewAnnotations.length === 0 && openedPanel !== 'annotation' && <button type="button" className="h-6 shrink-0 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-muted-foreground"
+            aria-label="添加块批注" title="添加一条批注"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); onOpenAnnotation(segment); }}>＋批注</button>}
+        </div>
+      ) : null}
+      {hoveredAnnotationButton && !interactionSuppressed ? (
+        <div className="pointer-events-none absolute inset-0 z-[6]" aria-hidden="true" data-annotation-anchor-preview>
+          {(hoveredAnnotationButton.text_selection?.rects.length ? hoveredAnnotationButton.text_selection.rects : [regionBbox]).map((rect, index) => (
+            <span key={index} className="absolute rounded-sm bg-primary/10 ring-2 ring-primary/70" style={{
+              left: `${(rect[0] - x0) / Math.max(1, x1 - x0) * 100}%`, top: `${(rect[1] - y0) / Math.max(1, y1 - y0) * 100}%`,
+              width: `${(rect[2] - rect[0]) / Math.max(1, x1 - x0) * 100}%`, height: `${(rect[3] - rect[1]) / Math.max(1, y1 - y0) * 100}%`
+            }}/>
+          ))}
+        </div>
       ) : null}
 
       {sourceBacklinkCount > 0 ? (
@@ -311,7 +341,7 @@ function SegmentRegionImpl({
 export const SegmentRegion = memo(
   SegmentRegionImpl,
   (previous, next) => {
-    for (const key of Object.keys(previous) as Array<keyof typeof previous>) {
+    for (const key of Array.from(new Set([...Object.keys(previous), ...Object.keys(next)])) as Array<keyof typeof previous>) {
       if (key.startsWith('on')) {
         continue;
       }
