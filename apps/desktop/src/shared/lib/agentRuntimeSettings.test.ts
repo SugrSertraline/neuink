@@ -44,7 +44,7 @@ describe('agent capability policy', () => {
     const old = structuredClone(DEFAULT_AGENT_RUNTIME_SETTINGS); old.capabilityRevision = 2;
     old.mainAssistant.enabledToolIds = old.mainAssistant.enabledToolIds.filter(id => id !== 'read_browser_tab');
     const migrated = normalizeAgentRuntimeSettings(old);
-    expect(migrated.capabilityRevision).toBe(6);
+    expect(migrated.capabilityRevision).toBe(7);
     expect(migrated.mainAssistant.enabledToolIds).toContain('read_browser_tab');
     migrated.mainAssistant.enabledToolIds = migrated.mainAssistant.enabledToolIds.filter(id => id !== 'read_browser_tab');
     expect(normalizeAgentRuntimeSettings(migrated).mainAssistant.enabledToolIds).not.toContain('read_browser_tab');
@@ -66,14 +66,18 @@ describe('agent capability policy', () => {
   it('adds search_library once to a complete revision-4 main grant and keeps restricted grants restricted', () => {
     const complete = structuredClone(DEFAULT_AGENT_RUNTIME_SETTINGS);
     complete.capabilityRevision = 4;
-    complete.mainAssistant.enabledToolIds = complete.mainAssistant.enabledToolIds.filter(id => id !== 'search_library');
+    complete.mainAssistant.enabledToolIds = complete.mainAssistant.enabledToolIds.filter(
+      id => id !== 'search_library' && id !== 'read_image'
+    );
     const migrated = normalizeAgentRuntimeSettings(complete);
-    expect(migrated.capabilityRevision).toBe(6);
+    expect(migrated.capabilityRevision).toBe(7);
     expect(migrated.mainAssistant.enabledToolIds.filter(id => id === 'search_library')).toHaveLength(1);
+    expect(migrated.mainAssistant.enabledToolIds).toContain('read_image');
 
     const restricted = structuredClone(complete);
     restricted.mainAssistant.enabledToolIds = restricted.mainAssistant.enabledToolIds.filter(id => id !== 'note_propose_create');
     expect(normalizeAgentRuntimeSettings(restricted).mainAssistant.enabledToolIds).not.toContain('search_library');
+    expect(normalizeAgentRuntimeSettings(restricted).mainAssistant.enabledToolIds).not.toContain('read_image');
 
     // Once at revision 6, a user's removal of search_library is their choice and is not reversed.
     const removedLater = structuredClone(migrated);
@@ -83,7 +87,9 @@ describe('agent capability policy', () => {
   it('does not grant search_library to a complete revision-4 main grant that cannot invoke tools', () => {
     const complete = structuredClone(DEFAULT_AGENT_RUNTIME_SETTINGS);
     complete.capabilityRevision = 4;
-    complete.mainAssistant.enabledToolIds = complete.mainAssistant.enabledToolIds.filter(id => id !== 'search_library');
+    complete.mainAssistant.enabledToolIds = complete.mainAssistant.enabledToolIds.filter(
+      id => id !== 'search_library' && id !== 'read_image'
+    );
     complete.mainAssistant.permissions.canInvokeTools = false;
     expect(normalizeAgentRuntimeSettings(complete).mainAssistant.enabledToolIds).not.toContain('search_library');
   });

@@ -6,7 +6,7 @@ import type { GroundedAnswer } from '../sdk/qna';
 import { AssistantHarnessError } from './runState';
 
 // Explicit allowlist. Never persist settings, profiles, callbacks, or their credentials.
-const INPUT_KEYS = ['question', 'assistantContext', 'availableEntries', 'availableNotes', 'availableTags',
+const INPUT_KEYS = ['question', 'images', 'assistantContext', 'availableEntries', 'availableNotes', 'availableTags',
   'contextPlan', 'composerSnapshot', 'conversationHistory', 'conversationId', 'currentEntry', 'currentNote',
   'currentSegment', 'currentSurface', 'destinationEntryId', 'mentionScope', 'tagMentionScopes',
   'preferredAgentId', 'retrievalScope', 'scope'] as const;

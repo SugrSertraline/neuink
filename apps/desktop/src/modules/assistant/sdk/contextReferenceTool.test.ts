@@ -63,4 +63,46 @@ describe('context reference reads', () => {
       .rejects.toThrow('outside');
     expect(addSource).not.toHaveBeenCalled();
   });
+
+  it('includes image_id and visual_hint when the pinned selection has a readable image', async () => {
+    const figure: AssistantSegmentContextItem = {
+      ...selection,
+      segmentUid: 'fig-9',
+      segmentType: 'figure',
+      text: 'images/fig9.jpg'
+    };
+    const reader = createContextReferenceTool({
+      assistantContext: { items: [figure] },
+      contextSnapshot: {
+        metadata_only: true,
+        active_entry: null,
+        active_note: null,
+        document: null,
+        pinned_segments: [
+          {
+            entry_id: 'paper',
+            entry_title: 'Paper',
+            segment_uid: 'fig-9',
+            page_idx: 2,
+            text: '',
+            text_char_count: 0,
+            truncated: true,
+            segment_type: 'figure',
+            has_image: true,
+            image_id: 'seg:paper:fig-9'
+          }
+        ],
+        warnings: []
+      },
+      history: [],
+      addSource: () => 2,
+      emit: () => {},
+      observe: () => {}
+    });
+    const result = await reader.execute!({ context_ref: await selectionContextRef(figure) }, call);
+    expect(result).toMatchObject({
+      image_id: 'seg:paper:fig-9',
+      visual_hint: expect.stringContaining('read_image')
+    });
+  });
 });

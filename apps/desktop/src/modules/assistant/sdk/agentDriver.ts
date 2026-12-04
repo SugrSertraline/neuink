@@ -2,11 +2,13 @@ import { ASSISTANT_READ_FAILURES } from '@/shared/lib/assistantReadFailure';
 import { asSchema, generateText, streamText, type ModelMessage, type ToolSet } from 'ai';
 import Ajv from 'ajv';
 import Ajv2020 from 'ajv/dist/2020';
-import type { LlmProfile } from '@/shared/ipc/assistantApi';
+import { resolveLlmApiProtocol, type LlmProfile } from '@/shared/ipc/assistantApi';
 import type { AgentDriver, AgentTool, AgentToolCall } from '../agent-core/agent';
 import { AgentLocalLimitError, AgentStoppedError, AgentToolNotExecutedError } from '../agent-core/agent';
 import { createAgentToolFailure, isAgentToolFailure } from '../agent-core/toolFailure';
 import { createNeuinkModel, generationSettings } from './provider';
+import { projectDynamicImageBlocks, type DynamicImageRuntimeState } from './dynamicImageBlocks';
+import { throwIfUnsupportedMultimodalError } from './multimodalError';
 import type { RunBudget } from '../agent-core';
 import { createContextProjector, type ProjectionState } from './contextProjection';
 import { estimateTokensFromText, modelContextTokens, COMPACTION_TRIGGER_RATIO } from './contextBudget';
@@ -39,6 +41,7 @@ export function createAgentDriver(options: {
   initialMemory?: ConversationSummary | null;
   initialUsage?: AssistantContextUsage;
   onUsage?: (usage: AssistantContextUsage) => void;
+  dynamicImages?: DynamicImageRuntimeState;
 }): AgentDriver<ModelMessage> & { projectionState(): ProjectionState | undefined; contextUsage(): AssistantContextUsage | undefined } {
   const declarations: ToolSet = Object.fromEntries(Object.entries(options.tools).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, definition]) => {
     const { execute: _execute, needsApproval: _approval, ...declaration } = definition;
@@ -71,6 +74,11 @@ export function createAgentDriver(options: {
         throw new AgentLocalLimitError('context_capacity', '系统指令和工具声明超过上下文容量。');
       // Compaction is bookkeeping, including on the final synthesis turn; only its token budget applies.
       const projected = await projector.project(messages, 0, signal, true, overheadTokens);
+      const { messages: hydratedMessages, hasDynamicImages } = await projectDynamicImageBlocks({
+        messages: projected,
+        protocol: resolveLlmApiProtocol(options.settings.api_protocol),
+        runtime: options.dynamicImages
+      });
       options.budget?.assertTokenBudget();
       const requestSignal = signal
         ? AbortSignal.any([signal, AbortSignal.timeout(120_000)])
@@ -79,7 +87,7 @@ export function createAgentDriver(options: {
       const request = {
         ...generationSettings(options.settings),
         system,
-        messages: projected,
+        messages: hydratedMessages,
         tools: declarations,
         toolChoice: availability.finish ? 'none' as const : 'auto' as const,
         abortSignal: requestSignal,
@@ -90,25 +98,30 @@ export function createAgentDriver(options: {
       let text = '';
       let streamedChars = 0;
       const calls: AgentToolCall[] = [];
-      for await (const part of response.fullStream) {
-        requestSignal.throwIfAborted();
-        if (part.type === 'text-delta') {
-          text += part.text;
-          if (!isPotentialRawModelToolCall(text)) {
-            options.onDelta?.(text.slice(streamedChars));
-            streamedChars = text.length;
+      try {
+        for await (const part of response.fullStream) {
+          requestSignal.throwIfAborted();
+          if (part.type === 'text-delta') {
+            text += part.text;
+            if (!isPotentialRawModelToolCall(text)) {
+              options.onDelta?.(text.slice(streamedChars));
+              streamedChars = text.length;
+            }
           }
+          if (part.type === 'reasoning-delta') options.onReasoningDelta?.(part.text);
+          if (part.type === 'error') throw part.error;
+          if (part.type === 'tool-call') calls.push({
+            id: part.toolCallId, name: part.toolName, input: part.input,
+            error: part.invalid || !Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
+              ? toolCallError(part.toolName, part.error, availability.tools) : undefined,
+            errorCode: part.invalid || !Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
+              ? Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
+              ? 'TOOL_INVALID_ARGUMENTS' : 'TOOL_NOT_AVAILABLE' : undefined
+          });
         }
-        if (part.type === 'reasoning-delta') options.onReasoningDelta?.(part.text);
-        if (part.type === 'error') throw part.error;
-        if (part.type === 'tool-call') calls.push({
-          id: part.toolCallId, name: part.toolName, input: part.input,
-          error: part.invalid || !Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
-            ? toolCallError(part.toolName, part.error, availability.tools) : undefined,
-          errorCode: part.invalid || !Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
-            ? Object.prototype.hasOwnProperty.call(availability.tools, part.toolName)
-            ? 'TOOL_INVALID_ARGUMENTS' : 'TOOL_NOT_AVAILABLE' : undefined
-        });
+      } catch (error) {
+        throwIfUnsupportedMultimodalError(error, hasDynamicImages);
+        throw error;
       }
       requestSignal.throwIfAborted();
       // Preserve provider reasoning/signatures and tool-call metadata, not just text.

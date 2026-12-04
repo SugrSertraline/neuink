@@ -2,13 +2,31 @@ import type { ModelMessage } from 'ai';
 import type { AssistantContextUsage } from '@/shared/types/modelTranscript';
 import { estimateTokensFromText } from './contextBudget';
 
+export function estimateImagePartTokens(width?: unknown, height?: unknown): number {
+  const w = typeof width === 'number' && Number.isFinite(width) && width > 0 ? width : 0;
+  const h = typeof height === 'number' && Number.isFinite(height) && height > 0 ? height : 0;
+  if (!w || !h) return 1024;
+  return Math.min(2048, Math.max(256, Math.ceil((w * h) / 750)));
+}
+
 /** Count model-visible content, not UI state, provider signatures or JSON message envelopes. */
 export function estimateMessageTokens(message: ModelMessage): number {
   if (typeof message.content === 'string') return estimateTokensFromText(message.content) + 4;
   return 4 + message.content.reduce((total, part) => {
     if (part.type === 'text' || part.type === 'reasoning') return total + estimateTokensFromText(part.text);
+    if (part.type === 'image') {
+      const neuink = (part as { providerOptions?: { neuink?: { width?: unknown; height?: unknown } } }).providerOptions?.neuink;
+      return total + estimateImagePartTokens(neuink?.width, neuink?.height);
+    }
     if (part.type === 'tool-call') return total + estimateTokensFromText(part.toolName + JSON.stringify(part.input)) + 8;
-    if (part.type === 'tool-result') return total + estimateTokensFromText(part.toolName + JSON.stringify(part.output)) + 8;
+    if (part.type === 'tool-result') {
+      if (part.output.type === 'content' && Array.isArray(part.output.value)) {
+        const contentTokens = part.output.value.reduce((sum, item) =>
+          sum + (item.type === 'text' ? estimateTokensFromText(item.text) : estimateImagePartTokens()), 0);
+        return total + estimateTokensFromText(part.toolName) + contentTokens + 8;
+      }
+      return total + estimateTokensFromText(part.toolName + JSON.stringify(part.output)) + 8;
+    }
     return total + estimateTokensFromText(JSON.stringify(part));
   }, 0);
 }

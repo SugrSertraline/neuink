@@ -60,4 +60,48 @@ describe('workspace observations', () => {
     const changed = await observeWorkspaceContext({scope:{...large,entry_titles:large.entry_titles.map((v,i)=>i===900?'Changed':v)}});
     expect(changed.scope.context_ref).not.toBe(state.scope.context_ref);
   });
+
+  it('merges authoritative visual metadata from contextSnapshot into pinned_segments', async () => {
+    const figureItem: AssistantSegmentContextItem = {
+      ...selection,
+      segmentUid: 'fig-1',
+      segmentType: 'figure',
+      pageIdx: 2,
+      text: 'images/fig1.png'
+    };
+    const observed = await observeWorkspaceContext({
+      scope,
+      assistantContext: { items: [figureItem] },
+      contextSnapshot: {
+        metadata_only: true,
+        active_entry: null,
+        active_note: null,
+        document: null,
+        pinned_segments: [
+          {
+            entry_id: 'paper',
+            entry_title: 'Paper',
+            segment_uid: 'fig-1',
+            page_idx: 2,
+            text: '',
+            text_char_count: 0,
+            truncated: true,
+            segment_type: 'figure',
+            has_image: true,
+            image_id: 'seg:paper:fig-1',
+            visual_segment_uid: 'fig-1'
+          }
+        ],
+        warnings: []
+      }
+    });
+    expect(observed.pinned_segments[0]).toMatchObject({
+      entry_id: 'paper',
+      segment_uid: 'fig-1',
+      page_idx: 2,
+      segment_type: 'figure',
+      has_image: true,
+      image_id: 'seg:paper:fig-1'
+    });
+  });
 });

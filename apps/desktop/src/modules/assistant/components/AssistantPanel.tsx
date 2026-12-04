@@ -107,6 +107,11 @@ import {
   AssistantComposerEditor,
   type AssistantComposerDraft
 } from './AssistantComposerEditor';
+import {
+  AssistantImagePreviewDialog,
+  type AssistantImagePreviewState
+} from './AssistantImagePreviewDialog';
+import { useAssistantComposerImages } from './useAssistantComposerImages';
 import { visibleConversationHistory } from './conversationHistory';
 import { useAssistantAutoScroll } from './useAssistantAutoScroll';
 import { buildAssistantScope } from './assistantScope';
@@ -218,6 +223,8 @@ export function AssistantPanel({
   const researchChat = useResearchChat(root, research);
   useEffect(() => { if (researchOpenRequest) { setResearchMode(true); if (research.status?.active?.id && !research.status.active.installation) research.select(research.status.active.id); } }, [researchOpenRequest]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const composerImages = useAssistantComposerImages(notify);
+  const [composerImagePreview, setComposerImagePreview] = useState<AssistantImagePreviewState>(null);
   const localAgentEnabled = useLocalAgentEnabled();
   const [selectedEngine, setSelectedEngine] = useState<AssistantEngine>(readLastAssistantEngine);
   const engineSelectionRevision = useRef(0);
@@ -428,6 +435,7 @@ export function AssistantPanel({
       setStreamingMessageId(null);
       setToolEventsByMessageId({});
       setNoteProposalsByMessageId({});
+      composerImages.clearImages();
     }
     const syncBackgroundRun = (finished?: AssistantBackgroundRunSnapshot) => {
       if (finished && finished.root === root) {
@@ -516,7 +524,8 @@ export function AssistantPanel({
       return;
     }
     const trimmed = resumeExecutionId ? '继续未完成任务' : (queued?.question ?? question).trim();
-    if (!root || !selectedProfile || !trimmed) {
+    const hasPendingImages = Boolean(queued ? queued.pendingImages?.length : composerImages.images.length);
+    if (!root || !selectedProfile || (!trimmed && !hasPendingImages)) {
       return;
     }
     if (!queued && !resumeExecutionId && readingContext.unavailable) return;
@@ -529,6 +538,7 @@ export function AssistantPanel({
         text: composerSnapshot.text
       };
       const contextItems = orderedAssistantContextItems(assistantContext.items, snapshot);
+      const queuedImages = composerImages.takeImagesForSubmit();
       const draft: QueuedAssistantDraft = {
         activeEntry: readingContext.entry ? { id: readingContext.entry.id, title: readingContext.entry.title } : null,
         activeNote: readingContext.note ? { ...readingContext.note } : null,
@@ -540,6 +550,7 @@ export function AssistantPanel({
           items: contextItems,
           question: trimmed
         }),
+        pendingImages: queuedImages,
         question: trimmed,
         scope: structuredClone(scope),
         snapshot
@@ -552,6 +563,11 @@ export function AssistantPanel({
       setComposerResetKey((key) => key + 1);
       return;
     }
+    const submittedImages = queued
+      ? (queued.pendingImages ?? [])
+      : resumeExecutionId
+        ? []
+        : composerImages.takeImagesForSubmit();
     const submittedComposerSnapshot: AssistantComposerSnapshot = queued
       ? {
           mentions: queued.snapshot.mentions.map((mention) => ({ ...mention })),
@@ -596,6 +612,7 @@ export function AssistantPanel({
       noteProposalsByMessageId,
       onAddAssistantContext: guard(onAddAssistantContext),
       onCreateAssistantEntry,
+      pendingImages: submittedImages,
       profiles,
       resetComposer: !queued && !resumeExecutionId,
       root,
@@ -926,7 +943,10 @@ export function AssistantPanel({
     runAbortControllerRef.current = null;
     setBusy(false);
     setError(null);
-    if (!preserveContext) setComposerResetKey(key => key + 1);
+    if (!preserveContext) {
+      setComposerResetKey(key => key + 1);
+      composerImages.clearImages();
+    }
     setConversation(null);
     setOptimisticMessages([]);
     setStreamingMessageId(null);
@@ -1360,7 +1380,7 @@ export function AssistantPanel({
                 停止
               </Button>
               <Button
-                disabled={!selectedProfile || !question.trim() || readingContext.unavailable || !conversation || Boolean(runAbortControllerRef.current?.signal.aborted)}
+                disabled={!selectedProfile || (!question.trim() && composerImages.images.length === 0) || readingContext.unavailable || !conversation || Boolean(runAbortControllerRef.current?.signal.aborted)}
                 size="sm"
                 type="button"
                 onClick={() => void send()}
@@ -1370,7 +1390,7 @@ export function AssistantPanel({
               </Button>
             </> : <Button
               data-guide="assistant-send"
-              disabled={!selectedProfile || !question.trim() || readingContext.unavailable || Boolean(messageQueue?.items.length) || compacting}
+              disabled={!selectedProfile || (!question.trim() && composerImages.images.length === 0) || readingContext.unavailable || Boolean(messageQueue?.items.length) || compacting}
               size="sm"
               type="button"
               onClick={() => void send()}
@@ -1386,6 +1406,12 @@ export function AssistantPanel({
             entries={selectableContextEntries}
             tags={tags}
             resetKey={composerResetKey}
+            pendingImages={composerImages.images}
+            showImageButton={!researchMode && !usingLocalAgent}
+            onPickImages={() => void composerImages.pickImages()}
+            onAddImageFiles={composerImages.addFiles}
+            onRemoveImage={composerImages.removeImage}
+            onPreviewImage={setComposerImagePreview}
             onChange={(snapshot, contextItems, document) => {
               const previousInlineIds = new Set(
                 composerSnapshot.mentions.map((mention) => mention.id)
@@ -1479,6 +1505,10 @@ export function AssistantPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AssistantImagePreviewDialog
+        image={composerImagePreview}
+        onClose={() => setComposerImagePreview(null)}
+      />
     </aside>
   );
 }

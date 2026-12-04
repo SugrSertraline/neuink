@@ -142,6 +142,35 @@ describe('PDF block attachments', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('accepts a visual figure block without text and renders a clean figure chip label', () => {
+    const onChange = vi.fn();
+    const view = render(<AssistantComposerEditor {...editorProps(textDraft('分析一下 '))} entries={[dropEntry]}
+      workspaceRoot="library-a" onChange={onChange} />);
+    const target = view.container.querySelector('[data-material="composer"]') as HTMLElement;
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 100, 300, 250));
+    act(() => {
+      pdfBlockDrag.begin(
+        {
+          ...block,
+          segment: {
+            ...block.segment,
+            uid: 'fig-empty-text',
+            segment_type: 'figure',
+            text: '',
+            markdown: null,
+            asset_path: 'images/fig1.png'
+          }
+        },
+        600,
+        200
+      );
+      pdfBlockDrag.finish(600, 200);
+    });
+    const chipText = view.container.querySelector('[data-context-mention]')?.textContent ?? '';
+    expect(chipText).toContain('图 · 第 4 页');
+    expect(chipText).not.toContain('images/fig1.png');
+  });
+
   it('shows feedback only over a valid target and clears it on leave, cancellation and disabling', () => {
     const onChange = vi.fn();
     const props = { ...editorProps(textDraft('保留问题')), entries: [dropEntry], workspaceRoot: 'library-a', onChange };

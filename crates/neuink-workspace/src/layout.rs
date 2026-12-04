@@ -36,6 +36,10 @@ impl WorkspaceLayout {
         self.root.join("conversations")
     }
 
+    pub fn agent_image_store_dir(&self) -> PathBuf {
+        self.conversations_dir().join(".image-store")
+    }
+
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join(".neuink-cache")
     }
