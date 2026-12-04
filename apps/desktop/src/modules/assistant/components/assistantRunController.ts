@@ -91,6 +91,7 @@ type AssistantRunControllerOptions = {
   noteProposalsByMessageId: Record<string, AssistantNoteProposal[]>;
   onAddAssistantContext: (context: AssistantContextInput) => void;
   onCreateAssistantEntry: (title: string) => Promise<LibraryEntry>;
+  onResetComposer?: () => void;
   profiles: LlmProfile[];
   resetComposer: boolean;
   root: string;
@@ -132,6 +133,7 @@ export async function runAssistantPanelTask({
   noteProposalsByMessageId,
   onAddAssistantContext,
   onCreateAssistantEntry,
+  onResetComposer,
   profiles,
   resetComposer,
   root,
@@ -168,7 +170,8 @@ export async function runAssistantPanelTask({
   setError(null);
   forceNextScroll();
   if (resetComposer) {
-    setComposerResetKey((key) => key + 1);
+    if (onResetComposer) onResetComposer();
+    else setComposerResetKey((key) => key + 1);
   }
   const runAbortController = new AbortController();
   runAbortControllerRef.current = runAbortController;

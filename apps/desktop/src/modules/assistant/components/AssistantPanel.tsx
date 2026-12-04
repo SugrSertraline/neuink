@@ -269,6 +269,18 @@ export function AssistantPanel({
   const previousRootRef = useRef(root);
   const currentRootRef = useRef(root);
   currentRootRef.current = root;
+  const assistantContextItemsRef = useRef(assistantContext.items);
+  assistantContextItemsRef.current = assistantContext.items;
+  const clearSubmittedComposer = (submittedSnapshot: AssistantComposerSnapshot) => {
+    const submittedInlineIds = new Set(submittedSnapshot.mentions.map((mention) => mention.id));
+    const preservedExternalItems = assistantContextItemsRef.current
+      .filter((item) => item.kind !== 'segment' && !submittedInlineIds.has(item.id))
+      .map(contextItemToInput);
+    setComposerSnapshot({ mentions: [], text: '' });
+    onComposerDraftChange(null);
+    onReplaceAssistantContext(preservedExternalItems);
+    setComposerResetKey((key) => key + 1);
+  };
   const [readingChoice, setReadingChoice] = useState<{ root: string | null; value: AssistantReadingChoice }>({ root, value: null });
   const chosenReadingObject = readingChoice.root === root ? readingChoice.value : null;
   const readingContext = resolveAssistantReadingContext({ choice: chosenReadingObject, entries, tags, items: assistantContext.items,
@@ -509,7 +521,8 @@ export function AssistantPanel({
         const selections = researchSelections(orderedAssistantContextItems(assistantContext.items, composerSnapshot), composerSnapshot, entries);
         if (await researchChat.send(question, selectedProfile.id, selections)) {
           if (researchSubmissionView.current.root === root && researchSubmissionView.current.researchMode && researchSubmissionView.current.composerSnapshot === submitted) {
-            setComposerSnapshot({ mentions: [], text: '' }); setComposerResetKey(key => key + 1); forceNextScroll();
+            clearSubmittedComposer(submitted);
+            forceNextScroll();
           }
         }
       } catch (caught) { researchChat.setError(String(caught)); }
@@ -548,8 +561,7 @@ export function AssistantPanel({
       const queuedGeneration = viewRef.current.generation;
       if (!queueAssistantBackgroundRun(controller, draft, (latest, frozenDraft) =>
         send(frozenDraft, undefined, latest, queuedGeneration))) return;
-      setComposerSnapshot({ mentions: [], text: '' });
-      setComposerResetKey((key) => key + 1);
+      clearSubmittedComposer(snapshot);
       return;
     }
     const submittedComposerSnapshot: AssistantComposerSnapshot = queued
@@ -596,6 +608,7 @@ export function AssistantPanel({
       noteProposalsByMessageId,
       onAddAssistantContext: guard(onAddAssistantContext),
       onCreateAssistantEntry,
+      onResetComposer: guard(() => clearSubmittedComposer(submittedComposerSnapshot)),
       profiles,
       resetComposer: !queued && !resumeExecutionId,
       root,
@@ -926,7 +939,11 @@ export function AssistantPanel({
     runAbortControllerRef.current = null;
     setBusy(false);
     setError(null);
-    if (!preserveContext) setComposerResetKey(key => key + 1);
+    if (!preserveContext) {
+      setComposerSnapshot({ mentions: [], text: '' });
+      onComposerDraftChange(null);
+      setComposerResetKey(key => key + 1);
+    }
     setConversation(null);
     setOptimisticMessages([]);
     setStreamingMessageId(null);

@@ -191,7 +191,8 @@ export function AssistantComposerEditor({
       return;
     }
     lastResetKeyRef.current = resetKey;
-    editor.commands.clearContent();
+    // Programmatic reset is owned by the parent; avoid publishing a stale onChange overwrite.
+    editor.commands.clearContent(false);
     setSuggestionRange(null);
     setDismissedSuggestion(null);
   }, [editor, resetKey]);

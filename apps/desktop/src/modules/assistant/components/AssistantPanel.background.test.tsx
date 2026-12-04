@@ -201,7 +201,8 @@ it('enables Claude from settings, uses the existing composer and resumes its sav
   fireEvent.click(ui.getByRole('button',{name:'发送'}));
   await waitFor(() => expect(runLocalAgentHarness).toHaveBeenCalledTimes(2));
   expect(vi.mocked(runLocalAgentHarness).mock.calls[1][1]).toEqual(identity);
-  await waitFor(() => expect(ui.getByRole('button',{name:'发送'}).hasAttribute('disabled')).toBe(false));
+  await waitFor(() => expect(ui.getByRole('combobox',{name:'对话模型'}).hasAttribute('disabled')).toBe(false));
+  expect(ui.getByRole('button',{name:'发送'}).hasAttribute('disabled')).toBe(true);
   act(() => setLocalAgentEnabled(false));
   expect(ui.getByText('本地 Agent 已关闭，请在设置 → 检索与工具中启用。')).toBeTruthy();
   fireEvent.change(ui.getByLabelText('输入问题'),{target:{value:'disabled'}});
