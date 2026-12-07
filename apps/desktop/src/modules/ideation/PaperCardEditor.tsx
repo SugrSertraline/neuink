@@ -9,8 +9,8 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { compactCardLabels } from './cardPresentation';
 import { cardTemplateText } from './cardTemplates';
 
-export function PaperCardEditor({ card, isNew, busy, error, onSave, onClose }: {
-  card: PaperCard; isNew: boolean; busy: boolean; error: string;
+export function PaperCardEditor({ card, isNew, busy, readOnly = false, error, onSave, onClose }: {
+  card: PaperCard; isNew: boolean; busy: boolean; readOnly?: boolean; error: string;
   onSave: (card: PaperCard) => void; onClose: () => void;
 }) {
   const [title, setTitle] = useState(card.title), [body, setBody] = useState(card.body), [kind, setKind] = useState(card.kind);
@@ -25,12 +25,13 @@ export function PaperCardEditor({ card, isNew, busy, error, onSave, onClose }: {
   return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent layout="bounded" onPointerDownOutside={event => event.preventDefault()}>
     <DialogHeader><DialogTitle>{isNew ? '新建论文卡片' : '编辑论文卡片'}</DialogTitle><DialogDescription>一张卡片只表达一个方法或观点。原文实例放在内容后面，已有来源会保留。</DialogDescription></DialogHeader>
     <DialogBody className="space-y-4">
-      <label className="block space-y-2"><span>卡片名称</span><Input aria-label="卡片名称" value={title} maxLength={150} disabled={busy} onChange={e => setTitle(e.target.value)} placeholder="例如：迁移教师知识降低推理成本" /></label>
-      <Select value={kind} disabled={busy} onValueChange={value => setKind(value as CardKind)}><SelectTrigger aria-label="卡片类型"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(compactCardLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent></Select>
-      <div className="flex items-center justify-between"><span>卡片内容</span><Button size="sm" variant="ghost" disabled={busy || Boolean(body.trim())} onClick={() => setBody(cardTemplateText(kind))}>填入模板</Button></div>
-      <Textarea aria-label="卡片内容" value={body} maxLength={20000} disabled={busy} className="min-h-64" onChange={e => setBody(e.target.value)} placeholder="先写抽象方法，再补充核心步骤、适用边界与原文实例。" />
+      <label className="block space-y-2"><span>卡片名称</span><Input aria-label="卡片名称" value={title} maxLength={150} disabled={busy || readOnly} onChange={e => setTitle(e.target.value)} placeholder="例如：迁移教师知识降低推理成本" /></label>
+      <Select value={kind} disabled={busy || readOnly} onValueChange={value => setKind(value as CardKind)}><SelectTrigger aria-label="卡片类型"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(compactCardLabels).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent></Select>
+      <div className="flex items-center justify-between"><span>卡片内容</span><Button size="sm" variant="ghost" disabled={busy || readOnly || Boolean(body.trim())} onClick={() => setBody(cardTemplateText(kind))}>填入模板</Button></div>
+      <Textarea aria-label="卡片内容" value={body} maxLength={20000} disabled={busy || readOnly} className="min-h-64" onChange={e => setBody(e.target.value)} placeholder="先写抽象方法，再补充核心步骤、适用边界与原文实例。" />
+      {readOnly && <p role="status" className="text-xs text-muted-foreground">此论文正在扫描，扫描结束后可编辑草稿。</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </DialogBody>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={close}>取消</Button><Button disabled={busy || !title.trim() || !body.trim()} onClick={() => onSave({ ...card, title: title.trim(), body: (kind === 'method' || kind === 'component') && !body.includes('**') ? `**${kind === 'method' ? '抽象方法' : '抽象机制'}**：${body.trim()}` : body.trim(), kind })}>{busy ? '保存中…' : '保存卡片'}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} onClick={close}>取消</Button><Button disabled={busy || readOnly || !title.trim() || !body.trim()} onClick={() => onSave({ ...card, title: title.trim(), body: (kind === 'method' || kind === 'component') && !body.includes('**') ? `**${kind === 'method' ? '抽象方法' : '抽象机制'}**：${body.trim()}` : body.trim(), kind })}>{busy ? '保存中…' : '保存卡片'}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

@@ -9,22 +9,23 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { IdeationSidebar } from './IdeationSidebar';
 import { ideationCardDrag } from './ideationDrag';
 
-const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn(), draft: vi.fn(), source: vi.fn(), search: vi.fn(), summaries: [] as any[], draftErrors: [] as IdeationDraftListError[] }));
-vi.mock('@/shared/ipc/ideationApi', () => ({ readIdeation: api.read, saveIdeation: api.save, readIdeationDraft: api.draft }));
+const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn(), draft: vi.fn(), saveDraft: vi.fn(), source: vi.fn(), search: vi.fn(), summaries: [] as any[], draftErrors: [] as IdeationDraftListError[] }));
+vi.mock('@/shared/ipc/ideationApi', () => ({ readIdeation: api.read, saveIdeation: api.save, readIdeationDraft: api.draft, saveIdeationDraft: api.saveDraft,
+  listIdeationDrafts: async () => ({ summaries: api.summaries, errors: api.draftErrors }) }));
 vi.mock('@/shared/ipc/assistantApi', () => ({ readSegmentContent: api.source }));
 vi.mock('@/shared/ipc/workspaceApi', async importOriginal => ({ ...(await importOriginal<typeof import('@/shared/ipc/workspaceApi')>()), searchEntries: api.search }));
-vi.mock('./useIdeationBackground', () => ({ useIdeationBackground: () => ({ summaries: api.summaries, draftErrors: api.draftErrors, enabled: true, setEnabled: vi.fn(), modelKnown: true, modelReady: true, pendingCount: 0, activeId: null, error: null, refresh: vi.fn(), retry: vi.fn() }) }));
 const entry = { id: 'paper-1', title: '示例论文', tags: ['因果'], tagIds: [], fields: {}, contents: [] } as unknown as LibraryEntry;
 const method = { id: 'c1', entry_id: 'paper-1', title: '反事实方法', body: '改变条件进行对照', kind: 'method' };
 const problem = { id: 'c2', entry_id: 'paper-1', title: '研究问题', body: '缺少对照', kind: 'problem' };
 afterEach(() => { cleanup(); ideationCardDrag.cancel(); vi.clearAllMocks(); vi.unstubAllGlobals(); api.summaries = []; api.draftErrors = []; });
 function renderWorkspace(showSidebar = vi.fn(), openSource = vi.fn(), openCardsPage = vi.fn()) {
-  return render(<TooltipProvider><IdeationProvider root="workspace" onShowSidebar={showSidebar}><IdeationSidebar root="workspace" entries={[entry]} onOpenEntry={vi.fn()} onOpenCards={openCardsPage} onOpenSource={openSource} />
+  return render(<TooltipProvider><IdeationProvider root="workspace" entries={[entry]} onShowSidebar={showSidebar}><IdeationSidebar root="workspace" entries={[entry]} onOpenEntry={vi.fn()} onOpenCards={openCardsPage} onOpenSource={openSource} />
     <IdeationWorkspace root="workspace" entries={[entry]} onOpenEntry={vi.fn()} onOpenSource={openSource} /></IdeationProvider></TooltipProvider>);
 }
 
 beforeEach(() => {
   localStorage.clear();
+  api.saveDraft.mockImplementation(async (_root, _revision, draft) => ({ revision: 'draft-saved', draft }));
   api.save.mockImplementation(async (_root, _revision, state) => ({ revision: 'saved', state }));
   HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -175,6 +176,19 @@ it('rejects an incompatible drag into a typed slot without changing the graph', 
   expect(canvas().querySelectorAll('[data-testid^="relation-"]')).toHaveLength(0);
 });
 
+async function confirmThenClean(label: string) {
+  let complete!: () => void;
+  api.save.mockImplementationOnce((_root, _revision, state) => new Promise(resolve => {
+    complete = () => resolve({ revision: 'saved', state });
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: label }));
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(api.saveDraft).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  await act(async () => complete());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
 it('opens saved drafts in a dialog, verifies evidence, and accepts only selected edited cards', async () => {
   api.read.mockResolvedValue({ revision: 'r1', state: { version: 1, cards: [], placements: [] } });
   api.summaries = [{ entry_id: 'paper-1', status: 'ready', cards: [{ id: 'd1', kind: 'method', title: '原始方法' }] }];
@@ -189,7 +203,8 @@ it('opens saved drafts in a dialog, verifies evidence, and accepts only selected
   fireEvent.click(screen.getByText('核对原文 · 第 3 页')); await waitFor(() => expect(open).toHaveBeenCalledWith({ sourceEntryId: 'paper-1', page: 3, segmentUid: 'seg-1' }));
   fireEvent.change(screen.getByLabelText('草稿标题 d1'), { target: { value: '已修改的方法' } });
   fireEvent.click(within(screen.getByLabelText('AI 卡片草稿')).getAllByRole('checkbox')[1]);
-  fireEvent.click(screen.getByText('确认并保存所选卡片')); await save();
+  await confirmThenClean('确认并保存所选卡片');
+  expect(api.saveDraft).toHaveBeenCalledWith('workspace', 'd1', expect.objectContaining({ cards: [expect.objectContaining({ id: 'd2' })] }));
   expect(savedState().cards).toEqual([expect.objectContaining({ title: '已修改的方法', sources: evidence, origin: 'ai_reviewed' })]);
 });
 
@@ -213,13 +228,14 @@ it('adds a whole extracted structure while keeping the inferred relation evidenc
   const evidence = [{ segment_uid: 'seg-1', page_idx: 2, quote: '原文片段' }];
   api.summaries = [{ entry_id: 'paper-1', status: 'ready', cards: [{ id: 'd1', kind: 'problem', title: '待解决问题' }] }];
   api.draftErrors = [{ entry_id: 'paper-2', error: 'invalid JSON' }];
-  api.draft.mockResolvedValue({ draft: { entry_id: 'paper-1', status: 'ready', model: 'model', partial: true,
+  api.draft.mockResolvedValue({ revision: 'structure-draft', draft: { entry_id: 'paper-1', status: 'ready', model: 'model', partial: true,
     cards: [{ id: 'd1', entry_id: 'paper-1', kind: 'problem', title: '待解决问题', body: '困难', sources: evidence }, { id: 'd2', entry_id: 'paper-1', kind: 'component', title: '方法组件', body: '处理操作', sources: evidence }],
     relations: [{ from: 'd2', to: 'd1', kind: 'addresses', sources: evidence }] } });
   renderWorkspace(); await screen.findByLabelText('构思画布'); openCards();
   expect(within(screen.getByRole('region', { name: '卡片库面板' })).getByText(/有 1 篇论文草稿读取失败/)).toBeTruthy();
   fireEvent.click(screen.getByText('待解决问题'));
-  fireEvent.click(await screen.findByText('确认并加入方案')); await save();
+  await confirmThenClean('确认并加入方案');
+  expect(api.saveDraft).toHaveBeenCalledWith('workspace', 'structure-draft', expect.objectContaining({ cards: [], relations: [] }));
   expect(savedState().links).toEqual([expect.objectContaining({ kind: 'addresses', origin: 'ai_inferred', entry_id: 'paper-1', sources: evidence })]);
   expect(savedState().placements.every((p: any) => p.board_id === 'legacy-board')).toBe(true);
 });
@@ -422,4 +438,38 @@ it('does not save when resize automatically fits the canvas', async () => {
   act(() => { callbacks.forEach(callback => callback()); });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 900)); });
   expect(api.save).not.toHaveBeenCalled();
+});
+
+it('keeps the sidebar dialog and restores the canvas when structure confirmation fails', async () => {
+  api.read.mockResolvedValue({ revision: 'r1', state: { version: 1, cards: [], placements: [] } });
+  api.summaries = [{ entry_id: 'paper-1', status: 'ready', cards: [{ id: 'd1', kind: 'problem', title: '待核对的问题' }] }];
+  api.draft.mockResolvedValue({ revision: 'draft-r1', draft: { entry_id: 'paper-1', status: 'ready', model: 'model', partial: false,
+    cards: [{ id: 'd1', entry_id: 'paper-1', kind: 'problem', title: '待核对的问题', body: '困难' }] } });
+  api.save.mockRejectedValueOnce(new Error('revision conflict'));
+  renderWorkspace(); await screen.findByLabelText('构思画布'); openCards();
+  fireEvent.click(await screen.findByText('待核对的问题'));
+  fireEvent.change(await screen.findByLabelText('草稿标题 d1'), { target: { value: '保留当前编辑' } });
+  fireEvent.click(screen.getByRole('button', { name: '确认并加入方案' }));
+  const dialog = screen.getByRole('dialog');
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('草稿和当前编辑已保留');
+  expect((within(dialog).getByLabelText('草稿标题 d1') as HTMLInputElement).value).toBe('保留当前编辑');
+  expect(api.saveDraft).not.toHaveBeenCalled();
+  expect(canvas().querySelectorAll('article')).toHaveLength(0);
+});
+
+it('retries a legacy Inspector confirmation and only cleans the shadow after success', async () => {
+  const state = twoBoards();
+  state.cards = [problem, { ...method, origin: 'ai_draft' } as typeof method];
+  api.read.mockResolvedValue({ revision: 'r1', state });
+  api.draft.mockResolvedValue({ revision: 'shadow', draft: { entry_id: 'paper-1', status: 'ready', model: 'test', partial: false, cards: [method] } });
+  api.save.mockRejectedValueOnce(new Error('write failed'));
+  renderWorkspace(); await screen.findByLabelText('构思画布');
+  fireEvent.click(within(canvas()).getByRole('button', { name: '查看卡片详情 反事实方法' }));
+  const inspector = within(screen.getByLabelText('卡片详情'));
+  fireEvent.click(inspector.getByRole('button', { name: '已核对来源卡片' }));
+  expect((await inspector.findByRole('alert')).textContent).toContain('确认保存失败');
+  expect(api.saveDraft).not.toHaveBeenCalled();
+  fireEvent.click(inspector.getByRole('button', { name: '已核对来源卡片' }));
+  await waitFor(() => expect(api.saveDraft).toHaveBeenCalledWith('workspace', 'shadow', expect.objectContaining({ cards: [] })));
+  expect(savedState().cards.find((card: typeof method) => card.id === method.id)).toMatchObject({ origin: 'ai_reviewed' });
 });

@@ -34,12 +34,11 @@ type IdeationContextValue = ReturnType<typeof useIdeation> & ReturnType<typeof u
   background: ReturnType<typeof useIdeationBackground>;
 };
 const Context = createContext<IdeationContextValue | null>(null);
-const emptyEntries: LibraryEntry[] = [];
 type Props = { root: string; children: ReactNode; entries?: LibraryEntry[]; libraryReady?: boolean; onShowSidebar?: () => void; onOpenWorkspace?: () => boolean };
 
-function ActiveProvider({ root, children, entries, libraryReady, onShowSidebar, onOpenWorkspace }: Props) {
+function ActiveProvider({ root, children, entries, onShowSidebar, onOpenWorkspace }: Props) {
   const store = useIdeation(root);
-  const background = useIdeationBackground(root, entries ?? emptyEntries, store.state, Boolean(libraryReady), Boolean(entries));
+  const background = useIdeationBackground(root, store.getCollection, Boolean(entries), store.getSavedCollection);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'boards' | 'cards'>('boards');
   const [entryId, setEntryId] = useState('');
