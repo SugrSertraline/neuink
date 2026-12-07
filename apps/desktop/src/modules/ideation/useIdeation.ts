@@ -62,6 +62,10 @@ export function useIdeation(root: string) {
   }, [scope]);
 
   const getCollection = useCallback(() => active.current?.scope === scope ? active.current.state : null, [scope]);
+  const hasSavedCard = useCallback((id: string) => {
+    const session = active.current;
+    return session?.scope === scope && Boolean(session.snapshot?.state.cards.some(card => card.id === id));
+  }, [scope]);
   const getSavedCollection = useCallback(async () => {
     const session = active.current;
     if (session?.scope !== scope) return null;
@@ -157,7 +161,7 @@ export function useIdeation(root: string) {
     });
     return () => { unregister(); setSegmentEditorDirty('ideation', owner, false); };
   }, [root, scope, dirty, save, update]);
-  return { state, getCollection, getSavedCollection, update, save, dirty, saving, error, retryLoad: () => reload(key => key + 1) };
+  return { state, savedState: snapshot?.state ?? null, hasSavedCard, getCollection, getSavedCollection, update, save, dirty, saving, error, retryLoad: () => reload(key => key + 1) };
 }
 
 function outOfSync(session: Session) {

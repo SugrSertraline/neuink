@@ -199,7 +199,8 @@ export function getWorkspaceSplitContainerWidth() {
   if (typeof document === 'undefined') {
     return WORKSPACE_SPLIT_STANDARD_MIN_WIDTH * 2 + WORKSPACE_SPLIT_DIVIDER_WIDTH;
   }
-  const editor = document.querySelector('.app-editor');
+  // A docked card directory becomes an overlay as soon as a split opens.
+  const editor = document.querySelector('.card-workspace') ?? document.querySelector('.app-editor');
   if (editor instanceof HTMLElement) {
     const width = editor.getBoundingClientRect().width;
     if (width > 0) {

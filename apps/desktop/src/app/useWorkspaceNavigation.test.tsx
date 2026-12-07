@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor, within } from '@testing-library/react';
 import { useReducer, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -10,8 +10,14 @@ import { useWorkspaceNavigation } from './useWorkspaceNavigation';
 import { hasUnsavedSurface } from './editSafety';
 import { workspaceSurfaceReducer, type WorkspaceSurfaceLayout } from './workspaceSurface';
 import type { SidePanel } from './activityBarState';
+import { CardDirectoryTrigger, CardWorkspace } from '@/modules/ideation/CardWorkspace';
+import { IdeationProvider } from '@/modules/ideation/IdeationContext';
+import { useCardDirectory } from '@/modules/ideation/useCardDirectory';
 
 vi.mock('./editSafety', () => ({ hasUnsavedSurface: vi.fn(() => false) }));
+vi.mock('@/shared/ipc/ideationApi', () => ({
+  readIdeation: async () => ({ revision: 'initial', state: { version: 2, cards: [], placements: [] } }),
+}));
 beforeEach(() => {
   vi.mocked(hasUnsavedSurface).mockReturnValue(false);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -24,14 +30,16 @@ const initial: WorkspaceSurfaceLayout = {
   right: null, rightTabs: [],
 };
 
-function Host() {
+function Host({ directoryEnabled = false }: { directoryEnabled?: boolean }) {
   const [layout, dispatch] = useReducer(workspaceSurfaceReducer, initial);
   const [panel, setPanel] = useState<SidePanel>('library');
   const open = useWorkspaceNavigation({ layout, dispatch, prepareSplit: vi.fn(), onBlockedMove: vi.fn(), onSelectPage: setPanel });
-  return <TooltipProvider>
+  const directory = useCardDirectory(directoryEnabled ? 'root' : null, Boolean(layout.right));
+  return <TooltipProvider><IdeationProvider root={directoryEnabled ? 'root' : null}>
     <div aria-label="工作区标签"><WorkspaceTabsBar entries={[]} layout={layout}
       onSelect={(pane, surface) => open(surface, pane)} onClose={vi.fn()} onCloseOthers={vi.fn()}
-      onClosePane={vi.fn()} onMove={vi.fn()} onSwap={vi.fn()} /></div>
+      onClosePane={vi.fn()} onMove={vi.fn()} onSwap={vi.fn()}
+      trailingAction={directoryEnabled ? <CardDirectoryTrigger directory={directory} /> : undefined} /></div>
     <ActivityNavigation focusedKind={layout.left.kind} activePanel={panel} noteDetails={false}
       onOpenPage={page => open({ kind: page })} onOpenRight={page => open({ kind: page }, 'right')} onSelectTool={setPanel} />
     <button onClick={() => open({ kind: 'daily-dashboard' })}>阅读统计入口</button>
@@ -41,8 +49,29 @@ function Host() {
       <SidebarPanelSlot active={panel === 'assistant'}><aside className="app-sidebar" aria-label="当前侧栏">assistant<input aria-label="对话草稿" defaultValue="保留草稿" /></aside></SidebarPanelSlot>
     </WorkspaceSidebar>
     <output aria-label="当前页面">{layout.left.kind}</output>
-  </TooltipProvider>;
+    {directoryEnabled && <CardWorkspace directory={directory} entry={undefined} entries={[]} onOpenEntry={vi.fn()}
+      onOpenSource={vi.fn()} onOpenIdeation={vi.fn()}><button>正文</button></CardWorkspace>}
+  </IdeationProvider></TooltipProvider>;
 }
+
+it('opens and closes the right directory independently of the assistant and its draft', async () => {
+  const ui = render(<Host directoryEnabled />);
+  fireEvent.click(ui.getByRole('button', { name: '助手' }));
+  const draft = ui.getByRole('textbox', { name: '对话草稿' }) as HTMLInputElement;
+  fireEvent.change(draft, { target: { value: '还没发出的提问' } });
+  const trigger = ui.getByRole('button', { name: /^卡片目录/ });
+  fireEvent.click(trigger);
+  expect(await ui.findByText('资料库暂无卡片。')).toBeTruthy();
+  expect(ui.getByRole('textbox', { name: '对话草稿' })).toBe(draft);
+  expect(draft.value).toBe('还没发出的提问');
+  fireEvent.click(ui.getByRole('button', { name: '正文' }));
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(draft, { key: 'Escape' });
+  await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+  expect(document.activeElement).toBe(trigger);
+  expect(ui.getByRole('textbox', { name: '对话草稿' })).toBe(draft);
+  expect(draft.value).toBe('还没发出的提问');
+});
 
 it.each(['tab', 'statistics', 'rail'])('switches library → dashboard → library with the matching sidebar through %s', entry => {
   const ui = render(<Host />);

@@ -11,7 +11,7 @@ import { cardTemplateText } from './cardTemplates';
 
 export function PaperCardEditor({ card, isNew, busy, readOnly = false, error, onSave, onClose, selectionPreview }: {
   card: PaperCard; isNew: boolean; busy: boolean; readOnly?: boolean; error: string;
-  onSave: (card: PaperCard) => void; onClose: () => void;
+  onSave: (card: PaperCard, addToBasket?: boolean) => void; onClose: () => void;
   selectionPreview?: { canSave: boolean; quote: string; onCloseAutoFocus?: (event: Event) => void };
 }) {
   const [title, setTitle] = useState(card.title), [body, setBody] = useState(card.body), [kind, setKind] = useState(card.kind);
@@ -23,6 +23,15 @@ export function PaperCardEditor({ card, isNew, busy, readOnly = false, error, on
     return () => { unregister(); setSegmentEditorDirty('ideation', owner, false); };
   }, [card.id, card.entry_id, dirty, onClose]);
   const close = () => { if (!busy) onClose(); };
+  const saveDisabled = busy || readOnly || selectionPreview?.canSave === false || !title.trim() || !body.trim();
+  const submit = (addToBasket = false) => {
+    const content = body.trim();
+    const label = kind === 'method' ? '抽象方法' : '抽象机制';
+    onSave({
+      ...card, title: title.trim(), kind,
+      body: (kind === 'method' || kind === 'component') && !body.includes('**') ? `**${label}**：${content}` : content,
+    }, addToBasket);
+  };
   return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent layout="bounded" onCloseAutoFocus={selectionPreview?.onCloseAutoFocus} onPointerDownOutside={event => event.preventDefault()}>
     <DialogHeader><DialogTitle>{selectionPreview && card.origin === 'ai_reviewed' ? '核对提取的卡片' : isNew ? '新建论文卡片' : '编辑论文卡片'}</DialogTitle><DialogDescription>{selectionPreview ? '编辑卡片内容，确认后保存到论文卡片。' : '一张卡片只表达一个方法或观点。原文实例放在内容后面，已有来源会保留。'}</DialogDescription></DialogHeader>
     <DialogBody className="space-y-4">
@@ -35,6 +44,10 @@ export function PaperCardEditor({ card, isNew, busy, readOnly = false, error, on
       {readOnly && <p role="status" className="text-xs text-muted-foreground">此论文正在扫描，扫描结束后可编辑草稿。</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </DialogBody>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={close}>取消</Button><Button disabled={busy || readOnly || selectionPreview?.canSave === false || !title.trim() || !body.trim()} onClick={() => onSave({ ...card, title: title.trim(), body: (kind === 'method' || kind === 'component') && !body.includes('**') ? `**${kind === 'method' ? '抽象方法' : '抽象机制'}**：${body.trim()}` : body.trim(), kind })}>{busy ? '保存中…' : selectionPreview ? '确认保存' : '保存卡片'}</Button></DialogFooter>
+    <DialogFooter className="flex-wrap">
+      <Button variant="outline" disabled={busy} onClick={close}>取消</Button>
+      {selectionPreview && <Button variant="outline" disabled={saveDisabled} onClick={() => submit(true)}>保存并加入篮子</Button>}
+      <Button disabled={saveDisabled} onClick={() => submit()}>{busy ? '保存中…' : selectionPreview ? '确认保存' : '保存卡片'}</Button>
+    </DialogFooter>
   </DialogContent></Dialog>;
 }

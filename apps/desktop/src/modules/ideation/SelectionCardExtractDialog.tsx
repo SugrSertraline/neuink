@@ -6,7 +6,7 @@ import type { useSelectionCardExtraction } from './useSelectionCardExtraction';
 export function SelectionCardExtractDialog({ state, close, makeManual, save, saving, canSave, restoreFocus }: ReturnType<typeof useSelectionCardExtraction>) {
   if (!state) return null;
   if (state.phase === 'editing') return <PaperCardEditor key={state.card.id} card={state.card} isNew busy={saving}
-    error={state.error ?? ''} onSave={card => void save(card)} onClose={close}
+    error={state.error ?? ''} onSave={(card, addToBasket) => void save(card, addToBasket)} onClose={close}
     selectionPreview={{ canSave, quote: state.request.quote, onCloseAutoFocus: restoreFocus }} />;
 
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>

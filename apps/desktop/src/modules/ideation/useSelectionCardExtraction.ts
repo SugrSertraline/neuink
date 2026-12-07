@@ -69,7 +69,7 @@ export function useSelectionCardExtraction(root: string | null, entryId: string,
     setState({ phase: 'editing', request: state.request, card: selectionCardDraft(state.request) });
   };
 
-  const save = async (card: PaperCard) => {
+  const save = async (card: PaperCard, addToBasket = false) => {
     if (state?.phase !== 'editing' || !isCurrent(state.request) ||
       saveRequest.current !== null || context?.workspaceRoot !== state.request.root || !context.getCollection()) return;
     const { request } = state;
@@ -80,6 +80,7 @@ export function useSelectionCardExtraction(root: string | null, entryId: string,
     try {
       await savePaperCardChange(context.updateCollection, context.save, current => upsertPaperCard(current, confirmed));
       if (isCurrent(request)) {
+        if (addToBasket) context.addToBasket(confirmed.id);
         setSaving(false);
         invalidate();
         setState(null);

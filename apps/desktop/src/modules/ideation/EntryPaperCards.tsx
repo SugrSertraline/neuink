@@ -15,14 +15,15 @@ import { useIdeationContext } from './IdeationContext';
 import { compactCardLabels } from './cardPresentation';
 import { sameIdeationData } from './sameIdeationData';
 import { cardErrorMessages } from './generateCards';
+import { BasketCardButton } from './BasketCardButton';
 
-type EntryPaperCardsProps = { entryId: string; parsed: boolean; onOpenSource?: (target: SourceLinkOpenTarget) => void };
+type EntryPaperCardsProps = { entryId: string; parsed: boolean; compact?: boolean; onOpenSource?: (target: SourceLinkOpenTarget) => void };
 
 export function EntryPaperCards(props: EntryPaperCardsProps) {
   const context = useIdeationContext();
   return context ? <PaperCards key={`${context.workspaceRoot}:${props.entryId}`} {...props} /> : null;
 }
-function PaperCards({ entryId, parsed, onOpenSource }: EntryPaperCardsProps) {
+function PaperCards({ entryId, parsed, compact, onOpenSource }: EntryPaperCardsProps) {
   const context = useIdeationContext()!, root = context.workspaceRoot;
   const [snapshot, setSnapshot] = useState<IdeationDraftSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -107,6 +108,9 @@ function PaperCards({ entryId, parsed, onOpenSource }: EntryPaperCardsProps) {
     finally { endMutation(); }
   };
   return <section className="min-w-0 space-y-4" aria-label="论文卡片">
+    {!context.collection && context.error && <p role="alert" className="text-xs text-destructive">
+      卡片库读取失败。<Button size="sm" variant="ghost" onClick={context.retryLoad}>重新读取卡片库</Button>
+    </p>}
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">论文卡片 · {cards.length}</h3><div className="flex items-center gap-2"><Button size="sm" disabled={!context.collection || mutating} onClick={() => { setMutationError(''); setEditor({ isNew: true, card: { id: crypto.randomUUID(), entry_id: entryId, kind: 'method', title: '', body: '', sources: [] } }); }}><Plus className="size-3.5" />新建卡片</Button><Button size="sm" variant="outline" disabled={!parsed || !context.collection || !snapshot || context.background.activeId !== null || mutating || Boolean(editor) || Boolean(deleting)} onClick={() => void context.background.startPaperScan(entryId)}>{rescan ? '重新扫描' : '开始生成'}</Button></div></div>
     <p className="text-xs text-muted-foreground">仅此论文 · {confirmedIds.size} 张已确认 · {cards.length - confirmedIds.size - claimIds.size} 张待核对{claimIds.size > 0 && ` · ${claimIds.size} 张已核对待入库`}</p>
     <p className="text-xs text-muted-foreground">{rescan ? '重新扫描仅刷新未确认草稿，已入库卡片不受影响。' : '点击开始生成会将解析正文发送给已配置的模型。'}</p>
@@ -122,6 +126,8 @@ function PaperCards({ entryId, parsed, onOpenSource }: EntryPaperCardsProps) {
     <div className="flex flex-wrap items-center gap-2"><SearchInput label="搜索论文卡片" placeholder="搜索名称与内容" value={query} onValueChange={setQuery} /><Select value={filter} onValueChange={setFilter}><SelectTrigger className="w-32" aria-label="筛选卡片类型"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">全部类型</SelectItem>{Object.entries(compactCardLabels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">{visible.length} 张</span></div>
     {cards.length > 0 && !visible.length && <p className="py-8 text-center text-sm text-muted-foreground">没有匹配的卡片，试试其他关键词或类型。</p>}
     <PaperCardGroups key={`${query}:${filter}`} cards={visible} acceptedIds={confirmedIds} claimIds={claimIds} onConfirm={card => void confirmCard(card)} disabled={mutating || !context.collection} editLocked={draftLocked}
+      renderBasketAction={card => acceptedIds.has(card.id) ? <BasketCardButton cardId={card.id} /> : null}
+      inlineDetails={compact ? { root, onOpenSource } : undefined}
       onView={setSelected} onEdit={card => { setMutationError(''); setEditor({ card, isNew: false }); }}
       onDelete={card => { setMutationError(''); setDeleting(card); }} />
     {notice && !selected && <p role="status" className="text-xs text-warning">{notice}</p>}

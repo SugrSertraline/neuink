@@ -46,6 +46,7 @@ import {
   defaultEntryContentId,
   entryContentSurface,
   entryContentId,
+  isEntryReadingView,
   noteSurface,
   sourceLinkSurfaceActions,
   surfaceKey,
@@ -77,6 +78,8 @@ import {
 } from './activityBarState';
 import { WorkspaceTabsBar } from './WorkspaceTabsBar';
 import { IdeationProvider } from '@/modules/ideation/IdeationContext';
+import { CardDirectoryTrigger, CardWorkspace } from '@/modules/ideation/CardWorkspace';
+import { useCardDirectory } from '@/modules/ideation/useCardDirectory';
 import { IdeationSidebar } from '@/modules/ideation/IdeationSidebar';
 import { assistantSurfaceContext } from './assistantSurfaceContext';
 import { useBrowserTabRequests } from './useBrowserTabRequests';
@@ -292,6 +295,7 @@ export function App() {
     root: workspace.root, status: workspace.status, entries: workspace.entries, tags: workspace.tags,
     onSaveError: () => notify({ tone: 'danger', title: '阅读会话未能保存', description: '当前阅读不受影响，但下次打开时可能无法恢复。' })
   });
+  const cardDirectory = useCardDirectory(workspace.root, Boolean(surfaceLayout.right));
   const [workspaceSplitLeftWidth, setWorkspaceSplitLeftWidth] = useState<number | null>(
     readStoredWorkspaceSplitLeftWidth
   );
@@ -557,6 +561,9 @@ export function App() {
   const focusedSurface = surfaceLayout.focusedPane === 'right' && surfaceLayout.right
     ? surfaceLayout.right
     : surfaceLayout.left;
+  const directoryEntry = isEntryReadingView(focusedSurface)
+    ? entries.find(entry => entry.id === focusedSurface.entryId)
+    : undefined;
   const activeActivityPanel = resolveActiveActivityPanel({
     focusedSurfaceKind: focusedSurface.kind,
     sidebarOpen,
@@ -1952,6 +1959,7 @@ export function App() {
         style={shellStyle}
       >
         <WorkspaceTabsBar
+          trailingAction={<CardDirectoryTrigger directory={cardDirectory} />}
           libraryNavigation={{ view: libraryView, title: activeTag ? (workspace.tags.find(tag => tag.id === activeTag)?.name ?? getLibraryViewTitle(libraryView)) : getLibraryViewTitle(libraryView), onSwitch: selectLibraryView }}
           readingLinkMode={readerPreferences.readingLinkMode}
           onReadingLinkModeChange={(readingLinkMode) => updateReaderPreferences({ ...readerPreferences, readingLinkMode })}
@@ -2174,6 +2182,9 @@ export function App() {
             hidden
           />
         ) : null}
+        <CardWorkspace directory={cardDirectory} entry={directoryEntry} entries={entries}
+          onOpenEntry={openEntryTab} onOpenSource={openMarkdownSourceLink}
+          onOpenIdeation={() => openWorkspaceSurface({ kind: 'ideation' })}>
         <ReaderPane
           pdfParseAction={pdfParseAction}
           onUpdateBrowser={(id, url, title, metadata) => dispatchSurface({ type: 'updateBrowser', id, url, title, metadata })}
@@ -2324,6 +2335,7 @@ export function App() {
           selectedEntryId={workspace.selectedEntryId}
           status={workspace.status}
         />
+        </CardWorkspace>
       </main>
       </IdeationProvider>
       </DailyProvider>

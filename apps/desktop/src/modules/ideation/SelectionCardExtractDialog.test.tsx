@@ -134,3 +134,20 @@ it('keeps reviewed edits and the stable ID after a failed collection write', asy
   }
   expect(mocks.saveDraft).not.toHaveBeenCalled();
 });
+
+it('adds the extracted card ID to the local basket only after a successful confirmation', async () => {
+  const key = 'neuink:ideation-basket:v1:root';
+  localStorage.removeItem(key);
+  mocks.extract.mockImplementation(async (request: SelectionCardRequest) => modelCard(request, '来源卡片'));
+  mocks.save.mockRejectedValueOnce(new Error('write failed'));
+  render(view('a')); start();
+  const save = await screen.findByRole('button', { name: '保存并加入篮子' });
+  fireEvent.click(save);
+  await screen.findByText('卡片保存失败，编辑内容已保留，请重试。');
+  expect(localStorage.getItem(key)).toBeNull();
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByLabelText('卡片名称')).toBeNull());
+  const request = mocks.extract.mock.calls[0][0] as SelectionCardRequest;
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, cardIds: [request.cardId] });
+  localStorage.removeItem(key);
+});
