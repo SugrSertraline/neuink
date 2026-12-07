@@ -2,21 +2,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
+import type { IdeationDraftListError } from '@/shared/ipc/ideationApi';
 import { LegacyIdeationWorkspace as IdeationWorkspace } from './LegacyIdeationWorkspace';
 import { IdeationProvider } from './IdeationContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { IdeationSidebar } from './IdeationSidebar';
 import { ideationCardDrag } from './ideationDrag';
 
-const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn(), draft: vi.fn(), source: vi.fn(), search: vi.fn(), summaries: [] as any[] }));
+const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn(), draft: vi.fn(), source: vi.fn(), search: vi.fn(), summaries: [] as any[], draftErrors: [] as IdeationDraftListError[] }));
 vi.mock('@/shared/ipc/ideationApi', () => ({ readIdeation: api.read, saveIdeation: api.save, readIdeationDraft: api.draft }));
 vi.mock('@/shared/ipc/assistantApi', () => ({ readSegmentContent: api.source }));
 vi.mock('@/shared/ipc/workspaceApi', async importOriginal => ({ ...(await importOriginal<typeof import('@/shared/ipc/workspaceApi')>()), searchEntries: api.search }));
-vi.mock('./useIdeationBackground', () => ({ useIdeationBackground: () => ({ summaries: api.summaries, enabled: true, setEnabled: vi.fn(), modelKnown: true, modelReady: true, pendingCount: 0, activeId: null, error: null, refresh: vi.fn(), retry: vi.fn() }) }));
+vi.mock('./useIdeationBackground', () => ({ useIdeationBackground: () => ({ summaries: api.summaries, draftErrors: api.draftErrors, enabled: true, setEnabled: vi.fn(), modelKnown: true, modelReady: true, pendingCount: 0, activeId: null, error: null, refresh: vi.fn(), retry: vi.fn() }) }));
 const entry = { id: 'paper-1', title: '示例论文', tags: ['因果'], tagIds: [], fields: {}, contents: [] } as unknown as LibraryEntry;
 const method = { id: 'c1', entry_id: 'paper-1', title: '反事实方法', body: '改变条件进行对照', kind: 'method' };
 const problem = { id: 'c2', entry_id: 'paper-1', title: '研究问题', body: '缺少对照', kind: 'problem' };
-afterEach(() => { cleanup(); ideationCardDrag.cancel(); vi.clearAllMocks(); vi.unstubAllGlobals(); api.summaries = []; });
+afterEach(() => { cleanup(); ideationCardDrag.cancel(); vi.clearAllMocks(); vi.unstubAllGlobals(); api.summaries = []; api.draftErrors = []; });
 function renderWorkspace(showSidebar = vi.fn(), openSource = vi.fn(), openCardsPage = vi.fn()) {
   return render(<TooltipProvider><IdeationProvider root="workspace" onShowSidebar={showSidebar}><IdeationSidebar root="workspace" entries={[entry]} onOpenEntry={vi.fn()} onOpenCards={openCardsPage} onOpenSource={openSource} />
     <IdeationWorkspace root="workspace" entries={[entry]} onOpenEntry={vi.fn()} onOpenSource={openSource} /></IdeationProvider></TooltipProvider>);
@@ -211,10 +212,13 @@ it('adds a whole extracted structure while keeping the inferred relation evidenc
   api.read.mockResolvedValue({ revision: 'r1', state: { version: 1, cards: [], placements: [] } });
   const evidence = [{ segment_uid: 'seg-1', page_idx: 2, quote: '原文片段' }];
   api.summaries = [{ entry_id: 'paper-1', status: 'ready', cards: [{ id: 'd1', kind: 'problem', title: '待解决问题' }] }];
+  api.draftErrors = [{ entry_id: 'paper-2', error: 'invalid JSON' }];
   api.draft.mockResolvedValue({ draft: { entry_id: 'paper-1', status: 'ready', model: 'model', partial: true,
     cards: [{ id: 'd1', entry_id: 'paper-1', kind: 'problem', title: '待解决问题', body: '困难', sources: evidence }, { id: 'd2', entry_id: 'paper-1', kind: 'component', title: '方法组件', body: '处理操作', sources: evidence }],
     relations: [{ from: 'd2', to: 'd1', kind: 'addresses', sources: evidence }] } });
-  renderWorkspace(); await screen.findByLabelText('构思画布'); openCards(); fireEvent.click(screen.getByText('待解决问题'));
+  renderWorkspace(); await screen.findByLabelText('构思画布'); openCards();
+  expect(within(screen.getByRole('region', { name: '卡片库面板' })).getByText(/有 1 篇论文草稿读取失败/)).toBeTruthy();
+  fireEvent.click(screen.getByText('待解决问题'));
   fireEvent.click(await screen.findByText('确认并加入方案')); await save();
   expect(savedState().links).toEqual([expect.objectContaining({ kind: 'addresses', origin: 'ai_inferred', entry_id: 'paper-1', sources: evidence })]);
   expect(savedState().placements.every((p: any) => p.board_id === 'legacy-board')).toBe(true);

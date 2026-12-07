@@ -6,6 +6,9 @@ use model::migrate;
 pub use model::*;
 use std::fs;
 use validation::{valid_id, validate, validate_draft};
+const MAX_IDEATION_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DRAFT_BYTES: usize = 10_000_000;
+
 fn invalid(message: &str) -> WorkspaceError {
     WorkspaceError::Daily(message.into())
 }
@@ -28,13 +31,17 @@ impl Workspace {
         entry_id: &str,
     ) -> Result<IdeationDraftSnapshot, WorkspaceError> {
         let path = self.ideation_draft_path(entry_id)?;
-        if !path.exists() {
-            return Ok(IdeationDraftSnapshot {
-                revision: "missing".into(),
-                draft: None,
-            });
-        }
-        if fs::metadata(&path)?.len() > 10_000_000 {
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(IdeationDraftSnapshot {
+                    revision: "missing".into(),
+                    draft: None,
+                });
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if metadata.len() > MAX_DRAFT_BYTES as u64 {
             return Err(invalid("卡片草稿过大，原文件已保留"));
         }
         let bytes = fs::read(path)?;
@@ -45,14 +52,19 @@ impl Workspace {
             draft: Some(draft),
         })
     }
-    pub fn list_ideation_drafts(&self) -> Result<Vec<IdeationDraftSummary>, WorkspaceError> {
+    pub fn list_ideation_drafts(&self) -> Result<IdeationDraftList, WorkspaceError> {
         let dir = self.layout().root().join("ideation").join("drafts");
         self.validate_note_workspace_path(&dir)?;
-        if !dir.exists() {
-            return Ok(Vec::new());
-        }
-        let mut summaries = Vec::new();
-        for item in fs::read_dir(dir)? {
+        let mut list = IdeationDraftList {
+            summaries: Vec::new(),
+            errors: Vec::new(),
+        };
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(list),
+            Err(err) => return Err(err.into()),
+        };
+        for item in entries {
             let item = item?;
             let path = item.path();
             if path.extension().and_then(|x| x.to_str()) != Some("json") {
@@ -65,14 +77,16 @@ impl Workspace {
             else {
                 continue;
             };
-            let snapshot = self.read_ideation_draft(id)?;
-            if let Some(draft) = snapshot.draft {
-                summaries.push(IdeationDraftSummary {
+            match self.read_ideation_draft(id) {
+                Ok(IdeationDraftSnapshot {
+                    draft: Some(draft),
+                    revision,
+                }) => list.summaries.push(IdeationDraftSummary {
                     entry_id: draft.entry_id,
                     status: draft.status,
                     count: draft.cards.len(),
                     partial: draft.partial,
-                    revision: snapshot.revision,
+                    revision,
                     card_ids: draft.cards.iter().map(|card| card.id.clone()).collect(),
                     cards: draft
                         .cards
@@ -86,10 +100,17 @@ impl Workspace {
                         })
                         .collect(),
                     error_code: draft.error_code,
-                });
+                }),
+                Ok(_) => {}
+                Err(err) => list.errors.push(IdeationDraftListError {
+                    entry_id: id.to_string(),
+                    error: err.to_string(),
+                }),
             }
         }
-        Ok(summaries)
+        list.summaries.sort_by(|a, b| a.entry_id.cmp(&b.entry_id));
+        list.errors.sort_by(|a, b| a.entry_id.cmp(&b.entry_id));
+        Ok(list)
     }
     pub fn save_ideation_draft(
         &self,
@@ -103,10 +124,11 @@ impl Workspace {
             return Err(invalid("卡片草稿已在其他位置更新，本次结果未覆盖"));
         }
         validate_draft(&draft, &draft.entry_id)?;
-        if serde_json::to_vec(&draft)?.len() > 10_000_000 {
+        let bytes = serde_json::to_vec_pretty(&draft)?;
+        if bytes.len() > MAX_DRAFT_BYTES {
             return Err(invalid("卡片草稿过大，原文件已保留"));
         }
-        atomic_write_json(path, &draft)?;
+        crate::atomic_write(&path, &bytes)?;
         self.read_ideation_draft(&draft.entry_id)
     }
     pub fn read_ideation(&self) -> Result<IdeationSnapshot, WorkspaceError> {
@@ -121,7 +143,7 @@ impl Workspace {
                 },
             });
         }
-        if fs::metadata(&path)?.len() > 8 * 1024 * 1024 {
+        if fs::metadata(&path)?.len() > MAX_IDEATION_BYTES as u64 {
             return Err(invalid("研究构思数据过大，原文件已保留"));
         }
         let bytes = fs::read(path)?;
@@ -155,7 +177,8 @@ impl Workspace {
         validate(&state)?;
         let state = migrate(state);
         validate(&state)?;
-        if serde_json::to_vec(&state)?.len() > 8 * 1024 * 1024 {
+        let bytes = serde_json::to_vec_pretty(&state)?;
+        if bytes.len() > MAX_IDEATION_BYTES {
             return Err(invalid("研究构思数据过大，原文件已保留"));
         }
         let path = self.layout().root().join("ideation").join("state.json");
@@ -174,7 +197,7 @@ impl Workspace {
         }
         let change = self.content_change(
             crate::content_transaction::ContentTarget::IdeationState,
-            serde_json::to_vec_pretty(&state)?,
+            bytes,
         )?;
         self.commit_content_transaction(vec![change])?;
         self.read_ideation()

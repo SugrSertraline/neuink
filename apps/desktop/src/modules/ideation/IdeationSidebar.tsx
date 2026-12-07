@@ -200,6 +200,7 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
         </section>
         <p className="border-t pt-2 text-xs text-muted-foreground">卡片仅在你手动点击生成时整理。前往论文的卡片管理页生成、核对和确认。</p>
         {background.error && <p role="alert" className="text-xs text-destructive">{background.error}<Button size="sm" variant="ghost" onClick={() => void background.refresh()}>重新读取</Button></p>}
+        {background.draftErrors.length > 0 && <p role="status" className="text-xs text-warning">有 {background.draftErrors.length} 篇论文草稿读取失败。原文件已保留，其余草稿仍可查看。</p>}
         <p className="text-xs text-muted-foreground">研究模式参考 ResearchStudio-Idea；用于启发，并非论文结论。<a className="underline" href={researchStudioUrl} target="_blank" rel="noreferrer">查看来源</a></p>
         <details className="text-xs text-muted-foreground"><summary>研究模式许可</summary><pre className="mt-1 whitespace-pre-wrap break-words">{researchStudioLicense}</pre></details>
       </>}

@@ -11,7 +11,7 @@ vi.mock('@/shared/ipc/ideationApi', () => ({ readIdeationDraft: mocks.read, save
 vi.mock('./generateCards', () => ({ generatePaperCards: mocks.generate, classifyCardError: () => 'model', cardErrorMessages: { model: '模型失败' } }));
 vi.mock('@/shared/components/SourceSnapshotPreview', () => ({ SourceSnapshotPreview: ({ markdown }: { markdown: string }) => <p>{markdown}</p> }));
 const card = (id: string, entry_id: string) => ({ id, entry_id, kind: 'method', title: id, body: '**抽象方法**：通用机制\n\n**原文实例**：具体论文做法' });
-beforeEach(() => { vi.clearAllMocks(); mocks.context = { workspaceRoot: 'root', collection: { version: 2, placements: [], links: [], cards: [card('已采纳 A', 'a'), card('其他论文 B', 'b')] }, background: { summaries: [], activeId: null, refresh: vi.fn() } }; mocks.read.mockResolvedValue({ revision: 'r1', draft: { status: 'ready', cards: [card('已采纳 A', 'a'), card('草稿 A', 'a'), card('串入的 B', 'b')] } }); });
+beforeEach(() => { vi.clearAllMocks(); mocks.context = { workspaceRoot: 'root', collection: { version: 2, placements: [], links: [], cards: [card('已采纳 A', 'a'), card('其他论文 B', 'b')] }, background: { summaries: [], draftErrors: [], activeId: null, refresh: vi.fn() } }; mocks.read.mockResolvedValue({ revision: 'r1', draft: { status: 'ready', cards: [card('已采纳 A', 'a'), card('草稿 A', 'a'), card('串入的 B', 'b')] } }); });
 afterEach(cleanup);
 it('shows only this paper, deduplicates accepted cards, and opens full details without generating', async () => {
   render(<EntryPaperCards entryId="a" parsed />);
@@ -43,6 +43,19 @@ it('shows a retry after a failed read and disables generation for unparsed paper
   await screen.findByRole('alert'); fireEvent.click(screen.getByText('重新读取'));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect((screen.getByRole('button', { name: '开始生成' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('shows the catalog fallback until the paper read fails and keeps accepted cards viewable', async () => {
+  let rejectRead!: (reason: Error) => void;
+  mocks.read.mockImplementationOnce(() => new Promise((_, reject) => { rejectRead = reject; }));
+  mocks.context.background.draftErrors = [{ entry_id: 'a', error: 'invalid JSON' }];
+  render(<EntryPaperCards entryId="a" parsed />);
+  expect(screen.getByText(/此论文的草稿读取失败/)).toBeTruthy();
+  await act(async () => rejectRead(new Error('read failure')));
+  expect(screen.queryByText(/此论文的草稿读取失败/)).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('论文卡片读取失败');
+  fireEvent.click(screen.getByText('已采纳 A'));
+  expect(screen.getByRole('dialog').textContent).toContain('已采纳 A');
 });
 
 it('saves regenerated cards as this paper draft without replacing accepted cards', async () => {

@@ -40,6 +40,7 @@ function PaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
       .catch(() => { if (live) setError('论文卡片读取失败，请重试。'); });
     return () => { live = false; };
   }, [root, entryId, revision, reload]);
+  const draftReadError = context.background.draftErrors.some(item => item.entry_id === entryId);
   const accepted = (context.collection?.cards ?? []).filter(card => card.entry_id === entryId);
   const acceptedIds = new Set(accepted.map(card => card.id));
   const draft = snapshot?.draft;
@@ -117,6 +118,7 @@ function PaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
     {(!snapshot && !error) && <p role="status" className="text-xs">正在读取论文卡片…</p>}
     {(busy || backgroundBusy) && <div role="status" className="flex items-center gap-2 text-xs">{busy ? progress : '正在后台整理此论文…'}{busy && !saving && <Button size="sm" variant="ghost" onClick={() => { controller.current?.abort(); setBusy(false); setProgress(''); }}>停止</Button>}</div>}
     {error && <div role="alert" className="text-xs text-destructive">{error}<Button size="sm" variant="ghost" disabled={busy} onClick={() => setReload(value => value + 1)}>重新读取</Button></div>}
+    {!error && draftReadError && <p role="status" className="text-xs text-warning">此论文的草稿读取失败。原文件已保留，已入库卡片仍可查看。</p>}
     {draft?.status === 'failed' && <p className="text-xs text-destructive">上次整理失败：{cardErrorMessages[draft.error_code ?? 'model']}</p>}
     {draft?.partial && <p className="text-xs text-muted-foreground">草稿仅完成部分整理，请核对覆盖范围。</p>}
     {snapshot && !cards.length && !busy && <p className="text-xs text-muted-foreground">这篇论文暂无卡片。整理后可在这里核对抽象内容与原文实例。</p>}
