@@ -36,9 +36,13 @@ const HIGHLIGHT_COLORS: Array<{
   { color: 'pink', label: '粉色', swatchClassName: 'bg-pink-300' }
 ];
 
+import type { ExtractCardHandler, SelectionCardEligibility } from '../selectionCardEligibility';
+
 type ExpandedPanel = 'annotation' | 'translation' | null;
 
 export type PendingPdfTextSelection = {
+  cardEligibility?: SelectionCardEligibility;
+  cardOnly?: boolean;
   original?: { text: string; notice: string };
   anchorRect?: { bottom: number; left: number; right: number; top: number };
   position: { x: number; y: number };
@@ -51,6 +55,7 @@ export type PdfTextSelectionToolbarProps = {
   visible?: boolean;
   pending: PendingPdfTextSelection | null;
   onApply?: ApplyTextSelectionAnnotation;
+  onExtractCard?: ExtractCardHandler;
   onClose: () => void;
   onTranslate?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
   onAsk?: (input: { segment: SourceSegment; text: string }, intent: 'ask' | 'explain') => void;
@@ -59,7 +64,7 @@ export type PdfTextSelectionToolbarProps = {
 export function PdfTextSelectionToolbar(props: PdfTextSelectionToolbarProps) {
   const host = useContext(ReadingSelectionToolbarContext);
   const owner = useId();
-  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk]);
+  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onExtractCard]);
   useEffect(() => () => host?.release(owner), [host, owner]);
   return host ? null : <PdfTextSelectionToolbarContent {...props} />;
 }
@@ -68,10 +73,11 @@ export function PdfTextSelectionToolbarContent({
   autoTranslate = false,
   visible = true,
   pending: incomingPending,
-  onApply,
+  onApply: applyAnnotation,
   onClose,
-  onTranslate,
-  onAsk
+  onTranslate: translateSelection,
+  onAsk: askSelection,
+  onExtractCard
 }: PdfTextSelectionToolbarProps) {
   const { notify } = useToast();
   const [panel, setPanel] = useState<ExpandedPanel>(null);
@@ -92,6 +98,9 @@ export function PdfTextSelectionToolbarContent({
   const position = useSelectionToolbarPosition(toolbarRef, incomingPending ?? retained.current, visible, `${panel}:${translating}:${translation}`);
   const pending = incomingPending ?? (position.pinned ? retained.current : null);
   const { layout } = position;
+  const onApply = pending?.cardOnly ? undefined : applyAnnotation;
+  const onTranslate = pending?.cardOnly ? undefined : translateSelection;
+  const onAsk = pending?.cardOnly ? undefined : askSelection;
   useReaderSelectionPriority(Boolean(pending) && visible);
   const close = () => {
     position.reset();
@@ -306,7 +315,13 @@ export function PdfTextSelectionToolbarContent({
       <ReadingSelectionToolbarControls text={pending.selection.text} saving={saving} translating={translating}
         translationLabel={pending.original ? '查看原文' : undefined} translationFailed={Boolean(translationError)} panel={panel} onClose={close}
         pinned={position.pinned} onTogglePin={position.toggle} dragHandleProps={position.handleProps}
-        selectionAvailable={Boolean(incomingPending)}
+        selectionAvailable={Boolean(incomingPending)} cardOnly={pending.cardOnly}
+        cardEligibility={pending.cardEligibility} onExtractCard={onExtractCard ? () => {
+          if (incomingPending?.cardEligibility?.eligible) {
+            onExtractCard(incomingPending.cardEligibility);
+            close();
+          }
+        } : undefined}
         onTranslate={pending.original || onTranslate ? () => void translate() : undefined}
         onAsk={onAsk ? intent => { if (incomingPending) onAsk({ segment:incomingPending.segment, text:incomingPending.selection.text }, intent); } : undefined}
         onHighlight={onApply ? () => void apply('') : undefined}

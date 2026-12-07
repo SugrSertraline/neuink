@@ -96,6 +96,7 @@ export function PdfReaderDocumentPane({
   onAddAssistantContext,
   onCloseSegmentOverlay,
   onCreateTextSelectionAnnotation,
+  onExtractCard,
   onTranslateTextSelection,
   onToggleSegment,
   sentenceLinkEnabled = false,
@@ -159,6 +160,7 @@ export function PdfReaderDocumentPane({
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onCloseSegmentOverlay: () => void;
   onCreateTextSelectionAnnotation: ApplyTextSelectionAnnotation;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
   onToggleSegment: (segment: SourceSegment, sentenceIndex?: number) => void;
   sentenceLinkEnabled?: boolean;
@@ -321,6 +323,8 @@ export function PdfReaderDocumentPane({
                     onAddAssistantContext={onAddAssistantContext}
                     onCloseSegmentOverlay={onCloseSegmentOverlay}
                     onCreateTextSelectionAnnotation={onCreateTextSelectionAnnotation}
+                    onExtractCard={onExtractCard}
+                    parsedForCardExtraction={entry.status === 'Parsed'}
                     onTranslateTextSelection={onTranslateTextSelection}
                     onToggleSegment={onToggleSegment}
                     sentenceLinkEnabled={sentenceLinkEnabled}

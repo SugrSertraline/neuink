@@ -102,6 +102,8 @@ function PdfSourcePageImpl({
   onAddAssistantContext,
   onCloseSegmentOverlay,
   onCreateTextSelectionAnnotation,
+  onExtractCard,
+  parsedForCardExtraction,
   onTranslateTextSelection,
   onToggleSegment,
   sentenceLinkEnabled = false,
@@ -155,6 +157,8 @@ function PdfSourcePageImpl({
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onCloseSegmentOverlay: () => void;
   onCreateTextSelectionAnnotation?: ApplyTextSelectionAnnotation;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
+  parsedForCardExtraction?: boolean;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
   onToggleSegment: (segment: SourceSegment, sentenceIndex?: number) => void;
   sentenceLinkEnabled?: boolean;
@@ -224,7 +228,7 @@ function PdfSourcePageImpl({
   const blockDragEnabled = renderEnabled && renderPriority === 'visible' && !suppressRegions && Boolean(onAddAssistantContext);
   const blockDrag = usePdfBlockDrag(`${workspaceRoot}:${sourceEntryId}:${page.pageIdx}`, blockDragEnabled);
   const textSelection = usePdfTextSelection(hitLayerRef, page,
-    Boolean(onCreateTextSelectionAnnotation || onTranslateTextSelection || onAddAssistantContext));
+    Boolean(onCreateTextSelectionAnnotation || onTranslateTextSelection || onAddAssistantContext || onExtractCard), parsedForCardExtraction);
   const { pending: pendingTextSelection, close: closeTextSelectionToolbar, capture: captureTextSelection } = textSelection;
   const sentenceSelectionEnabled = sentenceHoverEnabled && Boolean(onTranslateTextSelection);
   const sentenceFocusMaskId = useId();
@@ -1173,7 +1177,7 @@ function PdfSourcePageImpl({
             onClose={() => clearFloatingSegmentUi()}
           />
         ) : null}
-        {onCreateTextSelectionAnnotation || onTranslateTextSelection || onAddAssistantContext ? (
+        {onCreateTextSelectionAnnotation || onTranslateTextSelection || onAddAssistantContext || onExtractCard ? (
         <PdfTextSelectionToolbar
           visible={renderPriority === 'visible'}
             autoTranslate={autoTranslateTextSelection}
@@ -1181,6 +1185,7 @@ function PdfSourcePageImpl({
             onApply={translationMode === 'replace' ? undefined : onCreateTextSelectionAnnotation}
             onClose={closeTextSelectionToolbar}
             onTranslate={onTranslateTextSelection}
+            onExtractCard={onExtractCard}
             onAsk={onAddAssistantContext ? ({ segment, text }, intent) => {
               onAddAssistantContext(segment, { selectionText: text,
                 draftQuestion: intent === 'explain' ? '请解释刚刚选中的这段内容，并结合原文说明。' : undefined });

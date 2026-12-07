@@ -109,6 +109,7 @@ export function ReflowReader({
   onOpenSourceBacklink,
   onAddAssistantContext,
   onTranslateSegment,
+  onExtractCard,
   onTranslateTextSelection,
 }: {
   activeSegmentUid: string | null;
@@ -155,6 +156,7 @@ export function ReflowReader({
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onTranslateSegment?: (segment: SourceSegment) => void;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
 }) {
   const { notify } = useToast();
@@ -245,7 +247,7 @@ export function ReflowReader({
   const linkedSentenceUid = navigation.linkedTarget?.segmentUid ?? scrollToSegmentUid;
   const linkedSentenceIndex = navigation.linkedTarget ? navigation.linkedTarget.sentenceIndex : scrollSentenceIndex;
   const linkedSentenceRequest = navigation.linkedTarget?.requestKey ?? scrollRequestKey;
-  const textSelection = useReflowTextSelection(reflowScrollRef, visibleSegments);
+  const textSelection = useReflowTextSelection(reflowScrollRef, visibleSegments, Boolean(onExtractCard));
   const virtualRows = rowVirtualizer.getVirtualItems();
   const scrollTop = reflowScrollRef.current?.scrollTop ?? 0;
   const viewportBottom = scrollTop + (reflowScrollRef.current?.clientHeight ?? 0);
@@ -450,6 +452,7 @@ export function ReflowReader({
       </SegmentRailLayout>
 
       <PdfTextSelectionToolbar pending={textSelection.pending} onClose={textSelection.close} onTranslate={onTranslateTextSelection}
+        onExtractCard={onExtractCard}
         onAsk={onAddAssistantContext ? ({ segment, text }, intent) => {
           onAddAssistantContext(segment, { selectionText: text,
             draftQuestion: intent === 'explain' ? '请解释刚刚选中的这段内容，并结合原文说明。' : undefined });

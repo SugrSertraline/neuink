@@ -9,13 +9,16 @@ import { EntryPaperCards } from './EntryPaperCards';
 const provider = (ui: ReactElement, root = 'root') => <TooltipProvider><IdeationProvider root={root} entries={[]}>{ui}</IdeationProvider></TooltipProvider>;
 const render = (ui: ReactElement) => renderBase(provider(ui));
 const mocks = vi.hoisted(() => ({
-  read: vi.fn(), save: vi.fn(), generate: vi.fn(), list: vi.fn(), readCollection: vi.fn(), saveCollection: vi.fn(),
+  read: vi.fn(), save: vi.fn(), generate: vi.fn(), list: vi.fn(), readCollection: vi.fn(), saveCollection: vi.fn(), readSegment: vi.fn(),
 }));
 vi.mock('@/shared/ipc/ideationApi', () => ({
   readIdeationDraft: mocks.read, saveIdeationDraft: mocks.save, listIdeationDrafts: mocks.list,
   readIdeation: mocks.readCollection, saveIdeation: mocks.saveCollection,
 }));
 vi.mock('./generateCards', async importOriginal => ({ ...await importOriginal<typeof import('./generateCards')>(), generatePaperCards: mocks.generate }));
+vi.mock('@/shared/ipc/assistantApi', async importOriginal => ({
+  ...await importOriginal<typeof import('@/shared/ipc/assistantApi')>(), readSegmentContent: mocks.readSegment,
+}));
 vi.mock('@/shared/components/SourceSnapshotPreview', () => ({ SourceSnapshotPreview: ({ markdown }: { markdown: string }) => <p>{markdown}</p> }));
 const card = (id: string, entry_id: string): PaperCard => ({ id, entry_id, kind: 'method', title: id, body: '**抽象方法**：通用机制\n\n**原文实例**：具体论文做法' });
 let collection: IdeationState;
@@ -222,4 +225,17 @@ it.each(['unmount the paper tab', 'switch libraries'])('%s while a scan is runni
     view.rerender(provider(<EntryPaperCards entryId="a" parsed />));
     await screen.findByText('后台的新卡');
   }
+});
+
+it('shows stored evidence in the paper details and opens the verified current segment', async () => {
+  collection.cards[0].sources = [{ segment_uid: 'saved-source', page_idx: 0, quote: 'selected phrase' }];
+  mocks.readSegment.mockResolvedValue({ segment_uid: 'current-source', page_idx: 4, text: 'Intro. The **selected phrase** occurs here.' });
+  const onOpenSource = vi.fn();
+  render(<EntryPaperCards entryId="a" parsed onOpenSource={onOpenSource} />);
+  fireEvent.click(await screen.findByText('已采纳 A'));
+  expect(screen.getByText('selected phrase')).toBeTruthy();
+  expect(mocks.readSegment).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '核对原文 · 第 1 页' }));
+  await waitFor(() => expect(onOpenSource).toHaveBeenCalledWith({ sourceEntryId: 'a', page: 5, segmentUid: 'current-source' }));
+  expect(mocks.readSegment).toHaveBeenCalledWith({ root: 'root', entryId: 'a', segmentUid: 'saved-source' });
 });

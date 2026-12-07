@@ -395,7 +395,8 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           </div>
         </div>
 
-          <div data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
+          <div data-reading-selection-card-segment={segmentGroup.body.uid}
+            data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
           <ReflowGroupContent
             content={content}
             paragraphRecord={paragraphTranslation.record}
@@ -430,7 +431,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           {foldAvailable && foldRecord && foldLevel !== 'full' ? <details className="mt-2 text-xs text-muted-foreground" onClick={event => event.stopPropagation()}>
             <summary className="cursor-pointer">查看原文依据</summary>
             <div className="mt-1 space-y-1">{foldRecord.brief.map((sentence, index) =>
-              <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid}>{sentence}</div>)}</div>
+              <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid} data-reading-selection-origin="derived">{sentence}</div>)}</div>
             {foldEligible ? <button type="button" className="mt-1 text-primary underline" disabled={fold?.running} onClick={event => { event.stopPropagation(); fold?.start([segmentGroup.body], true); }}>重新生成本段</button> : null}
           </details> : null}
       </div>
@@ -557,6 +558,7 @@ function ReflowGroupContent({
           reflowTranslationMode="translation" relatedImagePath={null} segment={segmentGroup.body}
           translatedText={foldedTranslationMissing ? foldedTranslation ?? null : savedTranslation ?? null} workspaceRoot={workspaceRoot} />}
         pairedContent={pairedContent}
+        parsedIsDerived={foldedTranslationMissing}
         relatedImagePath={relatedImagePath}
         segment={segmentGroup.body}
         translatedText={

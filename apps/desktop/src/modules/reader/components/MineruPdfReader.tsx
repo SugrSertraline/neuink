@@ -159,6 +159,7 @@ type MineruPdfReaderProps = {
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
   onCloseSidePane: () => void;
+  onExtractCard?: import('./selectionCardEligibility').ExtractCardHandler;
   onOpenSourceLink: (target: SourceLinkOpenTarget) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onOpenSegmentNotesSurface: (segmentUid: string, mode?: 'note' | 'annotation') => void;
@@ -253,6 +254,7 @@ function MineruPdfReaderBody({
   onRetryPdfParse,
   onStartPdfParse,
   onCloseSidePane,
+  onExtractCard,
   onOpenSourceLink,
   onOpenSourceBacklink,
   onOpenSegmentNotesSurface,
@@ -1292,6 +1294,7 @@ function MineruPdfReaderBody({
               }
             }}
             onCreateTextSelectionAnnotation={createTextSelectionAnnotation}
+            onExtractCard={onExtractCard}
             onTranslateTextSelection={translateSelectedText}
             onToggleSegment={guardedToggleSegment}
             sentenceLinkEnabled={sentenceLinkEnabled}

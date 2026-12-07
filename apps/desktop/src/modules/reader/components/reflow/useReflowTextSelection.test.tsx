@@ -61,3 +61,59 @@ it('hides old controls as the next selection starts and preserves another pane o
   fireEvent.click(screen.getByText('关闭选区'));
   expect(window.getSelection()?.toString()).toBe('Anothe');
 });
+
+it('uses real source markers and still captures translated text and fold evidence for existing actions', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const text = 'Shared wording in source and derived text';
+  const paper = { ...segment, text };
+  const ui = render(<div data-testid="reader" data-reading-selection-card-segment="s">
+    <div data-reading-selection-source="s">
+      <p data-reading-selection-origin="source" data-testid="source">{text}</p>
+      <p data-reading-selection-origin="derived" data-testid="translation">{text}</p>
+    </div>
+    <p data-reading-selection-origin="derived" data-reading-selection-source="s" data-testid="brief">{text}</p>
+    <p data-reading-selection-origin="derived" data-testid="summary">{text}</p>
+  </div>);
+  const root = ui.getByTestId('reader');
+  for (const key of ['source', 'translation', 'brief', 'summary']) {
+    const selection = select(ui.getByTestId(key));
+    const ordinary = readReflowSelection(root, [paper], selection);
+    const result = readReflowSelection(root, [paper], selection, true);
+    if (key === 'summary') {
+      expect(ordinary).toBeNull();
+      expect(result?.cardOnly).toBe(true);
+    } else {
+      expect(ordinary).toMatchObject({ segment: paper, selection: { text: 'Shared' } });
+      expect(result).toMatchObject({ segment: paper, selection: { text: 'Shared' }, cardOnly: false });
+    }
+    expect(result?.cardEligibility).toMatchObject(key === 'source'
+      ? { eligible: true, segmentUid: 's' }
+      : { eligible: false, reason: 'derived', message: expect.stringContaining('原文层') });
+  }
+});
+
+it('returns a card-only rejection on cross-paragraph selection without enabling other actions', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const second = { ...segment, uid: 't', text: 'Second text' };
+  const ui = render(<div data-testid="reader">
+    <p data-reading-selection-source="s" data-reading-selection-origin="source">First text</p>
+    <p data-reading-selection-source="t" data-reading-selection-origin="source">Second text</p>
+  </div>);
+  const root = ui.getByTestId('reader'), range = select(ui.getByText('First text'), ui.getByText('Second text'));
+  expect(readReflowSelection(root, [segment, second], range)).toBeNull();
+  expect(readReflowSelection(root, [segment, second], range, true)).toMatchObject({
+    cardOnly: true, cardEligibility: { eligible: false, reason: 'boundary' },
+  });
+});
+
+it('retains the list item for existing tools, and binds a card to the persisted parent list UID', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const list: SourceSegment = { ...segment, uid: 'list', segment_type: 'list', text: '- Chosen list item\n- Other list item' };
+  const ui = render(<div data-testid="reader">
+    <div data-reading-selection-source="list" data-reading-selection-card-segment="list">
+      <div data-reading-selection-origin="source"><p data-reading-selection-source="list:list-item:0">Chosen list item</p></div>
+    </div>
+  </div>);
+  const result = readReflowSelection(ui.getByTestId('reader'), [list], select(ui.getByText('Chosen list item')), true);
+  expect(result).toMatchObject({ segment: { uid: 'list:list-item:0' }, cardEligibility: { eligible: true, segmentUid: 'list', quote: 'Chosen' } });
+});

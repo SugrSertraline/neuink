@@ -1,4 +1,6 @@
 import { Plus } from 'lucide-react';
+import type { SourceLinkOpenTarget } from '@/modules/notes/editor/SourceLinkNode';
+import { SourceEvidence } from './SourceEvidence';
 import { PaperCardGroups } from './PaperCardGroups';
 import { SearchInput } from '@/components/ui/search-input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -14,11 +16,13 @@ import { compactCardLabels } from './cardPresentation';
 import { sameIdeationData } from './sameIdeationData';
 import { cardErrorMessages } from './generateCards';
 
-export function EntryPaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
+type EntryPaperCardsProps = { entryId: string; parsed: boolean; onOpenSource?: (target: SourceLinkOpenTarget) => void };
+
+export function EntryPaperCards(props: EntryPaperCardsProps) {
   const context = useIdeationContext();
-  return context ? <PaperCards key={`${context.workspaceRoot}:${entryId}`} entryId={entryId} parsed={parsed} /> : null;
+  return context ? <PaperCards key={`${context.workspaceRoot}:${props.entryId}`} {...props} /> : null;
 }
-function PaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
+function PaperCards({ entryId, parsed, onOpenSource }: EntryPaperCardsProps) {
   const context = useIdeationContext()!, root = context.workspaceRoot;
   const [snapshot, setSnapshot] = useState<IdeationDraftSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -124,6 +128,11 @@ function PaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
     {mutationError && !selected && !editor && !deleting && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}
     {editor && <PaperCardEditor key={editor.card.id} card={editor.card} isNew={editor.isNew} busy={mutating} readOnly={!editor.isNew && draftLocked(editor.card)} error={mutationError} onSave={card => void changeCard(card, false)} onClose={() => setEditor(null)} />}
     <Dialog open={Boolean(deleting)} onOpenChange={open => { if (!open && !mutating) setDeleting(null); }}><DialogContent><DialogHeader><DialogTitle>删除这张卡片？</DialogTitle><DialogDescription>将删除“{deleting?.title}”。{context.collection?.placements.filter(node => node.card_id === deleting?.id).length || 0} 个画布节点及其连线也会移除。论文和其他卡片保留。</DialogDescription></DialogHeader>{mutationError && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}<DialogFooter><Button variant="outline" disabled={mutating} onClick={() => setDeleting(null)}>取消</Button><Button variant="destructive" disabled={mutating || Boolean(deleting && draftLocked(deleting))} onClick={() => deleting && void changeCard(deleting, true)}>{mutating ? '删除中…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent layout="bounded"><DialogHeader><DialogTitle>{selected?.title ?? '论文卡片'}</DialogTitle><DialogDescription>此论文的卡片内容与来源摘录；模型归纳需要核对。</DialogDescription></DialogHeader><DialogBody className="space-y-3">{selected && <><SourceSnapshotPreview markdown={selected.body} normalization="none" />{selected.sources?.map(source => <div key={source.segment_uid} className="border-t pt-2 text-xs"><p className="font-medium">来源 · 第 {source.page_idx + 1} 页</p><p className="whitespace-pre-wrap text-muted-foreground">{source.quote}</p></div>)}</>}</DialogBody><DialogFooter>{notice && <p role="status" className="text-xs text-warning">{notice}</p>}{mutationError && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}{selected && !confirmedIds.has(selected.id) && <Button disabled={mutating || !context.collection} onClick={() => void confirmCard(selected)}>{mutating ? '保存中…' : claimIds.has(selected.id) ? '认领入库' : '确认已核对'}</Button>}</DialogFooter></DialogContent></Dialog>
+    <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent layout="bounded"><DialogHeader><DialogTitle>{selected?.title ?? '论文卡片'}</DialogTitle><DialogDescription>此论文的卡片内容与来源摘录；模型归纳需要核对。</DialogDescription></DialogHeader><DialogBody className="space-y-3">{selected && <><SourceSnapshotPreview markdown={selected.body} normalization="none" />{selected.sources?.map((source, index) => <div key={`${source.segment_uid}:${index}`} className="border-t pt-2">
+      <SourceEvidence root={root} entryId={entryId} source={source} expanded onOpen={onOpenSource ? target => {
+        setSelected(null);
+        onOpenSource(target);
+      } : undefined} />
+    </div>)}</>}</DialogBody><DialogFooter>{notice && <p role="status" className="text-xs text-warning">{notice}</p>}{mutationError && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}{selected && !confirmedIds.has(selected.id) && <Button disabled={mutating || !context.collection} onClick={() => void confirmCard(selected)}>{mutating ? '保存中…' : claimIds.has(selected.id) ? '认领入库' : '确认已核对'}</Button>}</DialogFooter></DialogContent></Dialog>
   </section>;
 }

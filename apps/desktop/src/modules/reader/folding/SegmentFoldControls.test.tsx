@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ToastContext } from '@/shared/hooks/useToast';
+import { readReflowSelection } from '../components/reflow/useReflowTextSelection';
 import { ReflowSegmentGroupView } from '../components/reflow/ReflowSegmentGroupView';
 import { buildReflowSegmentGroups } from '../components/reflow/buildReflowBlocks';
 import type { SourceSegment } from '@/shared/types/domain';
@@ -31,7 +32,7 @@ function setup(options: { level?: 'key' | 'off' | 'full'; paragraph?: boolean; e
       onRequirePdfDocument={vi.fn()} onHideSegment={vi.fn()} onCopyContent={vi.fn()} onCopySourceLink={vi.fn()} onOpenSourceBacklink={vi.fn()} />
     </FoldReaderProvider></ToastContext.Provider></TooltipProvider>);
   const section = view.container.querySelector('section')!;
-  return { ...view, fold, activate, section };
+  return { ...view, fold, activate, section, segment };
 }
 
 it('keeps direct controls in the paragraph metadata row without triggering navigation', () => {
@@ -138,4 +139,22 @@ it('keeps the default original view quiet before results exist', () => {
   expect(screen.getByRole('radio', { name: '原文' })).toBeTruthy();
   expect(screen.queryByText('此段暂无详略，显示完整原文。')).toBeNull();
   expect(screen.queryByRole('button', { name: '生成本段' })).toBeNull();
+});
+
+it('excludes displayed fold evidence from card extraction while retaining the ordinary anchor', () => {
+  const { section, segment } = setup({ cached: true });
+  const details = section.querySelector('details')!;
+  details.open = true;
+  const evidence = details.querySelector('[data-reading-selection-source]')!;
+  const range = document.createRange();
+  Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect() });
+  range.selectNodeContents(evidence);
+  const selection = window.getSelection()!;
+  selection.addRange(range);
+  expect(readReflowSelection(section, [segment], selection, true)).toMatchObject({
+    segment,
+    selection: { text: segment.text },
+    cardOnly: false,
+    cardEligibility: { eligible: false, reason: 'derived' },
+  });
 });

@@ -1,4 +1,6 @@
 import { EntryPaperCards } from '@/modules/ideation/EntryPaperCards';
+import { SelectionCardExtractDialog } from '@/modules/ideation/SelectionCardExtractDialog';
+import { useSelectionCardExtraction } from '@/modules/ideation/useSelectionCardExtraction';
 import { withListItemSegments } from '@/shared/lib/listItemSegments';
 import { SegmentBookmarksProvider, usePublishSegmentNotes, type SetSegmentBookmark } from './SegmentBookmarks';
 import {
@@ -284,6 +286,8 @@ export function EntryWorkspaceView({
   onRestoreEntry,
   onRestoreTrashItem
 }: EntryWorkspaceViewProps) {
+  const selectionCard = useSelectionCardExtraction(workspaceRoot, entry.id,
+    activeContentId === 'pdf' || activeContentId === 'reflow' ? editorScopeKey : null);
   const note = activeContentId?.startsWith('note:')
     ? entry.contents.find((content) => content.kind === 'note' && `note:${content.note_id}` === activeContentId)
     : null;
@@ -320,6 +324,7 @@ export function EntryWorkspaceView({
             {activeContentId === 'pdf' ? (
               <div className={cn('size-full min-h-0 min-w-0')}>
                 <MineruPdfReader
+                  onExtractCard={selectionCard.start}
                   entry={entry}
                   editorScopeKey={editorScopeKey}
                   workspaceRoot={workspaceRoot}
@@ -370,6 +375,7 @@ export function EntryWorkspaceView({
             {activeContentId === 'reflow' ? (
               <div className="size-full min-h-0 min-w-0">
                 <ReflowEntryReader
+                  onExtractCard={selectionCard.start}
                   jumpRequest={!reflowSyncSegment && pdfJumpRequest?.targetSurfaceKey ? pdfJumpRequest : null}
                   recordReloadKey={segmentRecordReloadKey}
                   entry={entry}
@@ -435,7 +441,7 @@ export function EntryWorkspaceView({
             ) : null}
             {activeContentId === 'paper-cards' ? <div className="flex h-full min-h-0 flex-col overflow-hidden">
               <EntryContentHeader contentTitle="论文卡片" entryTitle={entry.title} />
-              <div className="min-h-0 flex-1 overflow-y-auto p-4"><div className="mx-auto max-w-4xl"><EntryPaperCards entryId={entry.id} parsed={entry.status === 'Parsed'} /></div></div>
+              <div className="min-h-0 flex-1 overflow-y-auto p-4"><div className="mx-auto max-w-4xl"><EntryPaperCards entryId={entry.id} parsed={entry.status === 'Parsed'} onOpenSource={onOpenSourceLink} /></div></div>
             </div> : null}
             {activeContentId === 'overview' ? (
               <EntryOverview
@@ -507,6 +513,7 @@ export function EntryWorkspaceView({
           </CardContent>
         </Card>
       </div>
+      <SelectionCardExtractDialog {...selectionCard} />
     </SegmentBookmarksProvider>
   );
 

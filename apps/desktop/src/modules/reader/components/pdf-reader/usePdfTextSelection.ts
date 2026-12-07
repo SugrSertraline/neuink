@@ -1,12 +1,12 @@
 import { translatedSentenceGeometry } from './pdfSentenceHover';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { hasPdfTextSelection, pdfPageContentRect } from './pdfCanvasDom';
-import { resolvePdfSelectionAnchorSegment } from './pdfPageAnnotations';
+import { pdfSelectionCardEligibility, resolvePdfSelectionAnchorSegment } from './pdfPageAnnotations';
 import type { PendingPdfTextSelection } from './PdfTextSelectionToolbar';
 import type { PageSegments } from './types';
 
 /** Geometry and text must belong to the same page; never clear another pane's selection. */
-function readSelection(element: HTMLDivElement, page: PageSegments): PendingPdfTextSelection | null {
+function readSelection(element: HTMLDivElement, page: PageSegments, parsed: boolean): PendingPdfTextSelection | null {
   const translatedLayer = Array.from(element.querySelectorAll<HTMLElement>('[data-pdf-translation-region]'))
     .find(layer => hasPdfTextSelection(layer));
   if (!translatedLayer && !hasPdfTextSelection(element.querySelector('.pdf-text-layer'))) return null;
@@ -16,7 +16,8 @@ function readSelection(element: HTMLDivElement, page: PageSegments): PendingPdfT
   const pageRect = pdfPageContentRect(element);
   if (pageRect.width <= 0 || pageRect.height <= 0) return null;
   const coordinate = (value: number) => Math.round(Math.min(1000, Math.max(0, value)) * 100) / 100;
-  const rects = Array.from(range.getClientRects()).map(rect => [
+  const clientRects = Array.from(range.getClientRects()).filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+  const rects = clientRects.map(rect => [
     coordinate(((Math.max(rect.left, pageRect.left) - pageRect.left) / pageRect.width) * 1000),
     coordinate(((Math.max(rect.top, pageRect.top) - pageRect.top) / pageRect.height) * 1000),
     coordinate(((Math.min(rect.right, pageRect.right) - pageRect.left) / pageRect.width) * 1000),
@@ -42,12 +43,18 @@ function readSelection(element: HTMLDivElement, page: PageSegments): PendingPdfT
       ? { text: matches.map(sentence => sentence.source).join(' '), notice: '显示所选译文所在句的原文' }
       : { text: region.sourceSegment.markdown ?? region.sourceSegment.text, notice: '无法准确对应句子，已显示整段原文' };
   }
+  const segment = region?.sourceSegment ?? resolvePdfSelectionAnchorSegment({ pageIdx: page.pageIdx, rects, regions: page.regions, text });
   return {
     original,
     position: { x: rect.left, y: rect.bottom },
     anchorRect: { bottom: rect.bottom, left: rect.left, right: rect.right, top: rect.top },
-    segment: region?.sourceSegment ?? resolvePdfSelectionAnchorSegment({ pageIdx: page.pageIdx, rects, regions: page.regions, text }),
+    segment,
     selection: { page_idx: page.pageIdx, rects, text },
+    cardEligibility: pdfSelectionCardEligibility({
+      parsed, translated: Boolean(translatedLayer), anchor: segment, rects, regions: page.regions, quote: text,
+      insidePage: clientRects.every(rect => rect.left >= pageRect.left - 2 && rect.right <= pageRect.right + 2 &&
+        rect.top >= pageRect.top - 2 && rect.bottom <= pageRect.bottom + 2),
+    }),
   };
 }
 
@@ -61,7 +68,7 @@ function isSelectionControl(target: EventTarget | null) {
 }
 
 /** The page owns capture/dismissal; the reader's stable toolbar owns editing and pinning. */
-export function usePdfTextSelection(root: RefObject<HTMLDivElement>, page: PageSegments, enabled: boolean) {
+export function usePdfTextSelection(root: RefObject<HTMLDivElement>, page: PageSegments, enabled: boolean, parsed = page.regions.length > 0) {
   const [pending, setPending] = useState<PendingPdfTextSelection | null>(null);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
@@ -95,8 +102,8 @@ export function usePdfTextSelection(root: RefObject<HTMLDivElement>, page: PageS
     // Suppress that exact range, not the next user selection or a timed cooldown.
     if (previous && selection?.anchorNode === previous.anchor && selection.focusNode === previous.focus &&
       selection.anchorOffset === previous.start && selection.focusOffset === previous.end) return;
-    setPending(element ? readSelection(element, page) : null);
-  }, [enabled, page, root]);
+    setPending(element ? readSelection(element, page, parsed) : null);
+  }, [enabled, page, parsed, root]);
   const scheduleCapture = useCallback(() => {
     cancelCapture();
     if (!enabled || gesture.current) return;
