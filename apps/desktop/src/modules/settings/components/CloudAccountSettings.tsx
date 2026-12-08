@@ -85,6 +85,7 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
   return <SettingsGroup id="data-cloud-account" title={account?.account_id ? undefined : !connected ? '连接云端服务器' : '登录账户'}>
     <CloudAdminPasswordReset navigationTarget={navigationTarget} account={account} onChanged={reload} />
     <div className="max-w-3xl space-y-3">
+
       {account?.account_id ? <div className="space-y-4">
         <CloudProfileSettings key={account.server_id + account.account_id} account={account} />
         <div className="flex flex-wrap items-center gap-2">

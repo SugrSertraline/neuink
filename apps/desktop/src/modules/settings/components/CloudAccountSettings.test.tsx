@@ -63,6 +63,7 @@ it('retries a previously confirmed HTTP server and displays login fields on succ
   expect(screen.getByLabelText('密码')).toBeTruthy();
   expect(call).toHaveBeenCalledWith({ action: 'connect', endpoint: saved.endpoint });
 });
+
 it('starts with a blank server address', async () => {
   call.mockResolvedValue({ ...account, endpoint: '', server_id: '' });
   render(<CloudAccountSettings active />);

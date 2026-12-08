@@ -1,5 +1,7 @@
 /** Fixed host copy only. Never render a backend exception, URL, path or response body. */
 export const ASSISTANT_READ_FAILURES = {
+  modelEndpoint: '模型服务返回了网页而非 API 数据。请检查模型服务地址；OpenAI 兼容接口通常需要包含 /v1。',
+  emptyModel: '模型服务未返回有效回答，流式及非流式请求均未取得正文。请检查模型服务状态，或切换模型后重试。',
   loading: '目标网页仍在加载，尚未取得正文。请等待加载完成后重新发送读取请求。',
   changed: '目标网页已切换、重新加载或关闭，本次未取得有效正文。请重新选中要读的页面后发送请求。',
   timeout: '读取请求超时，未取得可用正文。请稍后重试；读取 PDF 时可减少一次读取的页数。',

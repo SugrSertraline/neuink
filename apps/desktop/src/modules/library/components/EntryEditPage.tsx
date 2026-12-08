@@ -14,6 +14,8 @@ import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modu
 import { EntryDefinedFieldValues, fieldsFromRecord, fieldsToRecord } from './EntryFieldsEditor';
 import { useFieldDefinitions } from './FieldDefinitionsDialog';
 import { EntryMetadataLookup, fillEmptyPaperFields } from './EntryMetadataLookup';
+import { EntryAiFields } from './EntryAiFields';
+import { applyEmptySuggestions } from './aiFieldCompletion';
 import { TagQuickPicker } from './TagQuickPicker';
 import { parseTagInput } from '../utils/tagSelection';
 import type { LibraryEntry } from './LibrarySidebar';
@@ -110,6 +112,13 @@ export function EntryEditPage({ entry, tags, workspaceRoot, scopeKey, onUpdateEn
         const before = latest.current.draft.fields;
         const after = fillEmptyPaperFields(before, definitions, paper);
         const count = after.filter(field => field.value.trim() && !before.some(previous => previous.key === field.key && previous.value.trim())).length;
+        if (count) update({ fields: after });
+        return count;
+      }} />
+      <EntryAiFields root={workspaceRoot} entryId={entry.id} definitions={definitions} disabled={saving || definitionsLoading || Boolean(definitionsError)} onApply={suggestions => {
+        const before = latest.current.draft.fields;
+        const after = applyEmptySuggestions(before, definitions, suggestions);
+        const count = after.filter(field => field.value.trim() && !before.some(old => old.key === field.key && old.value.trim())).length;
         if (count) update({ fields: after });
         return count;
       }} />

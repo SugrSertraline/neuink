@@ -7,6 +7,7 @@ import type {
   AssistantContextItem,
   AssistantContextPlan,
   AssistantEntryMetaProposal,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTaskState,
   AssistantTagProposal,
@@ -208,6 +209,7 @@ export type AssistantMessagePart =
   | { type: 'local-agent'; provider: 'claude' | 'codex' | 'opencode'; sessionId: string; initialized: boolean;
       contextState?: import('../types/modelContext').NativeContextState }
   | { type: 'text'; markdown: string }
+  | { type: 'images'; images: AssistantImageAttachment[] }
   | { type: 'reasoning'; text: string }
   | { type: 'context'; items: AssistantContextItem[] }
   | {
@@ -401,6 +403,10 @@ export type AssistantPinnedSegmentSnapshot = {
   text: string;
   text_char_count: number;
   truncated: boolean;
+  segment_type?: import('../types/domain').SegmentType | null;
+  has_image?: boolean;
+  image_id?: string | null;
+  visual_segment_uid?: string | null;
 };
 
 export type AssistantContextSnapshot = {

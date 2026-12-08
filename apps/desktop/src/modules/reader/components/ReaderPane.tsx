@@ -1,6 +1,10 @@
 import { readFieldDefinitions, type FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { Button } from '@/components/ui/button';
 import { FieldDefinitionsPage } from '@/modules/library/components/FieldDefinitionsPage';
+import { RecoveryDailyEditor } from '@/app/RecoveryDailyEditor';
+import { RecoveryCenter } from '@/app/useRecoveryCenter';
+import { recoverySurface } from '@/app/editRecoveryNavigation';
+
 import { ReaderLoading } from './pdf-reader/ReaderLoading';
 import { OtherSourceImportPage } from '@/modules/import/OtherSourceImportPage';
 import type { LibrarySourceSync } from '@/modules/import/useLibrarySourceSync';
@@ -1196,6 +1200,11 @@ export function ReaderPane({
       className="app-editor"
       data-workspace-pair-relation={activePairing?.relation ?? 'single'}
     >
+        <RecoveryCenter root={workspaceRoot} renderEditor={draft => {
+          if (workspaceRoot && (draft.kind === 'daily-state' || draft.kind === 'todo')) return <RecoveryDailyEditor root={workspaceRoot} draft={draft} />;
+          const surface = recoverySurface(draft);
+          return renderSurface(surface.kind === 'entry-overview' ? { ...surface, editRequestId: draft.key } : surface, null, 'left');
+        }} />
         <div className="m-0 h-full min-h-0 min-w-0">
           <div
             className={

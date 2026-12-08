@@ -2,7 +2,8 @@ import { ReaderLoading } from './ReaderLoading';
 import { ExternalLink, FolderOpen, RotateCcw } from 'lucide-react';
 import type {
   MouseEvent as ReactMouseEvent,
-  RefObject
+  RefObject,
+  ReactNode
 } from 'react';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { AssistantContextAddOptions } from '@/shared/types/assistant';
@@ -40,6 +41,9 @@ import type { ApplyTextSelectionAnnotation } from './textSelectionAnnotation';
 import type { PdfWheelZoomRequest } from './pdfWheelZoom';
 
 export function PdfReaderDocumentPane({
+  noteOverlay,
+  noteMargin = 0, noteSide = 'left',
+  openedPanel, openedPanelSegmentUid,
   activeAnnotationId,
   autoTranslateTextSelection = false,
   entry,
@@ -103,6 +107,11 @@ export function PdfReaderDocumentPane({
   onVisiblePageIndexesChange,
   altClickOpensNote = false
 }: {
+  noteOverlay?: ReactNode;
+  noteMargin?: number;
+  noteSide?: 'left' | 'right';
+  openedPanel?: 'segment' | 'annotation';
+  openedPanelSegmentUid?: string;
   activeAnnotationId?: string | null;
   autoTranslateTextSelection?: boolean;
   entry: LibraryEntry;
@@ -214,7 +223,7 @@ export function PdfReaderDocumentPane({
     }
 
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[data-pdf-page-index]')) {
+    if (target?.closest('[data-pdf-page-index], .app-floating-segment-panel')) {
       return;
     }
 
@@ -250,6 +259,9 @@ export function PdfReaderDocumentPane({
           data-cover-closed={modelEnabled && !coverOpen || undefined}
           className={bookMode ? 'pdf-book-stage' : undefined}
           style={{
+            position: 'relative',
+            paddingLeft: noteSide === 'left' ? noteMargin : 36,
+            paddingRight: noteSide === 'right' ? noteMargin : 36,
             marginLeft: leftInset,
               // Let the stage grow with the paper so both outer paddings remain
               // scrollable when crossing from fitted width into overflow.
@@ -257,6 +269,7 @@ export function PdfReaderDocumentPane({
               minWidth: bookMode ? undefined : `calc(100% - ${leftInset}px)`
           }}
         >
+          {noteOverlay}
           {modelEnabled && <PdfBookModel key={entry.id} id={entry.id} title={entry.title} topic={entry.tags[0] || '研究札记'}
             layoutKey={`${book.rowIndex}:${bookWidth}:${book.pageWidth}`} open={coverOpen} onOpen={() => { setCoverOpen(true); pdfScrollRef.current?.focus({ preventScroll: true }); }} />}
           {rows.map((row, rowIndex) => (
@@ -271,6 +284,7 @@ export function PdfReaderDocumentPane({
                 const visible = visiblePageIndexes.has(page.pageIdx);
                 return (
                   <PdfSourcePage
+                    openedPanel={openedPanel} openedPanelSegmentUid={openedPanelSegmentUid}
                     activeAnnotationId={activeAnnotationId}
                     searchActive={activeSearchPageIdx === page.pageIdx}
                     searchMatchCount={searchMatchCountsByPage?.get(page.pageIdx) ?? 0}

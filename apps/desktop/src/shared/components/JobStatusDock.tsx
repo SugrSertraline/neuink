@@ -1,7 +1,7 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock3, Loader2, MessageSquare, Pause, Square } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock3, Loader2, MessageSquare, Pause, Square, X } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
-import { clearNotificationHistory, useNotificationHistory, type NotificationRecord } from '../lib/notificationHistory';
+import { clearNotificationHistory, removeNotification, useNotificationHistory, type NotificationRecord } from '../lib/notificationHistory';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Progress } from '@/components/ui/progress';
@@ -91,7 +91,7 @@ export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, en
             </div>
             {notifications.length === 0 && <p className="py-2 text-xs text-muted-foreground">暂无通知</p>}
             {notifications.filter(item => showNotifications || item.tone === 'danger').map(item => <div key={item.id} className="border-t py-2 first:border-0">
-              <div className={cn('text-xs font-medium', item.tone === 'danger' && 'text-destructive')}>{item.title}</div>
+              <div className="flex items-start justify-between gap-2"><div className={cn('text-xs font-medium', item.tone === 'danger' && 'text-destructive')}>{item.title}</div><Button size="icon-xs" variant="ghost" aria-label={`删除通知：${item.title}`} onClick={() => removeNotification(item.id)}><X size={13} aria-hidden="true" /></Button></div>
               {item.description && <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.description}</p>}
               <time className="text-[10px] text-muted-foreground" dateTime={new Date(item.time).toISOString()}>{new Date(item.time).toLocaleTimeString()}</time>
               {item.navigation && onOpenNotification && <Button size="xs" variant="outline" className="ml-2" onClick={() => { setExpanded(false); onOpenNotification(item); }}>立即处理</Button>}

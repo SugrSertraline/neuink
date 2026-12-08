@@ -52,6 +52,7 @@ pub(crate) fn selected(parts: &[&str]) -> bool {
                 | "paper.sentence-translations.json"
                 | "paper.paragraph-translations.json"
                 | "paper.folds.json"
+                | "paper.reading.json"
                 | "segment-notes.json"
         );
     }
@@ -193,10 +194,10 @@ mod tests {
         fs::write(entry.join("mineru-output/full.zip"), b"archive").unwrap();
         fs::write(entry.join("paper.reading.json"), b"local").unwrap();
         let report = preview(dir.path()).unwrap();
-        assert_eq!(report.files.len(), 4);
-        assert_eq!(report.logical_bytes, 17);
-        assert_eq!(report.unique_bytes, 13);
-        assert_eq!(report.omitted_files, 1);
+        assert_eq!(report.files.len(), 5);
+        assert_eq!(report.logical_bytes, 22);
+        assert_eq!(report.unique_bytes, 18);
+        assert_eq!(report.omitted_files, 0);
         assert!(report.entries[0].issue.is_some());
         assert_eq!(report.validated_entities, 0);
         assert!(entry.join("mineru-output/full.zip").exists());

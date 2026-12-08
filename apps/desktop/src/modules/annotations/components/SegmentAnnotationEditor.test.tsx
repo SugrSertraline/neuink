@@ -116,3 +116,15 @@ const annotation: Annotation = {
   },
   updated_at: '2026-09-05T00:00:00Z',
 };
+
+it('shows only the clicked annotation in the compact reader panel', () => {
+  const second = { ...annotation, annotation_id: 'annotation-2', content: 'Second annotation' };
+  const props = { annotations: [annotation, second], busy: false, compact: true, segment, segments: [segment], sourceEntryId: 'entry-1', workspaceRoot: null,
+    onClose: vi.fn(), onDelete: vi.fn(), onModeChange: vi.fn(), onSave: vi.fn() };
+  const ui = render(<SegmentAnnotationEditor {...props} selectedAnnotationId="annotation-2"/>);
+  expect(screen.getByText('Second annotation')).toBeTruthy();
+  expect(screen.queryByText('A useful conclusion')).toBeNull();
+  ui.rerender(<SegmentAnnotationEditor {...props} selectedAnnotationId="annotation-1"/>);
+  expect(screen.getByText('A useful conclusion')).toBeTruthy();
+  expect(screen.queryByText('Second annotation')).toBeNull();
+});

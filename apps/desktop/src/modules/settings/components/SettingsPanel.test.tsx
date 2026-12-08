@@ -404,3 +404,10 @@ it('merges storage into account and opens reset only through the full command re
   fireEvent.click(await screen.findByRole('button', { name: /重置当前管理员密码/ }));
   expect(await screen.findByRole('dialog', { name: '重置当前管理员密码' })).toBeTruthy();
 });
+
+it('omits the removed image summary model selector from default model settings', async () => {
+  render(<Harness target={{ id: 'models-assistant', nonce: 1 }} />);
+  await screen.findByText('助手对话模型');
+  expect(screen.queryByText('图片目录索引模型')).toBeNull();
+  expect(screen.queryByText('图片索引')).toBeNull();
+});

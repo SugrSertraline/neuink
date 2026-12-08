@@ -25,6 +25,7 @@ import type {
   AssistantContextPlan,
   AssistantComposerSnapshot,
   AssistantEntryMetaTarget,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTaskPlan,
   AssistantTaskState
@@ -94,6 +95,7 @@ export type RunAssistantHarnessOptions = {
   preferredAgentId?: string | null;
   profiles?: LlmProfile[];
   question: string;
+  images?: AssistantImageAttachment[];
   resumeFromNodeId?: string | null;
   resumedFromRunId?: string | null;
   /** Set by the run controller. Absent means `search_library` asks for clarification, never the legacy scope. */
@@ -131,6 +133,7 @@ async function executeAssistantHarness(options: RunAssistantHarnessOptions): Pro
     preferredAgentId,
     profiles = [],
     question,
+    images = [],
     resumeFromNodeId,
     resumedFromRunId,
     retrievalScope,
@@ -169,7 +172,7 @@ async function executeAssistantHarness(options: RunAssistantHarnessOptions): Pro
       question,
       history: conversationHistory,
       legacyPlan: composerSnapshot?.executionMode === 'plan',
-      hasContext: Boolean(observed.activeEntryId || observed.activeNote || observed.activeSegment ||
+      hasContext: Boolean(images.length || observed.activeEntryId || observed.activeNote || observed.activeSegment ||
         currentSurface?.browserTab ||
         observed.pinnedSegments.length || assistantContext?.items.length ||
         composerSnapshot?.mentions.length || contextPlan?.items.length || contextPlan?.editTarget ||
@@ -255,7 +258,9 @@ async function executeAssistantHarness(options: RunAssistantHarnessOptions): Pro
       availableEntries,
       contextSnapshot: snapshot,
       browserTabTarget: currentSurface?.kind === 'browser' ? currentSurface.browserTab : null,
+      conversationId,
       conversationHistory,
+      images,
       composerSnapshot,
       tagMentionScopes,
       conversationMemory: latestConversationMemory(conversationHistory),

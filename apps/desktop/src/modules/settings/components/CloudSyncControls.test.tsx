@@ -6,6 +6,16 @@ const call = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: call }));
 afterEach(cleanup);
 const empty = () => ({ root: 'test-root', binding: null, task: { running: false, cancelled: false, error: null, result: null } });
+it('routes a missing old snapshot to reviewed recovery without automatically replacing the queue', async () => {
+  call.mockResolvedValue({ ...empty(), binding: { library_id: 'library' }, task: {
+    ...empty().task, result: { published: 0, received: 0, applied: 0, pending: 1, conflicts: 0,
+      failures: [['translation:paper', '待上传的旧版本快照缺失或损坏']] },
+  } });
+  render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '修复旧快照同步问题' }));
+  await screen.findByRole('button', { name: '重新核对云端内容' });
+  expect(call.mock.calls.some(([request]) => request.action === 'sync_rebaseline')).toBe(false);
+});
 beforeEach(() => { call.mockReset(); call.mockResolvedValue(empty()); });
 
 it('requires preview and explicit binding before any transfer', async () => {

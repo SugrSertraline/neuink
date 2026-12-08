@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { CheckCircle2, Bell, CircleAlert, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { rememberNotification } from '../lib/notificationHistory';
+import { rememberNotification, removeNotification } from '../lib/notificationHistory';
 import { Toaster } from '@/components/ui/sonner';
 
 import {
@@ -34,6 +34,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }: ToastInput) => {
       const id = crypto.randomUUID();
       rememberNotification(id, { title, description, tone, navigation });
+      let dismissed = false;
+      const dismissNotification = () => {
+        removeNotification(id);
+        if (!dismissed) { dismissed = true; onDismiss?.(); }
+      };
       const toneStyles =
         tone === 'success'
           ? {
@@ -70,7 +75,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               size="icon-xs"
               type="button"
               variant="outline"
-              onClick={() => toast.dismiss(toastId)}
+              onClick={() => { dismissNotification(); toast.dismiss(toastId); }}
             >
               <X size={14} aria-hidden="true" />
             </Button>
@@ -118,7 +123,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           id,
           className: 'overflow-hidden border-0 bg-transparent p-0 shadow-none',
           onAutoClose: onExpire,
-          onDismiss,
+          onDismiss: dismissNotification,
           unstyled: false
         }
       );

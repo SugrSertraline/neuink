@@ -224,6 +224,25 @@ it('retains notifications in the shared dock without replaying expired actions',
   act(() => clearNotificationHistory());
 });
 
+it('deletes only the closed notification and keeps it deleted after reopening the dock', async () => {
+  const { rememberNotification, clearNotificationHistory } = await import('../lib/notificationHistory');
+  act(() => {
+    clearNotificationHistory();
+    rememberNotification('remove', { title: '旧快照提示', tone: 'danger' });
+    rememberNotification('keep', { title: '保留的消息', tone: 'danger' });
+  });
+  const ui = render(<JobStatusDock jobs={[]} />);
+  fireEvent.click(ui.getByRole('button'));
+  fireEvent.click(ui.getByRole('button', { name: '删除通知：旧快照提示' }));
+  expect(ui.queryByText('旧快照提示')).toBeNull();
+  expect(ui.getByText('保留的消息')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '收起任务面板' }));
+  fireEvent.click(ui.getByRole('button'));
+  expect(ui.queryByText('旧快照提示')).toBeNull();
+  expect(ui.getByText('保留的消息')).toBeTruthy();
+  act(() => clearNotificationHistory());
+});
+
 it('shows sync problems without expanding history and routes both handling buttons', async () => {
   const { rememberNotification, clearNotificationHistory } = await import('../lib/notificationHistory');
   const onOpenNotification = vi.fn(); const onOpenJob = vi.fn();

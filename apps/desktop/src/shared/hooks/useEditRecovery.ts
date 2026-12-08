@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { RecoveryEditorContext } from '../lib/recoveryEditorContext';
 import type { EditRecoveryDraft } from '../ipc/editRecoveryApi';
 import { checkpointEditRecovery, claimEditRecovery, editRecoveryVersion, forgetEditRecovery, loadEditRecovery, recoveryAvailable, recoveryState, subscribeEditRecovery } from '../lib/editRecovery';
 
@@ -11,6 +12,10 @@ export function useEditRecovery({ root, draft, dirty, ready = true, restore, all
 }) {
   useSyncExternalStore(subscribeEditRecovery, editRecoveryVersion, editRecoveryVersion);
   const key = draft?.key ?? '';
+  const dialog = useContext(RecoveryEditorContext);
+  const dialogMatches = Boolean(dialog && dialog.root === root && draft && dialog.draft.kind === draft.kind &&
+    dialog.draft.ownerId === draft.ownerId && dialog.draft.targetId === draft.targetId &&
+    (allowKeyMigration || dialog.draft.key === key));
   const active = Boolean(root && key && recoveryAvailable());
   const state = root && active ? recoveryState(root) : null;
   const handled = useRef(new Set<string>());
@@ -25,7 +30,7 @@ export function useEditRecovery({ root, draft, dirty, ready = true, restore, all
   liveIdentity.current = identity;
   useEffect(() => { liveIdentity.current = identity; return () => { if (liveIdentity.current === identity) liveIdentity.current = ''; }; }, [identity]);
   const requested = state?.requested ? state.restorable.get(state.requested) : undefined;
-  const candidate = requested && draft && (allowKeyMigration || requested.key === key) && requested.kind === draft.kind && requested.ownerId === draft.ownerId && requested.targetId === draft.targetId ? requested : state?.restorable.get(key);
+  const candidate = dialog ? (dialogMatches ? dialog.draft : undefined) : requested && draft && (allowKeyMigration || requested.key === key) && requested.kind === draft.kind && requested.ownerId === draft.ownerId && requested.targetId === draft.targetId ? requested : state?.restorable.get(key);
   const existing = active && state?.loaded && !handled.current.has(identity) && !wrote.current.has(identity) ? candidate : undefined;
   useEffect(() => { if (root && active) void loadEditRecovery(root).catch(() => {}); }, [root, active]);
   useEffect(() => {
@@ -42,7 +47,7 @@ export function useEditRecovery({ root, draft, dirty, ready = true, restore, all
       migrated.current.delete(identity); restoring.current.delete(identity); setRecovered(null);
     }
   }, [root, active, draft, dirty, ready, state?.loaded, existing, identity, key]);
-  return {
+  const result = {
     pending: existing,
     loading: active && !state?.loaded && !state?.error,
     error: restoreError ?? state?.error ?? null,
@@ -67,4 +72,15 @@ export function useEditRecovery({ root, draft, dirty, ready = true, restore, all
     },
     reference: active && root ? { root, key } : undefined,
   };
+  const restoreRef = useRef(result.restore); restoreRef.current = result.restore;
+  const attempted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!dialogMatches || !existing || !ready || attempted.current === identity) return;
+    attempted.current = identity;
+    void restoreRef.current();
+  }, [dialogMatches, existing, ready, identity]);
+  useEffect(() => {
+    if (dialogMatches && recovered === identity && root) dialog?.onReady({ root, key });
+  }, [dialogMatches, recovered, identity, root, key, dialog]);
+  return result;
 }

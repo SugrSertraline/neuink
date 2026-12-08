@@ -1,0 +1,30 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { RecoveryEditorContext } from '@/shared/lib/recoveryEditorContext';
+import { useTagReadingWorkspace } from './useTagReadingWorkspace';
+import { reconcileTagReading } from './tagReadingState';
+import { recoveryEditorHandlers } from '../components/segmentEditorDirtyRegistry';
+import { readTagReading, saveTagReading, type TagReadingState } from '@/shared/ipc/tagReadingApi';
+import type { EditRecoveryDraft } from '@/shared/ipc/editRecoveryApi';
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
+vi.mock('@/shared/ipc/tagReadingApi', () => ({ readTagReading: vi.fn(), saveTagReading: vi.fn() }));
+vi.mock('@/shared/ipc/editRecoveryApi', () => ({ readEditRecovery: async () => ({ drafts: [], unreadable: 0 }), writeEditRecovery: async () => {}, removeEditRecovery: async () => {} }));
+afterEach(cleanup);
+it('allows staging additional task changes in recovery without autosaving', async () => {
+  const state: TagReadingState = { version: 1, revision: 2, tag_id: 'tag', include_descendants: true, active_entry_id: null, compare_entry_id: null, queue_collapsed: false, split_ratio: 0.5, member_states: {}, updated_at: '2026-11-26' };
+  const baseline = reconcileTagReading(state, [], true);
+  const pending = { ...baseline, queue_collapsed: true };
+  const draft: EditRecoveryDraft = { key: 'tag-draft', kind: 'tag-reading', label: '阅读任务', ownerId: 'tag', targetId: 'tag', scopeKey: 'tag-reading:tag', updatedAt: '', payload: { value: { pending, baseline } } };
+  vi.mocked(readTagReading).mockResolvedValue({ state, members: [] });
+  vi.mocked(saveTagReading).mockImplementation(async (_, value) => ({ ...value, revision: value.revision + 1 }));
+  const ready = vi.fn();
+  const hook = renderHook(() => useTagReadingWorkspace('tag-recovery-test', 'tag', '1'), { wrapper: ({ children }) => <RecoveryEditorContext.Provider value={{ root: 'tag-recovery-test', draft, onReady: ready }}>{children}</RecoveryEditorContext.Provider> });
+  await waitFor(() => expect(ready).toHaveBeenCalled());
+  expect(hook.result.current.state?.queue_collapsed).toBe(true);
+  await act(async () => { await hook.result.current.commit(value => ({ ...value, split_ratio: 0.7 })); });
+  expect(saveTagReading).not.toHaveBeenCalled();
+  const reference = ready.mock.calls[0][0];
+  await act(async () => { expect(await recoveryEditorHandlers(reference.root, reference.key)[0].save()).toBe(true); });
+  expect(saveTagReading).toHaveBeenCalledWith('tag-recovery-test', expect.objectContaining({ revision: 2, queue_collapsed: true, split_ratio: 0.7 }));
+});

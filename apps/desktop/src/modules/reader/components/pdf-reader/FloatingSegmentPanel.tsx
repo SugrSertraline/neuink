@@ -1,3 +1,4 @@
+import { FloatingBlockNoteConnector } from './FloatingBlockNoteConnector';
 import { RotateCcw, X } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
@@ -16,7 +17,7 @@ const SNAP_DISTANCE = 20;
 const PANEL_LAYOUT_VERSION = 2;
 const DEFAULT_FRAME = { width: 640, height: 680 };
 const MAX_FRAME = { width: 960, height: 900 };
-const MIN_FRAME = { width: 460, height: 420 };
+const MIN_FRAME = { width: 260, height: 220 };
 
 type Bounds = { width: number; height: number };
 type Frame = { left: number; top: number; width: number; height: number };
@@ -33,11 +34,19 @@ export function FloatingSegmentPanel({
   onClose,
   open,
   storageKey,
+  sourceSegmentUid,
+  compact = false, preferredSide, layoutVersion,
+  label = "片段笔记与批注面板",
 }: {
   children: ReactNode;
   onClose: () => void;
   open: boolean;
   storageKey: string;
+  sourceSegmentUid?: string;
+  compact?: boolean;
+  preferredSide?: 'left' | 'right';
+  layoutVersion?: number;
+  label?: string;
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<Frame | null>(null);
@@ -85,7 +94,7 @@ export function FloatingSegmentPanel({
       const current = frameRef.current;
       const nextFrame = current
         ? clampFrame(current, nextBounds)
-        : frameFromStorage(storageKey, nextBounds);
+        : compact ? clampFrame({ left: nextBounds.width - 292, top: 8, width: 280, height: 460 }, nextBounds) : frameFromStorage(storageKey, nextBounds);
       updateFrame(nextFrame);
     };
 
@@ -93,7 +102,7 @@ export function FloatingSegmentPanel({
     const observer = new ResizeObserver(syncBounds);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [storageKey, updateFrame]);
+  }, [storageKey, compact, updateFrame]);
 
   useLayoutEffect(
     () => () => {
@@ -103,14 +112,42 @@ export function FloatingSegmentPanel({
     [],
   );
 
+
+  // The panel lives in document coordinates, so scrolling moves paper and note together.
+  useLayoutEffect(() => {
+    if (!compact || !sourceSegmentUid || !open) return;
+    const host = panelRef.current?.parentElement;
+    if (!host) return;
+    let placed = false;
+    const place = () => {
+      if (placed) return;
+      const source = Array.from(host.querySelectorAll<HTMLElement>('[data-segment-uid], [data-source-segment-uid]'))
+        .find(el => el.dataset.segmentUid === sourceSegmentUid || el.dataset.sourceSegmentUid === sourceSegmentUid);
+      if (!source || !frameRef.current) return;
+      const paper = source.closest('[data-pdf-page-index]');
+      const origin = host.getBoundingClientRect(), rect = source.getBoundingClientRect();
+      const page = paper?.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      placed = true;
+      updateFrame(clampFrame({ ...frameRef.current, width: 280,
+        left: page ? ((preferredSide ? preferredSide === 'left' : (rect.left + rect.right) / 2 < (page.left + page.right) / 2)
+          ? page.left - origin.left - 292 : page.right - origin.left + 12) : host.clientWidth - 292,
+        top: rect.top - origin.top }, { width: host.clientWidth, height: host.clientHeight }));
+    };
+    place();
+    const observer = new MutationObserver(place);
+    observer.observe(host, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [compact, sourceSegmentUid, open, updateFrame, preferredSide, layoutVersion]);
+
   const resetFrame = useCallback(() => {
     if (!bounds) {
       return;
     }
-    const next = defaultFrame(bounds);
+    const next = compact ? clampFrame({ width: 280, height: 460, left: bounds.width - 292, top: frameRef.current?.top ?? 8 }, bounds) : defaultFrame(bounds);
     updateFrame(next);
     persistFrame(next);
-  }, [bounds, persistFrame, updateFrame]);
+  }, [bounds, compact, persistFrame, updateFrame]);
 
   const startMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -323,9 +360,12 @@ export function FloatingSegmentPanel({
   }
 
   return (
+    <>
+    <FloatingBlockNoteConnector panelRef={panelRef} segmentUid={sourceSegmentUid} open={open} layoutKey={`${frame.left}:${frame.top}:${frame.width}:${frame.height}`} />
     <div
       aria-hidden={!open}
-      aria-label="片段笔记与批注面板"
+      data-block-note-compact={compact || undefined}
+      aria-label={label}
       className={cn("app-floating-segment-panel", !open && "is-hidden")}
       ref={panelRef}
       role="dialog"
@@ -336,7 +376,18 @@ export function FloatingSegmentPanel({
         width: frame.width,
       }}
     >
-      <div className="app-floating-segment-panel-controls" onPointerDown={startMove}>
+      <div className="app-floating-segment-panel-controls" onPointerDown={startMove}
+        tabIndex={0} aria-label="移动笔记面板，方向键调整位置"
+        onKeyDown={event => {
+          if (event.target !== event.currentTarget || !bounds || !frameRef.current) return;
+          const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+          if (!delta) return;
+          event.preventDefault(); event.stopPropagation();
+          const step = event.shiftKey ? 20 : 4;
+          const next = clampFrame({ ...frameRef.current, left: frameRef.current.left + delta[0] * step,
+            top: frameRef.current.top + delta[1] * step }, bounds);
+          updateFrame(next); persistFrame(next);
+        }}>
         <Button
           className="app-floating-segment-panel-reset"
           size="icon-xs"
@@ -349,7 +400,7 @@ export function FloatingSegmentPanel({
           <RotateCcw size={13} aria-hidden="true" />
         </Button>
         <span className="app-floating-segment-panel-drag-hint" aria-hidden="true">
-          拖动此横条移动
+          {label} · 拖动移动
         </span>
         <Button
           className="app-floating-segment-panel-close"
@@ -381,6 +432,7 @@ export function FloatingSegmentPanel({
         <span aria-hidden="true" />
       </span>
     </div>
+    </>
   );
 }
 

@@ -9,6 +9,7 @@ import { noteTargetKey } from '@/shared/lib/noteOwner';
 import { readStoredReaderPreferences } from '@/shared/lib/readerPreferences';
 
 const binding = vi.hoisted(() => ({ set: null as null | ((key: string, value: ReadingNoteBinding | null) => void) }));
+vi.mock('@/app/useRecoveryCenter', () => ({ RecoveryCenter: () => null }));
 vi.mock('./EntryWorkspaceView', () => ({ EntryWorkspaceView: ({ editorScopeKey, pdfJumpRequest }: { editorScopeKey: string; pdfJumpRequest: { requestKey: number } | null }) => <div data-testid="reader" data-scope={editorScopeKey} data-jump={pdfJumpRequest?.requestKey}><input defaultValue="草稿" /></div> }));
 vi.mock('@/modules/notes/components/OwnedNoteSurfaceView', () => ({ OwnedNoteSurfaceView: ({ onBinding }: { onBinding: typeof binding.set }) => { binding.set = onBinding; return <div>笔记</div>; } }));
 vi.mock('./useSourceBacklinks', () => ({ useSourceBacklinks: () => ({}) }));
