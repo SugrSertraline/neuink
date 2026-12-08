@@ -40,7 +40,7 @@ async fn step3_live_date_missing_and_raw_error() {
             let range = result.date_filter.as_ref().unwrap();
             for paper in &result.papers {
                 let published =
-                    chrono::DateTime::parse_from_rfc3339(paper.arxiv.published.as_ref().unwrap())
+                    chrono::DateTime::parse_from_rfc3339(paper.paper.arxiv.as_ref().unwrap().published.as_ref().unwrap())
                         .unwrap()
                         .with_timezone(&chrono::Utc);
                 assert!(
@@ -68,7 +68,7 @@ async fn step3_live_date_missing_and_raw_error() {
             observe("live_unversioned_and_missing", &result);
             assert_eq!(result.returned_count, 1);
             assert_eq!(result.missing_ids, ["2401.99999"]);
-            assert!(result.papers[0].id.starts_with("arxiv:1706.03762v"));
+            assert!(result.papers[0].paper.id.starts_with("arxiv:1706.03762v"));
         }
         Err(error) => {
             println!(

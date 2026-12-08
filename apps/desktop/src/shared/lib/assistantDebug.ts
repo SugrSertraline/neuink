@@ -48,6 +48,11 @@ export const ASSISTANT_TOOL_ANSWERED = '助手已根据可用结果完成回答�
 export const ASSISTANT_TOOL_ENDED = '本次执行已结束，部分操作未完成；请核对结果后再试。';
 export const ASSISTANT_TOOL_STOPPED = '本次执行已停止，部分操作未完成；请先核对已有结果。';
 export const ASSISTANT_ACTION_INCOMPLETE = '操作未完成，请核对目标内容后重试。';
+export function safeResearchSnapshotError(error: unknown): string | undefined {
+  if (error === '论文候选快照已过期，请重新检索或刷新推荐后确认'
+    || error === '论文候选信息已变化，请重新检索或刷新推荐后确认'
+    || error === '论文信息已变化，请重新预览后确认') return error;
+}
 export const ASSISTANT_IMPORT_INCOMPLETE = '论文添加未完成，请先核对条目库。';
 
 /** A failed historical tool is not a promise of future work, nor proof that the final answer failed. */
@@ -101,7 +106,7 @@ export function formatAssistantError(error: unknown, options: { debug?: boolean;
   // Once processing has ended, a fixed host-classified read failure is actionable without
   // exposing debug data or falsely warning that a read may have changed user content.
   const message = fallback === ASSISTANT_TOOL_PENDING || fallback === ASSISTANT_TOOL_STOPPED
-    ? fallback : safeArxivGateMessage(error) ?? safeAssistantReadFailure(error) ?? safeLocalAgentError(error) ?? safeAssistantModelError(error) ?? fallback;
+    ? fallback : safeArxivGateMessage(error) ?? safeResearchSnapshotError(error) ?? safeAssistantReadFailure(error) ?? safeLocalAgentError(error) ?? safeAssistantModelError(error) ?? fallback;
   return options.debug ? `${message} 调试：${assistantErrorDiagnostic(error)}` : message;
 }
 

@@ -3539,3 +3539,6 @@ v0.1.4-beta.2 的前端验证通过；Rust 首个失败源于测试将 Instant �
 
 ### 2026-12-08 PR #20 integration
 User authorized merging remaining PRs. Integrated cb50d7cc into beta cf34d594, preserving PR #21 image attachments and PR #20 composer reset behavior. Resolved two overlapping component/controller edits. No data format changes introduced by this resolution. Validation: 56 targeted frontend tests and TypeScript check passed. Existing PR #21 capability-revision CI failure and image eviction risk remain accepted, not fixed here. Native Tauri acceptance not performed; local portable unchanged.
+
+### 2026-12-09 用户确认将 PR #19 晋级 beta
+来源 alpha 92b3791 / 功能提交 8fdb67c；alpha 相对 beta 仅此 PR。保留已有图片输入、引用清理、阅读、恢复、属性及同步兼容功能。将 arXiv 每日推荐获取从 Python 替换为 Rust，统一论文模型与导入候选快照。保留旧推荐及历史数据兼容，未迁移或清理用户 data。用户明确确认直接合入 beta 并本地构建替换；不晋级 main。验证及已知限制见后续记录。

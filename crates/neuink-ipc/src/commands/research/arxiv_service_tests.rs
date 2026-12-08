@@ -194,7 +194,7 @@ async fn step5_live_service() {
 }
 
 #[tokio::test]
-async fn cached_preview_isolates_workspaces_and_expiry_and_latest_metadata() {
+async fn cached_preview_isolates_workspaces_and_expires_exact_metadata() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     neuink_workspace::Workspace::create(a.path()).unwrap();
@@ -223,32 +223,24 @@ async fn cached_preview_isolates_workspaces_and_expiry_and_latest_metadata() {
     .unwrap()
     .remove(0);
     replacement.title = "Updated metadata".into();
-    remember(&canonical, &[replacement]).unwrap();
-    assert_eq!(
-        selected(&Selection {
-            root: a.path().to_path_buf(),
-            paper_ids: vec![id.clone()]
-        })
-        .unwrap()[0]
-            .title,
-        "Updated metadata"
+    let snapshot = &remember(&canonical, &[replacement]).unwrap()[0];
+    let original = result["papers"][0]["snapshot_id"].as_str().unwrap();
+    let select = |snapshot| super::candidate_cache::select_one(
+        cache(), &canonical, &id, Some(snapshot), |paper| &paper.id,
     );
+    assert_eq!(select(snapshot).unwrap().title, "Updated metadata");
+    assert_ne!(select(original).unwrap().title, "Updated metadata");
     {
         let mut rows = cache().lock().unwrap();
-        let row = rows
-            .iter_mut()
+        let row = rows.iter_mut()
             .find(|r| r.root == canonical && r.paper.id == id)
             .unwrap();
-        row.expires_at = Instant::now();
+        row.expires_at = std::time::Instant::now();
     }
-    assert!(selected(&Selection {
-        root: a.path().to_path_buf(),
-        paper_ids: vec![id]
-    })
-    .unwrap_err()
-    .contains("过期"));
+    assert!(select(original).unwrap_err().contains("过期"));
+    assert_eq!(select(snapshot).unwrap().title, "Updated metadata");
     observe(
         "cache_isolation",
-        json!({"cross_workspace_rejected":true,"metadata_replaced":true,"expired_requires_search":true,"downloaded":false}),
+        json!({"cross_workspace_rejected":true,"snapshots_isolated":true,"expired_requires_search":true,"downloaded":false}),
     );
 }

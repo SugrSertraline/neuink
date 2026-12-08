@@ -29,10 +29,10 @@ async fn new_search(root: &Path, args: Value) -> Result<Value, String> {
 async fn legacy(root: &Path) -> Result<Value, String> {
     scope("legacy_tool", 180, paper_search::read_only(root, paper_search::search("transformer", 3, "arxiv"))).await
 }
-async fn recommendation(data: &Path) -> Result<Value, String> {
-    crate::commands::recommendations::acceptance_fetch(&data.join("cache"), "cat:cs.LG").await
+async fn recommendation() -> Result<Value, String> {
+    crate::commands::recommendations::acceptance_fetch("cat:cs.LG").await
         .map(|papers| json!({"status":"ok","returned_count":papers.len(),
-            "paper_ids":papers.iter().map(|p|&p.paper.id).collect::<Vec<_>>()}))
+            "paper_ids":papers.iter().map(|p|&p.id).collect::<Vec<_>>()}))
         .map_err(|error| error.gate.map(|gate|gate.wire()).unwrap_or(error.message))
 }
 fn summarize(result: Result<Value, String>) -> Value {
@@ -73,13 +73,12 @@ fn finish(evidence: &Path, stage: &str, gate: &ArxivGate, passed: bool) {
 #[ignore = "Explicit public arXiv acceptance, opt-in required; no PDF or model"]
 async fn gate_acceptance_simple_live() {
     let (gate, evidence, workspace) = setup("simple");
-    let data = PathBuf::from(std::env::var("NEUINK_GATE_ACCEPTANCE_DATA").unwrap());
     let mut passed = case(&evidence, "simple-new-id", new_search(workspace.path(), json!({"mode":"ids","ids":["1706.03762v1"]})).await, &gate);
     if !rate_limited(&gate) {
         passed &= case(&evidence, "simple-legacy", legacy(workspace.path()).await, &gate);
     }
     if !rate_limited(&gate) {
-        passed &= case(&evidence, "simple-recommendation", recommendation(&data).await, &gate);
+        passed &= case(&evidence, "simple-recommendation", recommendation().await, &gate);
     }
     finish(&evidence, "simple", &gate, passed);
 }
@@ -92,7 +91,6 @@ async fn gate_acceptance_load_live() {
     assert_eq!(checkpoint["earlier_stages_recorded"], true);
     let simple: Value = serde_json::from_slice(&std::fs::read(evidence.join("simple-summary.json")).unwrap()).unwrap();
     assert_eq!(simple["passed"], true, "Do not load-test a failed basic connection");
-    let data = PathBuf::from(std::env::var("NEUINK_GATE_ACCEPTANCE_DATA").unwrap());
     let root = workspace.path();
     let work = async {
         for round in 0..6 {
@@ -105,7 +103,7 @@ async fn gate_acceptance_load_live() {
         let result = new_search(root, paged.clone()).await;
         let complete_pages = result.as_ref().is_ok_and(|v|v["transport_calls"]==3 && v["returned_count"]==15);
         if !case(&evidence, "load-pagination", result, &gate) || !complete_pages { return false; }
-        let (recommended, paginated, old) = tokio::join!(recommendation(&data), new_search(root, paged), legacy(root));
+        let (recommended, paginated, old) = tokio::join!(recommendation(), new_search(root, paged), legacy(root));
         let complete_pages = paginated.as_ref().is_ok_and(|v|v["transport_calls"]==3 && v["returned_count"]==15);
         let a = case(&evidence, "load-cross-recommendation", recommended, &gate);
         let b = case(&evidence, "load-cross-pagination", paginated, &gate);

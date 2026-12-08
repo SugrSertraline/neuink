@@ -1,19 +1,17 @@
 use super::research::remember;
 use chrono::{Duration, NaiveDate, Utc};
 use neuink_domain::{
-    recommendations::{
-        RecommendationBatch, RecommendationFeedback, Recommendations, RecommendedPaper,
-    },
+    paper::Paper,
+    recommendations::{RecommendationBatch, RecommendationFeedback, Recommendations},
     EntryMeta,
 };
 use neuink_workspace::Workspace;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::OnceLock,
 };
-use tauri::{AppHandle, Runtime};
 
 static GENERATION: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 #[derive(Deserialize)]
@@ -39,17 +37,14 @@ enum Action {
 }
 
 #[tauri::command]
-pub async fn daily_recommendations<R: Runtime>(
-    app: AppHandle<R>,
-    request: Request,
-) -> Result<Recommendations, String> {
+pub async fn daily_recommendations(request: Request) -> Result<Recommendations, String> {
     let root = request.root.canonicalize().map_err(|_| "资料库不可用")?;
     let workspace = Workspace::open_existing(&root).map_err(|e| e.to_string())?;
     let selected_date = match &request.action {
         Action::Read { date } => date.clone(),
         _ => None,
     };
-    let result = match request.action {
+    let mut result = match request.action {
         Action::Read { .. } => workspace.read_recommendations().map_err(|e| e.to_string()),
         Action::Feedback { id, ignored, saved } => workspace
             .update_recommendations(|state| {
@@ -85,35 +80,29 @@ pub async fn daily_recommendations<R: Runtime>(
                 Ok(history)
             } else {
                 // Daily recommendations are automatic; assistant tool toggles do not gate them.
-                generate(
-                    &workspace,
-                    &date,
-                    refresh,
-                    &crate::storage::cache_dir(&app)?,
-                )
+                generate(&workspace, &date, refresh)
                 .await
             }
         }
     }?;
-    let papers: Vec<_> = result
-        .batches
-        .iter()
-        .rev()
-        .enumerate()
-        .filter(|(i, b)| *i < 7 || selected_date.as_deref() == Some(&b.date))
-        .flat_map(|(_, batch)| batch.papers.iter().map(|p| p.paper.clone()))
+    let candidates: Vec<_> = result.batches.iter_mut().rev().enumerate()
+        .filter(|(i, batch)| *i < 7 || selected_date.as_deref() == Some(&batch.date))
+        .flat_map(|(_, batch)| batch.papers.iter_mut())
         .collect();
-    remember(&root, &papers)?;
+    let papers: Vec<_> = candidates.iter().map(|candidate| candidate.paper.clone()).collect();
+    for (candidate, snapshot_id) in candidates.into_iter().zip(remember(&root, &papers)?) {
+        candidate.snapshot_id = Some(snapshot_id);
+    }
+    for candidate in result.batches.iter_mut().flat_map(|batch| &mut batch.papers) {
+        if candidate.snapshot_id.is_none() {
+            candidate.snapshot_id = Some(super::research::candidate_cache::snapshot_id(&candidate.paper)?);
+        }
+    }
     Ok(result)
 }
-async fn generate(
-    workspace: &Workspace,
-    date: &str,
-    refresh: bool,
-    cache: &Path,
-) -> Result<Recommendations, String> {
+async fn generate(workspace: &Workspace, date: &str, refresh: bool) -> Result<Recommendations, String> {
     generate_with(workspace, date, refresh, |query| async move {
-        client::fetch(cache, &query).await
+        client::fetch(&query).await
     })
     .await
 }
@@ -133,7 +122,7 @@ async fn generate_with<F, Fut>(
 ) -> Result<Recommendations, String>
 where
     F: FnOnce(String) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<RecommendedPaper>, client::FetchError>>,
+    Fut: std::future::Future<Output = Result<Vec<Paper>, client::FetchError>>,
 {
     neuink_workspace::daily::validate_date(date).map_err(|e| e.to_string())?;
     let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| "日期无效")?;
@@ -188,7 +177,8 @@ where
             return Err(error.message);
         }
     };
-    let papers = rank(fetched, &topics, &history, &entries, date);
+    let papers = rank(fetched, &topics, &history, &entries, date)
+        .into_iter().map(Into::into).collect();
     let batch = RecommendationBatch {
         date: date.into(),
         generated_at: Utc::now().to_rfc3339(),

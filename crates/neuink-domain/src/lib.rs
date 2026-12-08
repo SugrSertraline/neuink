@@ -38,4 +38,5 @@ pub use tag::TagMeta;
 pub use tag_reading::{TagMemberReadingState, TagMemberStatus, TagReadingWorkspace};
 pub mod daily;
 pub mod deep_research;
+pub mod paper;
 pub mod recommendations;
