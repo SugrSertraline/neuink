@@ -3542,3 +3542,5 @@ User authorized merging remaining PRs. Integrated cb50d7cc into beta cf34d594, p
 
 ### 2026-12-09 用户确认将 PR #19 晋级 beta
 来源 alpha 92b3791 / 功能提交 8fdb67c；alpha 相对 beta 仅此 PR。保留已有图片输入、引用清理、阅读、恢复、属性及同步兼容功能。将 arXiv 每日推荐获取从 Python 替换为 Rust，统一论文模型与导入候选快照。保留旧推荐及历史数据兼容，未迁移或清理用户 data。用户明确确认直接合入 beta 并本地构建替换；不晋级 main。验证及已知限制见后续记录。
+
+验证结果：检索 Rust 116 通过 / 18 忽略；每日推荐 25 通过 / 1 忽略；前端检索选择与同步控制 30 通过。TypeScript 和生产前端构建通过。未实测真实网络查询及原生交互；沿用此前已接受的 PR #21 CI 断言和图片清理风险。
