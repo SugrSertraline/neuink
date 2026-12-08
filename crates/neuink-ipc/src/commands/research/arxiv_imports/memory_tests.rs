@@ -1,6 +1,6 @@
-use super::tests::{fixture, read, selection};
+use super::tests::fixture_papers;
 use super::*;
-use crate::commands::research::{self, Paper};
+use crate::commands::research::Paper;
 #[test]
 fn split_cache_memory_observation() {
     fn heap(p: &Paper) -> usize {
@@ -57,7 +57,8 @@ fn split_cache_memory_observation() {
             None
         }
     }
-    let (_dir, root, mut p, mut a) = fixture();
+    let root = std::path::Path::new("cache-memory-fixture");
+    let (mut p, mut a) = fixture_papers();
     for (name, size) in [("typical", 4096), ("long", 64 * 1024)] {
         p.abstract_text = "x".repeat(size);
         a.abstract_text = "研究".repeat(size / 6);
@@ -78,21 +79,23 @@ fn split_cache_memory_observation() {
             .collect();
         let single_old = serde_json::to_vec(&old[0]).unwrap().len();
         let single_new = serde_json::to_vec(&new[0]).unwrap().len();
-        research::remember(&root, &old).unwrap();
-        arxiv_cache::remember(&root, &new).unwrap();
+        let research = candidate_cache::Cache::default();
+        let specialized = candidate_cache::Cache::default();
+        candidate_cache::remember(&research, root, &old).unwrap();
+        candidate_cache::remember(&specialized, root, &new).unwrap();
         drop(old);
         drop(new);
         let old_bytes = {
-            let rows = research::cache().lock().unwrap();
-            rows.capacity() * std::mem::size_of::<research::CachedPaper>()
+            let rows = research.lock().unwrap();
+            rows.capacity() * std::mem::size_of::<candidate_cache::CachedPaper<Paper>>()
                 + rows
                     .iter()
                     .map(|r| heap(&r.paper) + r.root.capacity())
                     .sum::<usize>()
         };
         let new_bytes = {
-            let rows = arxiv_cache::cache().lock().unwrap();
-            rows.capacity() * std::mem::size_of::<arxiv_cache::CachedPaper>()
+            let rows = specialized.lock().unwrap();
+            rows.capacity() * std::mem::size_of::<candidate_cache::CachedPaper<ArxivPaper>>()
                 + rows
                     .iter()
                     .map(|r| heap(&r.paper.clone().into()) + extra(&r.paper) + r.root.capacity())
@@ -100,8 +103,7 @@ fn split_cache_memory_observation() {
         };
         let after = rss();
         // Preview and approval clones are measured separately; they do not enlarge cache capacity.
-        let selection = vec![selection("arxiv-511", PaperCacheSource::ArxivSearch)];
-        let preview = read(&root, &selection);
+        let preview = candidate_cache::selected(&specialized, root, &["arxiv-511".into()], |p| &p.id).unwrap();
         let clone_bytes = serde_json::to_vec(&preview).unwrap().len();
         println!(
             "CACHE_SPLIT_JSON {}",

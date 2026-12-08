@@ -5,6 +5,13 @@ pub(super) fn fixture() -> (tempfile::TempDir, PathBuf, Paper, ArxivPaper) {
     let dir = tempfile::tempdir().unwrap();
     neuink_workspace::Workspace::create(dir.path()).unwrap();
     let root = dir.path().canonicalize().unwrap();
+    let (p, a) = fixture_papers();
+    research::remember(&root, std::slice::from_ref(&p)).unwrap();
+    arxiv_cache::remember(&root, std::slice::from_ref(&a)).unwrap();
+    (dir, root, p, a)
+}
+
+pub(super) fn fixture_papers() -> (Paper, ArxivPaper) {
     let p = Paper {
         id: "arxiv:2401.00001v2".into(),
         title: "Legacy".into(),
@@ -25,14 +32,13 @@ pub(super) fn fixture() -> (tempfile::TempDir, PathBuf, Paper, ArxivPaper) {
         published: Some("2024-01-01T00:00:00Z".into()),
         ..Default::default()
     };
-    research::remember(&root, &[p.clone()]).unwrap();
-    arxiv_cache::remember(&root, &[a.clone()]).unwrap();
-    (dir, root, p, a)
+    (p, a)
 }
 pub(super) fn selection(id: &str, source: PaperCacheSource) -> PaperSelection {
     PaperSelection {
         paper_id: id.into(),
         cache_source: source,
+        snapshot_id: None,
     }
 }
 pub(super) fn read(root: &PathBuf, selections: &[PaperSelection]) -> Vec<ArxivPaper> {
@@ -142,7 +148,7 @@ fn mixed_preview_and_frozen_grant_keep_sources_order_and_workspace() {
     );
 }
 #[test]
-fn expiry_capacity_and_invalid_batches_do_not_cross_caches() {
+fn expiry_and_invalid_batches_do_not_cross_caches() {
     let (_dir, root, p, a) = fixture();
     let legacy = vec![selection(&p.id, PaperCacheSource::Research)];
     let search = vec![selection(&a.id, PaperCacheSource::ArxivSearch)];
@@ -171,35 +177,7 @@ fn expiry_capacity_and_invalid_batches_do_not_cross_caches() {
     })
     .is_err());
     assert_eq!(read(&root, &legacy)[0].title, "Legacy");
-    let many: Vec<_> = (0..513)
-        .map(|i| {
-            let mut x = a.clone();
-            x.id = format!("arxiv:2402.{i:05}v1");
-            x
-        })
-        .collect();
-    arxiv_cache::remember(&root, &many).unwrap();
-    assert_eq!(read(&root, &legacy)[0].title, "Legacy");
-    assert!(arxiv_cache::selected(&Selection {
-        root: root.clone(),
-        paper_ids: vec![many[0].id.clone()]
-    })
-    .is_err());
-    let last = selection(&many[512].id, PaperCacheSource::ArxivSearch);
-    let legacy_many: Vec<Paper> = (0..513)
-        .map(|i| {
-            let mut x = p.clone();
-            x.id = format!("arxiv:2403.{i:05}v1");
-            x
-        })
-        .collect();
-    research::remember(&root, &legacy_many).unwrap();
-    assert_eq!(read(&root, &[last.clone()])[0], many[512]);
-    assert!(research::selected(&Selection {
-        root: root.clone(),
-        paper_ids: vec![legacy_many[0].id.clone()]
-    })
-    .is_err());
+    let last = selection(&other_version.id, PaperCacheSource::ArxivSearch);
     assert!(preview(Preview {
         root: root.clone(),
         selections: vec![last.clone(), last.clone()]
@@ -210,7 +188,7 @@ fn expiry_capacity_and_invalid_batches_do_not_cross_caches() {
         selections: vec![last; 11]
     })
     .is_err());
-    let selections = vec![selection(&legacy_many[512].id, PaperCacheSource::Research)];
+    let selections = legacy;
     let papers = read(&root, &selections);
     approve(Approval {
         root: root.clone(),
@@ -227,6 +205,51 @@ fn expiry_capacity_and_invalid_batches_do_not_cross_caches() {
         .unwrap()
         .expires_at = Instant::now();
     assert!(consume(Preview { root, selections }, "expiry").is_err());
+}
+
+#[test]
+fn capacity_is_independent_for_research_and_arxiv_candidates() {
+    let (paper, arxiv) = fixture_papers();
+    let root = std::path::Path::new("cache-capacity-fixture");
+    let research = candidate_cache::Cache::default();
+    let specialized = candidate_cache::Cache::default();
+    let arxiv_rows: Vec<_> = (0..513)
+        .map(|i| ArxivPaper { id: format!("arxiv:2402.{i:05}v1"), ..arxiv.clone() })
+        .collect();
+    let research_rows: Vec<_> = (0..513)
+        .map(|i| Paper { id: format!("arxiv:2403.{i:05}v1"), ..paper.clone() })
+        .collect();
+    candidate_cache::remember(&research, root, std::slice::from_ref(&paper)).unwrap();
+    candidate_cache::remember(&specialized, root, &arxiv_rows).unwrap();
+    assert_eq!(candidate_cache::selected(&research, root, &[paper.id.clone()], |p| &p.id).unwrap(), vec![paper]);
+    assert!(candidate_cache::selected(&specialized, root, &[arxiv_rows[0].id.clone()], |p| &p.id).is_err());
+
+    candidate_cache::remember(&research, root, &research_rows).unwrap();
+    assert!(candidate_cache::selected(&research, root, &[research_rows[0].id.clone()], |p| &p.id).is_err());
+    assert_eq!(candidate_cache::selected(&research, root, &[research_rows[512].id.clone()], |p| &p.id).unwrap(), vec![research_rows[512].clone()]);
+    assert_eq!(candidate_cache::selected(&specialized, root, &[arxiv_rows[512].id.clone()], |p| &p.id).unwrap(), vec![arxiv_rows[512].clone()]);
+}
+
+#[test]
+fn report_candidate_keeps_its_snapshot_and_rejects_an_expired_one() {
+    let (_dir, root, paper, _) = fixture();
+    let output = research::remember_import_candidates(&root, std::slice::from_ref(&paper)).unwrap();
+    let snapshot_id = output[0]["snapshot_id"].as_str().unwrap().to_owned();
+    let candidate = PaperSelection {
+        snapshot_id: Some(snapshot_id),
+        ..selection(&paper.id, PaperCacheSource::Research)
+    };
+    let replacement = Paper { title: "Later recommendation".into(), ..paper.clone() };
+    research::remember(&root, &[replacement]).unwrap();
+    assert_eq!(read(&root, std::slice::from_ref(&candidate)), vec![paper.clone().into()]);
+
+    let expired = {
+        let mut rows = research::cache().lock().unwrap();
+        rows.iter_mut().find(|row| row.root == root && row.paper == paper)
+            .map(|row| row.expires_at = Instant::now()).is_some()
+    };
+    assert!(expired);
+    assert_eq!(preview(Preview { root, selections: vec![candidate] }).unwrap_err(), candidate_cache::SNAPSHOT_EXPIRED);
 }
 #[test]
 fn ten_papers_are_accepted_and_missing_mixed_record_rejects_entire_preview() {
@@ -272,4 +295,66 @@ fn ten_papers_are_accepted_and_missing_mixed_record_rejects_entire_preview() {
         ]
     })
     .is_err());
+}
+
+#[test]
+fn changed_same_id_candidates_keep_exact_previews_and_approvals() {
+    let (_dir, root, search, arxiv) = fixture();
+    let mut daily = search.clone();
+    daily.title = "Daily recommendation".into();
+    let mut history = daily.clone();
+    history.title = "Historical recommendation".into();
+    let mut next_page = arxiv.clone();
+    next_page.arxiv.rank = Some(12);
+
+    let legacy = selection(&search.id, PaperCacheSource::Research);
+    let exact = |source, id: String| PaperSelection {
+        snapshot_id: Some(id),
+        ..selection(&search.id, source)
+    };
+    let id = |paper: &Paper| {
+        research::remember(&root, std::slice::from_ref(paper))
+            .unwrap().remove(0)
+    };
+    let search_selection = exact(PaperCacheSource::Research, id(&search));
+    let before_updates = read(&root, std::slice::from_ref(&search_selection));
+    let daily_selection = exact(PaperCacheSource::Research, id(&daily));
+    let history_selection = exact(PaperCacheSource::Research, id(&history));
+    let arxiv_id = |paper: &ArxivPaper| {
+        arxiv_cache::remember(&root, std::slice::from_ref(paper))
+            .unwrap().remove(0)
+    };
+    let arxiv_selection = exact(PaperCacheSource::ArxivSearch, arxiv_id(&arxiv));
+    let next_selection = exact(PaperCacheSource::ArxivSearch, arxiv_id(&next_page));
+
+    assert!(preview(Preview { root: root.clone(), selections: vec![legacy] })
+        .unwrap_err().contains("变化"));
+    for (selection, expected) in [
+        (search_selection.clone(), search.into()),
+        (daily_selection, daily.into()),
+        (history_selection, history.into()),
+        (arxiv_selection, arxiv),
+        (next_selection, next_page),
+    ] {
+        assert_eq!(read(&root, &[selection]), vec![expected]);
+    }
+    approve(Approval {
+        root: root.clone(),
+        selections: vec![search_selection.clone()],
+        expected: before_updates.clone(),
+        approval_id: "same-id-exact".into(),
+    }).unwrap();
+    assert_eq!(consume(Preview {
+        root: root.clone(),
+        selections: vec![search_selection.clone()],
+    }, "same-id-exact").unwrap(), before_updates);
+
+    let mut missing = search_selection;
+    missing.snapshot_id = Some("no-longer-cached".into());
+    assert!(approve(Approval {
+        root,
+        selections: vec![missing],
+        expected: before_updates,
+        approval_id: "same-id-expired".into(),
+    }).unwrap_err().contains("过期"));
 }

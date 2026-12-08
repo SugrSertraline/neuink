@@ -22,7 +22,7 @@ async fn timeout_partial_commits_only_successful_pages_to_new_cache() {
     assert_eq!(result.status,"partial");assert_eq!(result.errors[0].code,"total_timeout");
     let selected=crate::commands::research::arxiv_cache::selected(&crate::commands::research::Selection {
         root:canonical.clone(),paper_ids:vec!["arxiv:2401.00001v1".into()] }).unwrap();
-    assert_eq!(selected,result.papers);
+    assert_eq!(selected, result.papers.iter().map(super::ArxivPaper::from).collect::<Vec<_>>());
     assert!(!crate::commands::research::cache().lock().unwrap().iter().any(|p|p.root==canonical));
 }
 impl Transport for Queued {

@@ -1,3 +1,4 @@
+use neuink_domain::paper::SearchHit;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -68,5 +69,28 @@ impl From<ArxivPaper> for super::Paper {
             provider: p.provider,
             evidence_level: p.evidence_level,
         }
+    }
+}
+
+impl From<&SearchHit> for ArxivPaper {
+    fn from(hit: &SearchHit) -> Self {
+        let mut paper = hit.paper.clone();
+        let metadata = paper.arxiv.take();
+        let mut legacy = Self::from(super::Paper::from_paper(paper, hit.evidence_level.clone()));
+        // The search tool has always returned a canonical PDF URL for each arXiv ID.
+        legacy.pdf_url = Some(super::arxiv_feed::pdf_url(&legacy.id));
+        if let Some(metadata) = metadata {
+            legacy.arxiv = ArxivMetadata {
+                base_id: metadata.base_id,
+                categories: metadata.categories,
+                primary_category: metadata.primary_category,
+                published: metadata.published,
+                updated: metadata.updated,
+                comment: metadata.comment,
+                journal_ref: metadata.journal_ref,
+                rank: hit.rank,
+            };
+        }
+        legacy
     }
 }

@@ -1,5 +1,5 @@
 //! Host-routed mixed selections; approval snapshots never fall back to another cache.
-use super::{arxiv_cache, arxiv_paper::ArxivPaper, import_job::ImportJob, imports, Selection};
+use super::{arxiv_cache, arxiv_paper::ArxivPaper, candidate_cache, import_job::ImportJob, imports};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -20,6 +20,7 @@ pub enum PaperCacheSource {
 pub struct PaperSelection {
     pub paper_id: String,
     pub cache_source: PaperCacheSource,
+    pub snapshot_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,13 +61,15 @@ pub fn preview(request: Preview) -> Result<Vec<ArxivPaper>, String> {
         if !seen.insert(item.paper_id.clone()) {
             return Err("论文选择重复".into());
         }
-        let selection = Selection {
-            root: canonical.clone(),
-            paper_ids: vec![item.paper_id],
-        };
+        let id = &item.paper_id;
+        let snapshot = item.snapshot_id.as_deref();
         papers.push(match item.cache_source {
-            PaperCacheSource::Research => super::selected(&selection)?.remove(0).into(),
-            PaperCacheSource::ArxivSearch => arxiv_cache::selected(&selection)?.remove(0),
+            PaperCacheSource::Research => candidate_cache::select_one(
+                super::cache(), &canonical, id, snapshot, |paper| &paper.id,
+            )?.into(),
+            PaperCacheSource::ArxivSearch => candidate_cache::select_one(
+                arxiv_cache::cache(), &canonical, id, snapshot, |paper| &paper.id,
+            )?,
         });
     }
     Ok(papers)

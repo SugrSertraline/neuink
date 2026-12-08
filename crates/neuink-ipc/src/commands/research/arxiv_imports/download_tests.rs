@@ -1,5 +1,6 @@
 use super::tests::{fixture, selection};
 use super::*;
+use crate::commands::research::Selection;
 #[tokio::test]
 async fn both_sources_share_download_queue_and_deduplicate_without_http() {
     use std::sync::{

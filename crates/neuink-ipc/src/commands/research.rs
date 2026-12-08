@@ -1,10 +1,9 @@
 //! Application-owned research tools: no executable packages and no model-controlled paths.
 mod arxiv_feed;
-mod arxiv_http;
+pub(super) mod arxiv_http;
 pub(crate) mod arxiv_gate;
-pub(crate) mod arxiv_bridge;
-mod arxiv_query;
-mod arxiv_runtime;
+pub(super) mod arxiv_query;
+pub(super) mod arxiv_runtime;
 #[cfg(test)]
 mod arxiv_search_baseline_tests;
 mod arxiv_service;
@@ -21,29 +20,27 @@ pub(super) mod settings;
 mod arxiv_paper;
 mod arxiv_cache;
 mod arxiv_imports;
+pub(super) mod candidate_cache;
 #[cfg(test)]
 mod step1_tests;
-pub use neuink_domain::recommendations::Paper;
+pub use neuink_domain::recommendations::LegacyPaper as Paper;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{AppHandle, Runtime};
 
-struct CachedPaper {
-    root: PathBuf,
-    paper: Paper,
-    at: Instant,
-}
-static PAPERS: OnceLock<Mutex<Vec<CachedPaper>>> = OnceLock::new();
+static PAPERS: OnceLock<candidate_cache::Cache<Paper>> = OnceLock::new();
 static CALLS: OnceLock<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>> = OnceLock::new();
-fn cache() -> &'static Mutex<Vec<CachedPaper>> {
-    PAPERS.get_or_init(|| Mutex::new(Vec::new()))
+
+fn cache() -> &'static candidate_cache::Cache<Paper> {
+    PAPERS.get_or_init(Default::default)
 }
+
 fn calls() -> &'static Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>> {
     CALLS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -81,45 +78,29 @@ fn canonical(root: &PathBuf) -> Result<PathBuf, String> {
     neuink_workspace::Workspace::open(root).map_err(|_| "资料库不可用".to_string())?;
     root.canonicalize().map_err(|_| "资料库不可用".into())
 }
-pub(super) fn remember(root: &PathBuf, papers: &[Paper]) -> Result<(), String> {
-    let mut c = cache().lock().map_err(|_| "检索缓存不可用")?;
-    c.retain(|p| p.at.elapsed() < Duration::from_secs(3600));
-    for paper in papers {
-        c.retain(|p| p.root != *root || p.paper.id != paper.id);
-        c.push(CachedPaper {
-            root: root.clone(),
-            paper: paper.clone(),
-            at: Instant::now(),
-        });
-    }
-    let excess = c.len().saturating_sub(512);
-    c.drain(..excess);
-    Ok(())
+pub(super) fn remember(root: &std::path::Path, papers: &[Paper]) -> Result<Vec<String>, String> {
+    candidate_cache::remember(cache(), root, papers)
 }
+
+pub(super) fn remember_import_candidates(
+    root: &std::path::Path,
+    papers: &[Paper],
+) -> Result<Vec<Value>, String> {
+    papers
+        .iter()
+        .zip(remember(root, papers)?)
+        .map(|(paper, snapshot_id)| {
+            let mut value = serde_json::to_value(paper).map_err(|_| "论文候选编码失败")?;
+            value["snapshot_id"] = Value::String(snapshot_id);
+            Ok(value)
+        })
+        .collect()
+}
+
 fn selected(request: &Selection) -> Result<Vec<Paper>, String> {
-    let root = canonical(&request.root)?;
-    if request.paper_ids.is_empty() || request.paper_ids.len() > 10 {
-        return Err("每批请选择 1–10 篇论文".into());
-    }
-    let c = cache().lock().map_err(|_| "检索缓存不可用")?;
-    let mut result = Vec::new();
-    for id in &request.paper_ids {
-        if result.iter().any(|p: &Paper| p.id == *id) {
-            return Err("论文选择重复".into());
-        }
-        result.push(
-            c.iter()
-                .find(|p| {
-                    p.root == root
-                        && p.paper.id == *id
-                        && p.at.elapsed() < Duration::from_secs(3600)
-                })
-                .ok_or("论文检索结果已过期，请重新检索并确认")?
-                .paper
-                .clone(),
-        );
-    }
-    Ok(result)
+    let root = neuink_workspace::validate_workspace_read_only(&request.root)
+        .map_err(|_| "资料库不可用".to_string())?;
+    candidate_cache::selected(cache(), &root, &request.paper_ids, |paper| &paper.id)
 }
 
 #[tauri::command]
