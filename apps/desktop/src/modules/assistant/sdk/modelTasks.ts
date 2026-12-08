@@ -1,5 +1,5 @@
 import type { LlmProfile } from '@/shared/ipc/assistantApi';
-import { generateText, Output } from 'ai';
+import { generateText, Output, type ModelMessage } from 'ai';
 import { createNeuinkModel, generationSettings } from './provider';
 import type { RunBudget } from '../agent-core';
 import { modelTaskOutputTokens } from './contextBudget';
@@ -90,6 +90,42 @@ export async function runTextModelTask(options: {
     abortSignal: options.abortSignal
       ? AbortSignal.any([options.abortSignal, AbortSignal.timeout(120_000)])
       : AbortSignal.timeout(120_000),
+    maxRetries: 0
+  });
+  options.abortSignal?.throwIfAborted();
+  options.budget?.usage(result.usage?.inputTokens, result.usage?.outputTokens);
+  await options.budget?.persist?.();
+  return { text: result.text, finishReason: result.finishReason };
+}
+
+/** Fixed multimodal prose task (e.g. asynchronous ≤100-char image directory indexing). */
+export async function runMultimodalTextModelTask(options: {
+  budget?: RunBudget;
+  settings: LlmProfile;
+  system: string;
+  messages: ModelMessage[];
+  abortSignal?: AbortSignal;
+  timeoutMs?: number;
+  maxOutputTokens?: number;
+  chargeTurn?: boolean;
+}) {
+  options.abortSignal?.throwIfAborted();
+  if (options.chargeTurn === false) options.budget?.assertTokenBudget();
+  else options.budget?.turn();
+  await options.budget?.persist?.();
+  const parameters = generationSettings(options.settings);
+  const cappedOutput = options.maxOutputTokens
+    ? Math.min(parameters.maxOutputTokens ?? options.maxOutputTokens, options.maxOutputTokens)
+    : parameters.maxOutputTokens;
+  const result = await generateText({
+    ...parameters,
+    maxOutputTokens: cappedOutput,
+    model: createNeuinkModel(options.settings),
+    system: options.system,
+    messages: options.messages,
+    abortSignal: options.abortSignal
+      ? AbortSignal.any([options.abortSignal, AbortSignal.timeout(options.timeoutMs ?? 45_000)])
+      : AbortSignal.timeout(options.timeoutMs ?? 45_000),
     maxRetries: 0
   });
   options.abortSignal?.throwIfAborted();

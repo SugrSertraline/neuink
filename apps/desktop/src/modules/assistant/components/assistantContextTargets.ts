@@ -212,13 +212,46 @@ export function radialTargetIndex(pointerX: number, pointerY: number, centerX: n
   return bestDistance <= 58 ? bestIndex : null;
 }
 
+export function segmentKindLabel(segmentType: string | null | undefined) {
+  switch (segmentType) {
+    case 'figure':
+      return '图';
+    case 'table':
+      return '表';
+    case 'math':
+      return '公式';
+    default:
+      return '片段';
+  }
+}
+
+export function isSegmentPlaceholderText(text: string | null | undefined) {
+  const trimmed = (text ?? '').trim();
+  if (!trimmed) return true;
+  if (
+    trimmed === '[Figure]' ||
+    trimmed === '[Table]' ||
+    trimmed === '[Equation]' ||
+    trimmed === '[Code]' ||
+    trimmed === '[Page Number]'
+  ) {
+    return true;
+  }
+  const normalized = trimmed.replace(/\\/g, '/');
+  return (normalized.startsWith('images/') || normalized.startsWith('./images/')) && !/\s/.test(normalized);
+}
+
 export function contextItemLabel(item: AssistantContextItem) {
   if (item.kind === 'entry') {
     return item.contentKind && item.contentKind !== 'entry'
       ? `${item.entryTitle} [${item.contentTitle ?? entryContextKindLabel(item)}]`
       : `${item.entryTitle} [${item.contentTitle ?? 'Overall'}]`;
   }
-  return `p.${item.pageIdx + 1} · ${compactText(item.text || item.segmentUid)}`;
+  const kind = segmentKindLabel(item.segmentType);
+  if (isSegmentPlaceholderText(item.text)) {
+    return item.segmentType ? `${kind} · p.${item.pageIdx + 1}` : `p.${item.pageIdx + 1} · ${compactText(item.segmentUid)}`;
+  }
+  return `p.${item.pageIdx + 1} · ${compactText(item.text)}`;
 }
 
 export function contextItemDisplayTitle(item: AssistantContextItem) {
@@ -230,7 +263,10 @@ export function contextItemDisplayTitle(item: AssistantContextItem) {
 
 export function contextItemChipTitle(item: AssistantContextItem) {
   if (item.kind !== 'entry') {
-    return compactText(item.text || item.segmentUid, 24);
+    if (isSegmentPlaceholderText(item.text)) {
+      return item.segmentType ? `${segmentKindLabel(item.segmentType)} · p.${item.pageIdx + 1}` : compactText(item.segmentUid, 24);
+    }
+    return compactText(item.text, 24);
   }
   if (item.contentKind === 'note') {
     return compactText(item.contentTitle ?? item.entryTitle, 24);

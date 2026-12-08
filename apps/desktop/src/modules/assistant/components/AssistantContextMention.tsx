@@ -11,6 +11,7 @@ export const ContextMention = Node.create({
       contentId: { default: null }, contentKind: { default: null }, contentTitle: { default: null },
       entryId: { default: null }, entryTitle: { default: null }, id: { default: null },
       kind: { default: null }, label: { default: null }, role: { default: null }, segmentUid: { default: null },
+      segmentType: { default: null, rendered: false },
       pageIdx: { default: null, rendered: false }, text: { default: null, rendered: false },
       tagId: { default: null }, tagName: { default: null }
     };

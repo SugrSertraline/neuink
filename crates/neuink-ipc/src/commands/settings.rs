@@ -403,4 +403,14 @@ mod tests {
         let profile: LlmProfile = serde_json::from_str(json).unwrap();
         assert_eq!(profile.api_protocol, LlmApiProtocol::OpenaiCompatible);
     }
+
+    #[test]
+    fn ignores_removed_image_summary_profile_field_in_saved_settings() {
+        let json = r#"{
+            "assistant_llm_profile_id": "first",
+            "image_summary_llm_profile_id": "legacy_vision"
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.assistant_llm_profile_id.as_deref(), Some("first"));
+    }
 }

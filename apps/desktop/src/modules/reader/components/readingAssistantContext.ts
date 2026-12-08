@@ -6,7 +6,7 @@ export function readingAssistantContext(entry: { id: string; title: string }, se
   return {
     ...(options?.selectionText ? { id: `selection:${entry.id}:${segment.uid}` } : {}),
     kind: 'segment', entryId: entry.id, entryTitle: entry.title,
-    segmentUid: segment.uid, pageIdx: segment.page_idx,
+    segmentUid: segment.uid, segmentType: segment.segment_type, pageIdx: segment.page_idx,
     text: options?.selectionText ?? segment.markdown ?? segment.text
   };
 }

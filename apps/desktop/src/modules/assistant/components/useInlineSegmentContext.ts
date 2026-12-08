@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { useEffect, useRef } from 'react';
 import type { AssistantContextItem, AssistantSegmentContextItem } from '@/shared/types/assistant';
+import { isSegmentPlaceholderText } from './assistantContextTargets';
 
 /** Menu and drag attachments use the same typed citation, identity, cursor and undo contract. */
 export function insertSegmentMention(editor: Editor, item: Omit<AssistantSegmentContextItem, 'addedAt'>) {
@@ -9,12 +10,13 @@ export function insertSegmentMention(editor: Editor, item: Omit<AssistantSegment
   editor.state.doc.descendants((node, pos) => {
     if (node.type.name === 'contextMention' && node.attrs.id === item.id) existing = { pos, attrs: node.attrs };
   });
+  const snippet = isSegmentPlaceholderText(item.text) ? '' : item.text.replace(/\s+/g, ' ').trim().slice(0, 24);
   const attrs = { id: item.id, kind: 'segment', role: 'evidence', entryId: item.entryId, entryTitle: item.entryTitle,
-    segmentUid: item.segmentUid, pageIdx: item.pageIdx, text: item.text,
-    label: `${item.entryTitle} · 第 ${item.pageIdx + 1} 页 · ${item.text.slice(0, 24)}` };
+    segmentUid: item.segmentUid, segmentType: item.segmentType ?? null, pageIdx: item.pageIdx, text: item.text,
+    label: snippet ? `${item.entryTitle} · 第 ${item.pageIdx + 1} 页 · ${snippet}` : item.entryTitle };
   const found = existing as { pos: number; attrs: Record<string, unknown> } | null;
   if (found) {
-    if (found.attrs.text === item.text && found.attrs.pageIdx === item.pageIdx) return;
+    if (found.attrs.text === item.text && found.attrs.pageIdx === item.pageIdx && found.attrs.segmentType === (item.segmentType ?? null)) return;
     editor.commands.command(({ tr }) => { closeHistory(tr); tr.setNodeMarkup(found.pos, undefined, { ...found.attrs, ...attrs }); return true; });
   } else {
     // Inserting beside a selected phrase must not replace the user's unfinished question.

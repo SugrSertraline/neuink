@@ -84,6 +84,7 @@ import type {
   AssistantContextItem,
   AssistantContextPlan,
   AssistantEntryMetaProposal,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan,
@@ -312,7 +313,8 @@ export function createOptimisticMessage(
   messageId = createOptimisticMessageId(role),
   contextItems: AssistantContextItem[] = [],
   composerSnapshot?: AssistantComposerSnapshot | null,
-  contextPlan?: AssistantContextPlan | null
+  contextPlan?: AssistantContextPlan | null,
+  images?: AssistantImageAttachment[]
 ): ConversationMessage {
   return {
     message_id: messageId,
@@ -323,6 +325,7 @@ export function createOptimisticMessage(
       content,
       contextItems,
       contextPlan,
+      images,
       sourceLinks
     }),
     source_links: sourceLinks,
@@ -338,6 +341,7 @@ export function buildAssistantMessageParts({
   contextPlan,
   entryMetaProposals = [],
   executionTimeline,
+  images = [],
   memory,
   modelTranscript,
   noteProposals = [],
@@ -355,6 +359,7 @@ export function buildAssistantMessageParts({
   contextPlan?: AssistantContextPlan | null;
   entryMetaProposals?: AssistantEntryMetaProposal[];
   executionTimeline?: AssistantExecutionItem[];
+  images?: AssistantImageAttachment[];
   memory?: AssistantConversationMemory | null;
   modelTranscript?: import('@/shared/types/modelTranscript').AssistantModelTranscript;
   noteProposals?: AssistantNoteProposal[];
@@ -454,6 +459,13 @@ export function buildAssistantMessageParts({
   } else {
     for (const event of toolEvents) appendToolParts(event);
     if (reasoning?.trim()) parts.push({ text: reasoning, type: 'reasoning' });
+  }
+
+  if (images.length > 0) {
+    parts.push({
+      type: 'images',
+      images: images.map((item) => ({ ...item }))
+    });
   }
 
   if (content.trim()) {

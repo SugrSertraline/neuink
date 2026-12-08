@@ -2,7 +2,8 @@ use super::{
     clamp_context_budget, read_entry_assistant_context_from_workspace,
     read_segment_content_from_workspace, trim_to_char_budget, EntryAssistantSource,
 };
-use neuink_domain::{ContentItem, EntryId, NoteId, SegmentUid};
+use crate::commands::segment_visual::resolve_segment_visual;
+use neuink_domain::{ContentItem, EntryId, NoteId, SegmentType, SegmentUid};
 use neuink_workspace::{Workspace, WorkspaceLayout};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, time::UNIX_EPOCH};
@@ -76,6 +77,14 @@ pub struct AssistantPinnedSegmentSnapshot {
     pub text: String,
     pub text_char_count: usize,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_type: Option<SegmentType>,
+    #[serde(default)]
+    pub has_image: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_segment_uid: Option<SegmentUid>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -180,8 +189,14 @@ pub fn get_assistant_context_snapshot(
 
     let mut pinned_segments = Vec::new();
     for pinned in request.pinned_segments {
-        match read_segment_content_from_workspace(&workspace, pinned.entry_id, pinned.segment_uid) {
+        match read_segment_content_from_workspace(
+            &workspace,
+            pinned.entry_id.clone(),
+            pinned.segment_uid.clone(),
+        ) {
             Ok(segment) => {
+                let visual = resolve_segment_visual(&workspace, &pinned.entry_id, &pinned.segment_uid)
+                    .ok();
                 let (text, text_char_count, truncated) = trim_to_char_budget(segment.text, 8_000);
                 pinned_segments.push(AssistantPinnedSegmentSnapshot {
                     entry_id: segment.entry_id,
@@ -191,6 +206,10 @@ pub fn get_assistant_context_snapshot(
                     text,
                     text_char_count,
                     truncated,
+                    segment_type: visual.as_ref().map(|item| item.segment_type),
+                    has_image: visual.as_ref().is_some_and(|item| item.has_image()),
+                    image_id: visual.as_ref().and_then(|item| item.image_id()),
+                    visual_segment_uid: visual.as_ref().map(|item| item.visual_segment_uid.clone()),
                 });
             }
             Err(error) => warnings.push(format!("pinned segment unavailable: {error}")),
@@ -284,12 +303,37 @@ fn metadata_snapshot(
     if request.active_note.is_some() && active_note.is_none() {
         warnings.push("Selected note metadata is unavailable.".to_string());
     }
+    // Only inspect segments.json when the caller explicitly requests pinned segments,
+    // preserving the zero-body-parse guarantee for ordinary metadata snapshots.
+    let mut pinned_segments = Vec::new();
+    for pinned in &request.pinned_segments {
+        match resolve_segment_visual(workspace, &pinned.entry_id, &pinned.segment_uid) {
+            Ok(visual) => {
+                let image_id = visual.image_id();
+                let has_image = image_id.is_some();
+                pinned_segments.push(AssistantPinnedSegmentSnapshot {
+                    entry_id: visual.entry_id,
+                    entry_title: visual.entry_title,
+                    segment_uid: visual.segment_uid,
+                    page_idx: visual.page_idx,
+                    text: String::new(),
+                    text_char_count: 0,
+                    truncated: true,
+                    segment_type: Some(visual.segment_type),
+                    has_image,
+                    image_id,
+                    visual_segment_uid: Some(visual.visual_segment_uid),
+                });
+            }
+            Err(error) => warnings.push(format!("Pinned segment metadata unavailable: {error}")),
+        }
+    }
     AssistantContextSnapshotResponse {
         metadata_only: true,
         active_entry,
         active_note,
         document: None,
-        pinned_segments: Vec::new(),
+        pinned_segments,
         warnings,
     }
 }
@@ -350,6 +394,89 @@ mod tests {
         assert_ne!(
             note.revision,
             changed.active_note.expect("note metadata").revision
+        );
+    }
+
+    #[test]
+    fn metadata_snapshot_resolves_pinned_segment_visual_metadata_without_loading_body() {
+        use std::io::{Cursor, Write};
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let dir = tempfile::tempdir().expect("temporary workspace");
+        let workspace = Workspace::create(dir.path()).expect("workspace");
+        let entry = workspace.create_entry("Vision Paper").expect("entry");
+        let mut zip_writer = ZipWriter::new(Cursor::new(Vec::new()));
+        zip_writer
+            .start_file("images/fig1.png", SimpleFileOptions::default())
+            .expect("zip start");
+        zip_writer.write_all(b"fake-png").expect("zip write");
+        let zip_bytes = zip_writer.finish().expect("zip finish").into_inner();
+        workspace
+            .write_mineru_output_zip(&entry.id, &zip_bytes)
+            .expect("store zip");
+
+        let figure = neuink_domain::SourceSegment::new(
+            SegmentType::Figure,
+            3,
+            Some([100.0, 100.0, 900.0, 500.0]),
+            "images/fig1.png".to_string(),
+        )
+        .with_asset_path(Some("images/fig1.png".to_string()))
+        .with_mineru_metadata(Some("image".into()), None, Some("body".into()))
+        .with_relation_groups(None, Some("vg-1".into()));
+        let caption = neuink_domain::SourceSegment::new(
+            SegmentType::Paragraph,
+            3,
+            Some([100.0, 510.0, 900.0, 560.0]),
+            "Figure 1: Architecture.".to_string(),
+        )
+        .with_mineru_metadata(Some("image".into()), None, Some("caption".into()))
+        .with_relation_groups(None, Some("vg-1".into()));
+        let fig_uid = figure.uid.clone();
+        let cap_uid = caption.uid.clone();
+        workspace
+            .write_segments(&entry.id, &[figure, caption])
+            .expect("segments");
+
+        let response = get_assistant_context_snapshot(AssistantContextSnapshotRequest {
+            root: dir.path().to_path_buf(),
+            metadata_only: true,
+            active_entry_id: Some(entry.id.clone()),
+            active_note: None,
+            pinned_segments: vec![
+                AssistantPinnedSegmentRef {
+                    entry_id: entry.id.clone(),
+                    segment_uid: fig_uid.clone(),
+                },
+                AssistantPinnedSegmentRef {
+                    entry_id: entry.id.clone(),
+                    segment_uid: cap_uid.clone(),
+                },
+            ],
+            document_char_budget: None,
+            note_char_budget: None,
+        })
+        .expect("snapshot");
+
+        assert!(response.metadata_only);
+        assert_eq!(response.pinned_segments.len(), 2);
+        assert_eq!(response.pinned_segments[0].segment_type, Some(SegmentType::Figure));
+        assert!(response.pinned_segments[0].has_image);
+        assert_eq!(
+            response.pinned_segments[0].image_id.as_deref(),
+            Some(format!("seg:{}:{}", entry.id, fig_uid).as_str())
+        );
+        assert!(response.pinned_segments[0].text.is_empty());
+
+        assert_eq!(response.pinned_segments[1].segment_type, Some(SegmentType::Figure));
+        assert!(response.pinned_segments[1].has_image);
+        assert_eq!(
+            response.pinned_segments[1].visual_segment_uid.as_ref(),
+            Some(&fig_uid)
+        );
+        assert_eq!(
+            response.pinned_segments[1].image_id.as_deref(),
+            Some(format!("seg:{}:{}", entry.id, cap_uid).as_str())
         );
     }
 }

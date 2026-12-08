@@ -313,10 +313,30 @@ export function SettingsPanel({
     save: value => updateTranslationAutomationSettings(value.auto_translate_pdf, value.segment_types),
     onSaved: setSavedTranslationAutomation
   });
-  const taskAssignments = useMemo(() => ({ assistant: draftAssistantProfileId, translation: draftTranslationProfileId }), [draftAssistantProfileId, draftTranslationProfileId]);
-  const savedTaskAssignments = useMemo(() => ({ assistant: settings.assistant_profile_id, translation: settings.translation_profile_id }), [settings.assistant_profile_id, settings.translation_profile_id]);
+  const taskAssignments = useMemo(
+    () => ({
+      assistant: draftAssistantProfileId,
+      translation: draftTranslationProfileId
+    }),
+    [draftAssistantProfileId, draftTranslationProfileId]
+  );
+  const savedTaskAssignments = useMemo(
+    () => ({
+      assistant: settings.assistant_profile_id,
+      translation: settings.translation_profile_id
+    }),
+    [settings.assistant_profile_id, settings.translation_profile_id]
+  );
   const taskSave = useSettingsAutosave({
-    recovery: { id: 'task-models', label: '任务模型分配', targetId: 'models-assistant', restore: value => { setDraftAssistantProfileId(value.assistant); setDraftTranslationProfileId(value.translation); } },
+    recovery: {
+      id: 'task-models',
+      label: '任务模型分配',
+      targetId: 'models-assistant',
+      restore: value => {
+        setDraftAssistantProfileId(value.assistant);
+        setDraftTranslationProfileId(value.translation);
+      }
+    },
     closeScope: 'settings',
     value: taskAssignments, savedValue: savedTaskAssignments, equal: equalJson, enabled: modelsReady && !busy,
     save: async value => {
@@ -324,9 +344,13 @@ export function SettingsPanel({
       if (value.translation && value.translation !== savedTaskAssignments.translation) await setTaskLlmProfile('translation', value.translation);
     },
     onSaved: value => {
-      const next = { ...settings, assistant_profile_id: value.assistant, translation_profile_id: value.translation,
+      const next = {
+        ...settings,
+        assistant_profile_id: value.assistant,
+        translation_profile_id: value.translation,
         assistant_profile: settings.profiles.find(profile => profile.id === value.assistant) ?? null,
-        translation_profile: settings.profiles.find(profile => profile.id === value.translation) ?? null };
+        translation_profile: settings.profiles.find(profile => profile.id === value.translation) ?? null
+      };
       setSettings(next);
       onSettingsChanged?.(next);
     }

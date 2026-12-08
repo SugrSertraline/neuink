@@ -10,6 +10,13 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
     let handler: Box<dyn Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
             commands::cloud_account::cloud_account,
+            commands::agent_images::ingest_agent_image_bytes,
+            commands::agent_images::ingest_agent_image_path,
+            commands::agent_images::read_agent_image_preview,
+            commands::agent_images::read_agent_image_original,
+            commands::agent_images::read_agent_image_view,
+            commands::agent_images::update_agent_image_summary,
+            commands::agent_images::get_agent_images_meta,
             commands::field_definitions::field_definitions,
             commands::zotero::zotero,
             commands::mineru::mineru,
