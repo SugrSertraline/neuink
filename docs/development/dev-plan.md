@@ -1,5 +1,18 @@
 # Neuink 开发计划
 
+## 2026-12-09：HD-SoftOR 自适应多模态融合接入 beta
+
+- 授权：用户确认本次 `HD-SoftOR` 改造为确定更新，直接合入 `upstream/beta` 进入稳定性测试（不代表 `main` 或发行体验验收）。基线来源 `efe5a32`（`upstream/beta`），研发分支 `feat/hd-softor-fusion`（同步推送 `origin/feat/hd-softor-fusion`）。未关联的本地历史 stash 与 `D:\neuink-visual-sidecar` 未提交实验代码不纳入本次提交。
+- 保留功能与核心修改：
+  - `crates/neuink-search/src/hd_softor.rs`：实现 P1（概率启发式 logit + 总体 Z-score + Blom 短表缩放 `K=25`）、P2（无标签历史可靠性跟踪器 `OnlineHybridTracker`，支持 `Safe`/`Base`、`ema_alpha=0.03`、`ema_window=100` 与 R24 先验正计数 Poisson 2-sigma 门控 `PoissonD2`/`Off`）、P3（floor-relative Softplus / ReLU-Z / LinearFloor 证据融合与可选协同项 `alpha`）。
+  - `crates/neuink-search/src/unified_retrieval.rs` 与 `visual_evidence.rs`：新增 `VisualFusionPolicy::HdSoftor`（`run_unified_with_tracker`、`entry_scores_from`、`parent_entry_scores`），任一通道为空或未就绪时退回文本序且不更新历史；多文档范围动态权重同步透传至篇内 Condition C 视觉融合。
+  - `crates/neuink-config/src/lib.rs`、`crates/neuink-workspace/src/layout.rs` 与 `crates/neuink-ipc/src/commands/search/{hd_softor_store.rs,unified.rs,visual.rs}`：新增 `HdSoftorSettings` 校验、`.neuink-cache/search/hd-softor-tracker.json` 原子持久化缓存与 `reset_hd_softor_tracker` 命令，并在视觉模型身份变更时自动重置历史跟踪器。
+  - `apps/desktop`：同步 `workspaceApi.ts` 类型与 `resetHdSoftorTracker`；在 `VisualSettingsSection.tsx` 提供「融合策略」切换与「重置自适应历史」入口。
+- 行为与入口变化：默认 `VisualFusionMode` 设为 `HdSoftor`（`Safe + Softplus + PoissonD2 + ema_alpha=0.03, ema_window=100`）；已有设置中显式保存的 `append_gated` / `weighted` 保持兼容。
+- 数据兼容：不迁移或删除论文、笔记、研究卡片、构思数据与会话文件；`.neuink-cache/search/hd-softor-tracker.json` 为可重建缓存，损坏或模型变更时自动重置。
+- 验证结果：`neuink-config` 28 项（lib 26 + `zotero_settings` 2）、`neuink-search` 245 项、`neuink-workspace` 327 项（另有 6 项外部环境忽略）、`neuink-ipc commands::search` 97 项全部通过；`apps/desktop` `tsc --noEmit` 通过，`VisualSettingsSection.test.tsx` 与 `unifiedRetrieval.test.ts` 共 2 文件 / 15 项通过。
+- 已知限制：本地未运行 `npm run desktop:build`、`test:packaging`、原生 Tauri 视觉验收及真实 Qwen 视觉服务端到端联调（全量 `neuink-ipc --lib` 中另有 14 项 `translation`/`pdf_parse_queue` 本地回环测试因本机系统代理返回 HTTP 502，与本次改动无关）；完整分支校验由 `upstream/beta` CI（`.github/workflows/branch-validation.yml`）执行。
+
 ## 2026-11-26：用户确认 PR #17/#18 功能候选晋级 beta
 
 - 授权：向用户说明两个 PR 的功能及旧格式会话限制后，用户明确要求“把最新的更新合并到beta”，确认本次保留该功能范围并进入 beta 稳定性测试，不代表 main 或发行体验验收。

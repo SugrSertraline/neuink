@@ -7,11 +7,14 @@ import {
   installVisualRuntime,
   listRecommendedVisualModels,
   prepareVisualSearchIndex,
+  resetHdSoftorTracker,
   saveVisualEmbeddingSettings,
   startVisualService,
+  type HdSoftorSettings,
   type RecommendedVisualModel,
   type VisualEmbeddingProviderKind,
   type VisualEmbeddingSettingsState,
+  type VisualFusionSettings,
   type VisualRuntimeState,
   type VisualServiceStatus
 } from '@/shared/ipc/workspaceApi';
@@ -25,14 +28,54 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ value: VisualEmbeddingProviderKind; labe
   { value: 'qwen_api', label: '远程 API（https）' }
 ];
 
+type FusionChoice = 'hd_softor_safe' | 'hd_softor_base' | 'append_gated' | 'weighted';
+
+const FUSION_OPTIONS: ReadonlyArray<{ value: FusionChoice; label: string }> = [
+  { value: 'hd_softor_safe', label: '自适应融合 HD-SoftOR (Safe)' },
+  { value: 'hd_softor_base', label: '自适应融合 HD-SoftOR (Base)' },
+  { value: 'append_gated', label: '门控追加' },
+  { value: 'weighted', label: '固定加权 RRF' }
+];
+
+const DEFAULT_HD_SOFTOR: HdSoftorSettings = {
+  variant: 'safe',
+  candidate_gate: 'poisson_d2',
+  score_map: 'softplus',
+  alpha: 0,
+  ema_alpha: 0.03,
+  ema_window: 100
+};
+
+function withHd(fusion: VisualFusionSettings): HdSoftorSettings {
+  return { ...DEFAULT_HD_SOFTOR, ...(fusion.hd_softor ?? {}) };
+}
+
+function choiceFrom(fusion: VisualFusionSettings): FusionChoice {
+  if (fusion.mode === 'weighted') return 'weighted';
+  if (fusion.mode === 'append_gated') return 'append_gated';
+  return withHd(fusion).variant === 'base' ? 'hd_softor_base' : 'hd_softor_safe';
+}
+
+function applyChoice(fusion: VisualFusionSettings, choice: FusionChoice): VisualFusionSettings {
+  const hdSoftor = withHd(fusion);
+  if (choice === 'weighted') return { ...fusion, mode: 'weighted', hd_softor: hdSoftor };
+  if (choice === 'append_gated') return { ...fusion, mode: 'append_gated', hd_softor: hdSoftor };
+  return {
+    ...fusion,
+    mode: 'hd_softor',
+    hd_softor: { ...hdSoftor, variant: choice === 'hd_softor_base' ? 'base' : 'safe' }
+  };
+}
+
 /**
  * Unified Visual Encoding Service section: connection settings, local model/runtime
- * installation & service startup, and visual index preparation.
- * Internal fusion/gating/timeout/startup engineering settings stay untouched and hidden.
+ * installation, visual index preparation, and the fusion strategy.
+ * Weights, timeout, gate and startup stay hidden.
  */
 export function VisualSettingsSection({ active, root }: { active: boolean; root: string }) {
   const [saved, setSaved] = useState<VisualEmbeddingSettingsState | null>(null);
   const [provider, setProvider] = useState<VisualEmbeddingProviderKind>('qwen_local');
+  const [fusionChoice, setFusionChoice] = useState<FusionChoice>('hd_softor_safe');
   const [endpoint, setEndpoint] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [visualModels, setVisualModels] = useState<RecommendedVisualModel[]>([]);
@@ -44,6 +87,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<string | null>(null);
 
@@ -58,6 +102,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
     );
     setSaved(settings);
     setProvider(settings.provider === 'qwen_api' ? 'qwen_api' : 'qwen_local');
+    setFusionChoice(choiceFrom(settings.fusion));
     setEndpoint(settings.endpoint ?? '');
     setApiKey('');
     setVisualModels(models);
@@ -88,11 +133,12 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         // Preserve untouched engineering settings on save.
         timeout_ms: saved.timeout_ms,
         startup: saved.startup ?? 'on_demand',
-        fusion: saved.fusion,
+        fusion: applyChoice(saved.fusion, fusionChoice),
         ...(apiKey ? { api_key: apiKey } : {})
       });
       setSaved(result);
       setProvider(result.provider === 'qwen_api' ? 'qwen_api' : 'qwen_local');
+      setFusionChoice(choiceFrom(result.fusion));
       setEndpoint(result.endpoint ?? '');
       setApiKey('');
       setNotice('视觉编码服务设置已保存。');
@@ -100,6 +146,21 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
       setError(cause instanceof Error ? cause.message : String(cause) || '未能保存视觉编码设置。');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resetHistory = async () => {
+    if (!root) return;
+    setResetting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await resetHdSoftorTracker(root);
+      setNotice('已重置自适应历史。');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause) || '未能重置自适应历史。');
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -205,6 +266,15 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         options={PROVIDER_OPTIONS}
         onValueChange={(value) => setProvider(value as VisualEmbeddingProviderKind)}
       />
+      <SettingSelect
+        id="tools-visual-fusion"
+        label="融合策略"
+        description="按资料库里未标注的检索历史调整文本与视觉通道的权重。"
+        disabled={!saved || busy}
+        value={fusionChoice}
+        options={FUSION_OPTIONS}
+        onValueChange={(value) => setFusionChoice(value as FusionChoice)}
+      />
       <SettingRow
         id="tools-visual-endpoint"
         label="服务地址"
@@ -242,6 +312,14 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         </Button>
         <Button size="sm" variant="outline" disabled={preparing || !root} onClick={() => void prepare()}>
           {preparing ? '正在编码…' : '准备视觉索引'}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!root || busy || resetting}
+          onClick={() => void resetHistory()}
+        >
+          {resetting ? '正在重置…' : '重置自适应历史'}
         </Button>
       </div>
 

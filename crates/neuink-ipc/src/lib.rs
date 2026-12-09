@@ -205,6 +205,7 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
             commands::search::search_unified,
             commands::search::search_unified_batch,
             commands::search::prepare_visual_search_index,
+            commands::search::reset_hd_softor_tracker,
             commands::search::get_visual_index_status,
             commands::search::get_visual_embedding_settings,
             commands::search::save_visual_embedding_settings,

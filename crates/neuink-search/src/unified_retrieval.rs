@@ -114,6 +114,9 @@ pub enum VisualFusionPolicy {
     /// Text order is preserved; visual entries are appended only when the gate reports a
     /// thin text head. Matches the shape the dual-channel experiment measured.
     AppendGated { gate: AppendGate },
+    /// Online HD-SoftOR. Weights come from unlabeled channel history. An empty
+    /// channel keeps the text order and does not touch that history.
+    HdSoftor(neuink_config::HdSoftorSettings),
 }
 
 /// Gold-free append gate. Both bounds are observable from the text result alone.
@@ -207,6 +210,9 @@ pub struct RoutingStage {
     /// Collapsed page/asset visual scores from the routing pass, retained for
     /// zero-extra-cost within-paper visual evidence fusion.
     pub visual_parents: Vec<ParentScore>,
+    /// HD-SoftOR channel weights `(text, visual)` read before this query's update.
+    /// `None` for static fusion and when either channel returned nothing.
+    pub hd_softor_weights: Option<(f32, f32)>,
 }
 
 /// `SearchResults` has no `PartialEq`, so these outputs compare by fields in tests.
@@ -233,6 +239,19 @@ pub fn run_unified(
     visual: &mut dyn VisualRecall,
     plan: &UnifiedPlan,
     request: &UnifiedRequest,
+) -> SearchResult<UnifiedOutput> {
+    run_unified_with_tracker(text, visual, plan, request, None)
+}
+
+/// Same pipeline as [`run_unified`]. `tracker` is updated only after both
+/// channels produced scores. `None` still fuses, using a fresh prior that is
+/// not written anywhere.
+pub fn run_unified_with_tracker(
+    text: &mut dyn TextRecall,
+    visual: &mut dyn VisualRecall,
+    plan: &UnifiedPlan,
+    request: &UnifiedRequest,
+    mut tracker: Option<&mut crate::hd_softor::OnlineHybridTracker>,
 ) -> SearchResult<UnifiedOutput> {
     let question = request.question.trim().to_string();
     if question.is_empty() {
@@ -270,6 +289,7 @@ pub fn run_unified(
 
     let (visual_order, visual_parents) =
         visual_vote(visual, routing_text, request, plan, &mut degradations)?;
+    let mut hd_softor_weights = None;
     let (mut routed, visual_gate_open) = match plan.visual_fusion {
         VisualFusionPolicy::Weighted { visual_weight } => (
             fuse_entry_orders(
@@ -293,6 +313,36 @@ pub fn run_unified(
                 text_order.clone()
             };
             (combined, Some(gate_open))
+        }
+        VisualFusionPolicy::HdSoftor(config) => {
+            let text_scores = entry_scores_from(&text_hits);
+            let visual_scores =
+                parent_entry_scores(&visual_parents, plan.limits.head_units.max(1));
+            if text_scores.is_empty() || visual_scores.is_empty() {
+                (text_order.clone(), None)
+            } else {
+                let fusion = if let Some(tracker) = tracker.as_mut() {
+                    crate::hd_softor::score_and_update(
+                        *tracker,
+                        &config,
+                        &text_scores,
+                        &visual_scores,
+                    )
+                } else {
+                    let mut scratch = crate::hd_softor::OnlineHybridTracker::default();
+                    crate::hd_softor::score_and_update(
+                        &mut scratch,
+                        &config,
+                        &text_scores,
+                        &visual_scores,
+                    )
+                };
+                hd_softor_weights = fusion.weights;
+                (
+                    fusion.ranked.into_iter().map(|(uid, _)| uid).collect(),
+                    None,
+                )
+            }
         }
     };
     // A channel that ignores the frozen scope must not smuggle documents in.
@@ -324,6 +374,7 @@ pub fn run_unified(
         visual_entries: visual_order.len(),
         visual_gate_open,
         visual_parents,
+        hd_softor_weights,
     };
     if head.documents.is_empty() {
         push_unique(&mut degradations, Degradation::NoDocuments);
@@ -491,7 +542,11 @@ fn visual_vote(
 /// (`1.0 / 0.45 / 0.25` divided by `60 + rank + 1`), breaking ties by first rank
 /// and then `entry_id`. Single-hit documents keep their exact rank order, while
 /// documents with multiple strong hits are promoted above single-hit noise.
-fn entry_order_from(hits: &[crate::SearchHit]) -> Vec<String> {
+/// Document scores for HD-SoftOR. Each tuple is `(entry_id, entry_id, score)`.
+///
+/// The score is the same top-3 decay used by [`entry_order_from`]: weights
+/// `1 / 0.45 / 0.25` over `60 + rank + 1`. Ties break by first rank, then id.
+pub fn entry_scores_from(hits: &[crate::SearchHit]) -> Vec<(String, String, f32)> {
     let mut scores = std::collections::BTreeMap::<String, (f32, usize, usize)>::new();
     for (rank, hit) in hits.iter().enumerate() {
         let entry = hit.entry_id.to_string();
@@ -506,18 +561,50 @@ fn entry_order_from(hits: &[crate::SearchHit]) -> Vec<String> {
             state.1 += 1;
         }
     }
-    let mut ranked = scores
-        .into_iter()
-        .map(|(entry, (score, _, first_rank))| (entry, score, first_rank))
-        .collect::<Vec<_>>();
+    let mut ranked = scores.into_iter().collect::<Vec<_>>();
     ranked.sort_by(|left, right| {
         right
             .1
-            .total_cmp(&left.1)
-            .then_with(|| left.2.cmp(&right.2))
+            .0
+            .total_cmp(&left.1.0)
+            .then_with(|| left.1.2.cmp(&right.1.2))
             .then_with(|| left.0.cmp(&right.0))
     });
-    ranked.into_iter().map(|(entry, _, _)| entry).collect()
+    ranked
+        .into_iter()
+        .map(|(entry, (score, _, _))| (entry.clone(), entry, score))
+        .collect()
+}
+
+fn entry_order_from(hits: &[crate::SearchHit]) -> Vec<String> {
+    entry_scores_from(hits)
+        .into_iter()
+        .map(|(entry, _, _)| entry)
+        .collect()
+}
+
+/// One score per paper from a parent ranking. Parents are already score-desc,
+/// so the first time an entry appears inside `limit` is its best page or asset.
+/// `uid` and `doc_id` are both the entry id.
+pub fn parent_entry_scores(
+    parents: &[ParentScore],
+    limit: usize,
+) -> Vec<(String, String, f32)> {
+    let mut scores = Vec::new();
+    for parent in parents.iter().take(limit) {
+        if !parent.score.is_finite() {
+            continue;
+        }
+        if scores.iter().any(|(uid, _, _)| uid == &parent.entry_id) {
+            continue;
+        }
+        scores.push((
+            parent.entry_id.clone(),
+            parent.entry_id.clone(),
+            parent.score,
+        ));
+    }
+    scores
 }
 
 /// Token overlap between the question and the best text hit, used by the append gate.
@@ -1221,5 +1308,79 @@ mod tests {
         ];
         let order = entry_order_from(&hits);
         assert_eq!(order, ["multi-strong", "single-noise", "tail-doc"]);
+    }
+
+    #[test]
+    fn hd_softor_fuses_both_channels_then_leaves_the_tracker_when_one_is_empty() {
+        let mut text = ScriptedText::new(&[("a", 3.0), ("b", 1.0)]);
+        let mut visual = ScriptedVisual {
+            status: VisualChannelStatus::Ready,
+            scores: vec![
+                VisualScore {
+                    entry_id: "b".to_string(),
+                    parent_id: "images/b.jpg".to_string(),
+                    region: None,
+                    score: 0.95,
+                    page_idx: None,
+                    segment_type: None,
+                },
+                VisualScore {
+                    entry_id: "a".to_string(),
+                    parent_id: "images/a.jpg".to_string(),
+                    region: None,
+                    score: 0.4,
+                    page_idx: None,
+                    segment_type: None,
+                },
+            ],
+        };
+        let plan = UnifiedPlan {
+            visual_fusion: VisualFusionPolicy::HdSoftor(neuink_config::HdSoftorSettings::default()),
+            ..UnifiedPlan::default()
+        };
+        let mut tracker = crate::hd_softor::OnlineHybridTracker::default();
+        let output = run_unified_with_tracker(
+            &mut text,
+            &mut visual,
+            &plan,
+            &request("chart"),
+            Some(&mut tracker),
+        )
+        .expect("run");
+        let (text_weight, visual_weight) = output.routing.hd_softor_weights.expect("weights");
+        assert!((text_weight - 0.5).abs() < 1e-5);
+        assert!((visual_weight - 0.5).abs() < 1e-5);
+        assert_eq!(output.routing.visual_gate_open, None);
+        assert!(output.routing.documents.contains(&"a".to_string()));
+        assert!(output.routing.documents.contains(&"b".to_string()));
+        assert_eq!(tracker.query_count(), 1);
+        assert_eq!(tracker.multidoc_count(), 1);
+
+        visual.status = VisualChannelStatus::Disabled;
+        let fallback = run_unified_with_tracker(
+            &mut text,
+            &mut visual,
+            &plan,
+            &request("chart"),
+            Some(&mut tracker),
+        )
+        .expect("fallback");
+        assert_eq!(fallback.routing.hd_softor_weights, None);
+        assert_eq!(fallback.routing.documents.first().map(String::as_str), Some("a"));
+        assert_eq!(tracker.query_count(), 1);
+
+        text.ranking.clear();
+        visual.status = VisualChannelStatus::Ready;
+        let visual_only = run_unified_with_tracker(
+            &mut text,
+            &mut visual,
+            &plan,
+            &request("chart"),
+            Some(&mut tracker),
+        )
+        .expect("visual only");
+        assert!(visual_only.routing.documents.is_empty());
+        assert_eq!(visual_only.routing.hd_softor_weights, None);
+        assert_eq!(tracker.query_count(), 1);
     }
 }

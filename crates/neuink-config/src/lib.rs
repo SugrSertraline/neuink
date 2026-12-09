@@ -312,6 +312,78 @@ fn default_gate_max_snippet_overlap() -> usize {
     2
 }
 
+fn default_hd_softor_alpha() -> f32 {
+    0.0
+}
+
+fn default_hd_softor_ema_alpha() -> f32 {
+    0.03
+}
+
+fn default_hd_softor_ema_window() -> usize {
+    100
+}
+
+/// Reliability formula. Safe uses the gap-12 perplexity ratio. Base uses gap-15
+/// with a square-root diversity term. Both then split by squared reliability.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HdSoftorVariant {
+    #[default]
+    Safe,
+    Base,
+}
+
+/// Candidate hub gate. `PoissonD2` is the R24 prior-positive 2-sigma gate.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HdSoftorCandidateGate {
+    #[default]
+    #[serde(rename = "poisson_d2")]
+    PoissonD2,
+    Off,
+}
+
+/// Evidence map applied to debiased z-scores.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HdSoftorScoreMap {
+    #[default]
+    Softplus,
+    #[serde(rename = "relu_z")]
+    ReluZ,
+    #[serde(rename = "linear_floor")]
+    LinearFloor,
+}
+
+/// HD-SoftOR parameters stored with the visual fusion settings.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct HdSoftorSettings {
+    pub variant: HdSoftorVariant,
+    pub candidate_gate: HdSoftorCandidateGate,
+    pub score_map: HdSoftorScoreMap,
+    #[serde(default = "default_hd_softor_alpha")]
+    pub alpha: f32,
+    #[serde(default = "default_hd_softor_ema_alpha")]
+    pub ema_alpha: f32,
+    #[serde(default = "default_hd_softor_ema_window")]
+    pub ema_window: usize,
+}
+
+impl Default for HdSoftorSettings {
+    fn default() -> Self {
+        Self {
+            variant: HdSoftorVariant::Safe,
+            candidate_gate: HdSoftorCandidateGate::PoissonD2,
+            score_map: HdSoftorScoreMap::Softplus,
+            alpha: default_hd_softor_alpha(),
+            ema_alpha: default_hd_softor_ema_alpha(),
+            ema_window: default_hd_softor_ema_window(),
+        }
+    }
+}
+
 /// How the visual sidecar votes enter the document order.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -321,8 +393,10 @@ pub enum VisualFusionMode {
     /// The text order is kept; visual entries are appended only when a gold-free gate
     /// reports that the text head is thin. This is the shape the dual-channel experiment
     /// measured (DocVQA100: 0.36 -> 0.41 at rank 11).
-    #[default]
     AppendGated,
+    /// Online HD-SoftOR. Channel weights adapt from unlabeled history.
+    #[default]
+    HdSoftor,
 }
 
 /// Gold-free gate for `AppendGated`.
@@ -356,16 +430,19 @@ pub struct VisualFusionSettings {
     #[serde(default = "default_fusion_rrf_k")]
     pub rrf_k: f32,
     pub gate: VisualAppendGate,
+    #[serde(default)]
+    pub hd_softor: HdSoftorSettings,
 }
 
 impl Default for VisualFusionSettings {
     fn default() -> Self {
         Self {
-            mode: VisualFusionMode::AppendGated,
+            mode: VisualFusionMode::HdSoftor,
             text_weight: default_fusion_text_weight(),
             visual_weight: default_fusion_visual_weight(),
             rrf_k: default_fusion_rrf_k(),
             gate: VisualAppendGate::default(),
+            hd_softor: HdSoftorSettings::default(),
         }
     }
 }
@@ -395,6 +472,18 @@ impl VisualFusionSettings {
         if self.gate.max_snippet_overlap > 20 {
             return Err("视觉追加门控的词重叠上限必须在 0 到 20 之间".to_string());
         }
+        if !self.hd_softor.alpha.is_finite() || !(0.0..=10.0).contains(&self.hd_softor.alpha) {
+            return Err("HD-SoftOR 协同系数必须在 0 到 10 之间".to_string());
+        }
+        if !self.hd_softor.ema_alpha.is_finite()
+            || !(0.0..=1.0).contains(&self.hd_softor.ema_alpha)
+            || self.hd_softor.ema_alpha <= 0.0
+        {
+            return Err("HD-SoftOR 历史平滑系数必须在 0 到 1 之间且大于 0".to_string());
+        }
+        if !(2..=1000).contains(&self.hd_softor.ema_window) {
+            return Err("HD-SoftOR 历史窗口必须在 2 到 1000 之间".to_string());
+        }
         Ok(())
     }
 }
@@ -415,8 +504,9 @@ pub struct VisualEmbeddingSettings {
     pub api_key: Option<String>,
     #[serde(default = "default_visual_timeout_ms")]
     pub timeout_ms: u64,
-    /// Dual-channel parameters. Defaults reproduce the measured shape: gated append,
-    /// text 1.0 / visual 0.5, RRF k=60.
+    /// Dual-channel parameters. The default mode is HD-SoftOR Safe. Append-gated and
+    /// weighted RRF remain available. Text 1.0 / visual 0.5 and RRF k=60 stay the
+    /// static-mode defaults.
     #[serde(default)]
     pub fusion: VisualFusionSettings,
     /// Startup policy for the local service (ignored by remote transports).
@@ -489,8 +579,48 @@ mod visual_settings_tests {
         assert_eq!(settings.provider.as_str(), "qwen_local");
         assert_eq!(settings.endpoint.as_deref(), Some("http://127.0.0.1:8765"));
         assert_eq!(settings.timeout_ms, 60_000);
-        assert_eq!(settings.fusion.mode, VisualFusionMode::AppendGated);
+        assert_eq!(settings.fusion.mode, VisualFusionMode::HdSoftor);
+        assert_eq!(settings.fusion.hd_softor.variant, super::HdSoftorVariant::Safe);
+        assert_eq!(
+            settings.fusion.hd_softor.candidate_gate,
+            super::HdSoftorCandidateGate::PoissonD2
+        );
+        assert!((settings.fusion.hd_softor.ema_alpha - 0.03).abs() < 1e-6);
+        assert_eq!(settings.fusion.hd_softor.ema_window, 100);
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn old_fusion_json_keeps_append_gated_and_fills_hd_softor_defaults() {
+        let parsed: VisualFusionSettings = serde_json::from_str(
+            r#"{"mode":"append_gated","text_weight":1.0,"visual_weight":0.5,"rrf_k":60.0,"gate":{"min_head_entries":3,"max_snippet_overlap":2}}"#,
+        )
+        .expect("legacy fusion json");
+        assert_eq!(parsed.mode, VisualFusionMode::AppendGated);
+        assert_eq!(parsed.hd_softor, super::HdSoftorSettings::default());
+        let fresh: VisualFusionSettings = serde_json::from_str("{}").expect("empty fusion json");
+        assert_eq!(fresh.mode, VisualFusionMode::HdSoftor);
+        let stored = serde_json::to_string(&super::HdSoftorSettings::default()).expect("encode");
+        assert!(stored.contains("\"variant\":\"safe\""));
+        assert!(stored.contains("\"candidate_gate\":\"poisson_d2\""));
+        assert!(stored.contains("\"score_map\":\"softplus\""));
+    }
+
+    #[test]
+    fn hd_softor_bounds_reject_a_frozen_or_oversized_history() {
+        let mut fusion = VisualFusionSettings::default();
+        fusion.hd_softor.alpha = -0.01;
+        assert!(fusion.validate().is_err());
+        fusion.hd_softor.alpha = 0.0;
+        fusion.hd_softor.ema_alpha = 0.0;
+        assert!(fusion.validate().is_err());
+        fusion.hd_softor.ema_alpha = 1.0;
+        fusion.hd_softor.ema_window = 1;
+        assert!(fusion.validate().is_err());
+        fusion.hd_softor.ema_window = 1001;
+        assert!(fusion.validate().is_err());
+        fusion.hd_softor.ema_window = 1000;
+        assert!(fusion.validate().is_ok());
     }
 
     #[test]

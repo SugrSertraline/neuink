@@ -10,6 +10,7 @@ import {
   installVisualRuntime,
   listRecommendedVisualModels,
   prepareVisualSearchIndex,
+  resetHdSoftorTracker,
   saveVisualEmbeddingSettings,
   startVisualService
 } from '@/shared/ipc/workspaceApi';
@@ -23,8 +24,18 @@ vi.mock('@/shared/ipc/workspaceApi', () => ({
   getVisualServiceStatus: vi.fn(),
   installVisualRuntime: vi.fn(),
   downloadVisualWeights: vi.fn(),
-  startVisualService: vi.fn()
+  startVisualService: vi.fn(),
+  resetHdSoftorTracker: vi.fn()
 }));
+
+const hdSoftor = {
+  variant: 'safe' as const,
+  candidate_gate: 'poisson_d2' as const,
+  score_map: 'softplus' as const,
+  alpha: 0,
+  ema_alpha: 0.03,
+  ema_window: 100
+};
 
 const base = {
   provider: 'qwen_local' as const,
@@ -36,7 +47,8 @@ const base = {
     text_weight: 1,
     visual_weight: 0.5,
     rrf_k: 60,
-    gate: { min_head_entries: 3, max_snippet_overlap: 2 }
+    gate: { min_head_entries: 3, max_snippet_overlap: 2 },
+    hd_softor: hdSoftor
   },
   startup: 'on_demand' as const
 };
@@ -57,7 +69,9 @@ const qwenModel = {
 afterEach(cleanup);
 
 beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.mocked(getVisualEmbeddingSettings).mockReset();
+  vi.mocked(resetHdSoftorTracker).mockReset();
   vi.mocked(saveVisualEmbeddingSettings).mockReset();
   vi.mocked(prepareVisualSearchIndex).mockReset();
   vi.mocked(listRecommendedVisualModels).mockReset();
@@ -216,5 +230,49 @@ describe('VisualSettingsSection', () => {
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('必须使用 https://')
     );
+  });
+
+  it('saves a weighted fusion choice and resets adaptive history', async () => {
+    vi.mocked(getVisualEmbeddingSettings).mockResolvedValue(base);
+    vi.mocked(saveVisualEmbeddingSettings).mockResolvedValue({
+      ...base,
+      fusion: { ...base.fusion, mode: 'weighted' }
+    });
+    let release: () => void = () => {};
+    vi.mocked(resetHdSoftorTracker).mockImplementation(
+      () => new Promise((resolve) => {
+        release = () => resolve();
+      })
+    );
+    render(<VisualSettingsSection active root="/lib" />);
+    const strategy = await screen.findByRole('combobox', { name: '融合策略' });
+    fireEvent.keyDown(strategy, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: '固定加权 RRF' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存视觉设置' }));
+    await waitFor(() => expect(saveVisualEmbeddingSettings).toHaveBeenCalled());
+    const sent = vi.mocked(saveVisualEmbeddingSettings).mock.calls[0][0];
+    expect(sent.fusion.mode).toBe('weighted');
+    expect(sent.fusion.hd_softor).toEqual(hdSoftor);
+    expect(sent.fusion.visual_weight).toBe(0.5);
+    expect(sent.timeout_ms).toBe(60000);
+
+    fireEvent.click(screen.getByRole('button', { name: '重置自适应历史' }));
+    expect(screen.getByRole('button', { name: '正在重置…' })).toBeTruthy();
+    release();
+    await waitFor(() => expect(resetHdSoftorTracker).toHaveBeenCalledWith('/lib'));
+    await waitFor(() => expect(screen.getByTestId('visual-notice').textContent).toContain('已重置自适应历史'));
+  });
+
+  it('shows a reset failure and stays disabled without a library', async () => {
+    vi.mocked(getVisualEmbeddingSettings).mockResolvedValue(base);
+    vi.mocked(resetHdSoftorTracker).mockRejectedValue(new Error('磁盘已满'));
+    const { unmount } = render(<VisualSettingsSection active root="" />);
+    const disabled = await screen.findByRole('button', { name: '重置自适应历史' });
+    expect(disabled.hasAttribute('disabled')).toBe(true);
+    unmount();
+
+    render(<VisualSettingsSection active root="/lib" />);
+    fireEvent.click(await screen.findByRole('button', { name: '重置自适应历史' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('磁盘已满'));
   });
 });

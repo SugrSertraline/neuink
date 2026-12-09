@@ -1392,6 +1392,8 @@ export type UnifiedSearchResponse = {
   carriers: UnifiedCarrierWire[];
   tasks: UnifiedSearchTaskWire[];
   degradations: string[];
+  /** HD-SoftOR weights `[text, visual]`. Absent when fusion did not run. */
+  hd_softor_weights?: [number, number] | null;
 };
 
 export function searchUnified(
@@ -1414,7 +1416,20 @@ export function searchUnifiedBatch(
 }
 
 /** How visual votes enter the document order. */
-export type VisualFusionMode = 'weighted' | 'append_gated';
+export type VisualFusionMode = 'weighted' | 'append_gated' | 'hd_softor';
+
+export type HdSoftorVariant = 'safe' | 'base';
+export type HdSoftorCandidateGate = 'poisson_d2' | 'off';
+export type HdSoftorScoreMap = 'softplus' | 'relu_z' | 'linear_floor';
+
+export type HdSoftorSettings = {
+  variant: HdSoftorVariant;
+  candidate_gate: HdSoftorCandidateGate;
+  score_map: HdSoftorScoreMap;
+  alpha: number;
+  ema_alpha: number;
+  ema_window: number;
+};
 
 /** Gold-free gate for `append_gated`: thin text head, or weak question/hit overlap. */
 export type VisualAppendGate = {
@@ -1428,7 +1443,12 @@ export type VisualFusionSettings = {
   visual_weight: number;
   rrf_k: number;
   gate: VisualAppendGate;
+  hd_softor: HdSoftorSettings;
 };
+
+export function resetHdSoftorTracker(root: string): Promise<void> {
+  return invoke('reset_hd_softor_tracker', { root });
+}
 
 /** The visual channel runs Qwen3-VL-Embedding-2B, locally or behind an API. */
 export type VisualEmbeddingProviderKind = 'qwen_local' | 'qwen_api';

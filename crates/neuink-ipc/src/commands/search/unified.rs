@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use neuink_domain::EntryId;
 use neuink_search::{
-    finalize_candidates, recall_candidates, run_unified, Degradation, HybridPolicy, SearchError,
+    finalize_candidates, recall_candidates, run_unified, run_unified_with_tracker, Degradation,
+    HybridPolicy, SearchError,
     SearchMode, SearchQuery, SearchResults, SearchScope, UnifiedLimits, UnifiedPlan,
     UnifiedRequest,
 };
@@ -130,6 +131,10 @@ pub struct UnifiedSearchResponse {
     pub carriers: Vec<CarrierOutput>,
     pub tasks: Vec<UnifiedTaskOutput>,
     pub degradations: Vec<&'static str>,
+    /// HD-SoftOR weights `[text, visual]` for this query. Omitted when fusion
+    /// did not read a tracker, or when either channel was empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hd_softor_weights: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Serialize)]
@@ -323,6 +328,9 @@ pub(super) fn run_unified_search_with_prepared(
                     },
                 }
             }
+            neuink_config::VisualFusionMode::HdSoftor => {
+                neuink_search::VisualFusionPolicy::HdSoftor(fusion.hd_softor)
+            }
         },
         ..UnifiedPlan::default()
     };
@@ -345,23 +353,27 @@ pub(super) fn run_unified_search_with_prepared(
             }
         }
     }
-    let output = run_unified(
-        &mut text,
-        visual,
-        &plan,
-        &UnifiedRequest {
-            question: question.clone(),
-            routing_question: request.routing_question,
-            english_question: request.english_query,
-            sub_questions: evidence_sub_questions,
-            mandated_entries,
-            allowed_entries,
-            in_scope_documents: prepared.document_count,
-            template,
-        },
-    )
-    .map_err(|error| error.to_string())?;
+    let unified_request = UnifiedRequest {
+        question: question.clone(),
+        routing_question: request.routing_question,
+        english_question: request.english_query,
+        sub_questions: evidence_sub_questions,
+        mandated_entries,
+        allowed_entries,
+        in_scope_documents: prepared.document_count,
+        template,
+    };
+    let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
+        let identity = visual.model_identity().map(str::to_string);
+        super::hd_softor_store::with_tracker(&request.root, identity.as_deref(), |tracker| {
+            run_unified_with_tracker(&mut text, visual, &plan, &unified_request, Some(tracker))
+        })?
+        .map_err(|error| error.to_string())?
+    } else {
+        run_unified(&mut text, visual, &plan, &unified_request).map_err(|error| error.to_string())?
+    };
 
+    let hd_softor_weights = output.routing.hd_softor_weights;
     let routed_documents = output.routing.documents;
     let visual_parents = output.routing.visual_parents;
     let binding_for_visual = output.binding.clone();
@@ -372,6 +384,9 @@ pub(super) fn run_unified_search_with_prepared(
         max_snippet_overlap: fusion.gate.max_snippet_overlap,
         head_window: 10,
         ce_confidence: None,
+        hd_softor_weights,
+        hd_softor: matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor)
+            .then_some(fusion.hd_softor),
     };
 
     let rerank_active =
@@ -401,6 +416,9 @@ pub(super) fn run_unified_search_with_prepared(
         visual_entries: output.routing.visual_entries,
         visual_status,
         visual_gate_open: output.routing.visual_gate_open,
+        hd_softor_weights: hd_softor_weights.map(|(text_weight, visual_weight)| {
+            [text_weight, visual_weight]
+        }),
         carriers: output
             .binding
             .carriers
@@ -961,6 +979,32 @@ mod tests {
         let (out, outcome) = rerank_task_results(results, "q", &settings, None, None, None, 0);
         assert_eq!(outcome.used, "off");
         assert_eq!(out.total_hit_count, 0);
+    }
+
+    #[test]
+    fn response_omits_hd_softor_weights_until_they_exist() {
+        let response = UnifiedSearchResponse {
+            question: "q".to_string(),
+            routed_documents: Vec::new(),
+            routing_skip: None,
+            truncated: false,
+            text_entries: 0,
+            visual_entries: 0,
+            visual_status: "disabled",
+            visual_gate_open: None,
+            carriers: Vec::new(),
+            tasks: Vec::new(),
+            degradations: Vec::new(),
+            hd_softor_weights: None,
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert!(json.get("hd_softor_weights").is_none());
+        let present = UnifiedSearchResponse {
+            hd_softor_weights: Some([0.75, 0.25]),
+            ..response
+        };
+        let json = serde_json::to_value(&present).unwrap();
+        assert_eq!(json["hd_softor_weights"], serde_json::json!([0.75, 0.25]));
     }
 }
 

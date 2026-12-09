@@ -25,6 +25,7 @@ use tauri::Manager;
 use super::embedding_resources::{embedding_model_dir, rerank_model_dir};
 
 pub mod unified;
+pub mod hd_softor_store;
 pub mod rerank_stage;
 mod multivector_stage;
 pub mod visual;
@@ -3425,6 +3426,13 @@ pub fn save_visual_embedding_settings<R: tauri::Runtime>(
     crate::storage::write_settings(&app, &saved)?;
     visual::invalidate_provider_cache();
     Ok(VisualEmbeddingSettingsState::from_settings(&saved.visual))
+}
+
+/// Clears the workspace HD-SoftOR reliability history. The next fused query starts
+/// again from equal channel weights.
+#[tauri::command]
+pub fn reset_hd_softor_tracker(root: PathBuf) -> Result<(), String> {
+    hd_softor_store::reset(&root)
 }
 
 /// Composed retrieval in one call: document routing, named-carrier binding, the visual
