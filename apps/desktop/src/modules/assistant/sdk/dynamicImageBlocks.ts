@@ -7,9 +7,11 @@ import {
 import type {
   AssistantContextSnapshot,
   ConversationMessage,
-  LlmApiProtocol
+  LlmApiProtocol,
+  ScopeSnapshot
 } from '@/shared/ipc/assistantApi';
 import type { AssistantImageAttachment } from '@/shared/types/assistant';
+import { estimateImagePartTokens } from './contextUsage';
 
 export const SEGMENT_IMAGE_PREFIX = 'seg:';
 
@@ -17,12 +19,30 @@ export function formatSegmentImageId(entryId: string, segmentUid: string): strin
   return `${SEGMENT_IMAGE_PREFIX}${entryId}:${segmentUid}`;
 }
 
-export function isSegmentImageId(imageId: string): boolean {
+export function parseSegmentImageId(
+  imageId: string
+): { entryId: string; segmentUid: string } | null {
   const trimmed = imageId.trim();
-  if (!trimmed.startsWith(SEGMENT_IMAGE_PREFIX)) return false;
+  if (!trimmed.startsWith(SEGMENT_IMAGE_PREFIX)) return null;
   const rest = trimmed.slice(SEGMENT_IMAGE_PREFIX.length);
   const sep = rest.indexOf(':');
-  return sep > 0 && sep < rest.length - 1;
+  if (sep <= 0 || sep >= rest.length - 1) return null;
+  const entryId = rest.slice(0, sep).trim();
+  const segmentUid = rest.slice(sep + 1).trim();
+  if (
+    !entryId ||
+    !segmentUid ||
+    entryId.includes('/') ||
+    entryId.includes('\\') ||
+    entryId.includes('..')
+  ) {
+    return null;
+  }
+  return { entryId, segmentUid };
+}
+
+export function isSegmentImageId(imageId: string): boolean {
+  return parseSegmentImageId(imageId) !== null;
 }
 
 /** Maximum attached images in a single turn sent as uncompressed originals on Turn 1. */
@@ -150,60 +170,17 @@ export function extractAttachedImagesFromMessage(message: ModelMessage): Attache
   });
 }
 
+/** Collects uploaded conversation image IDs from message history and current turn attachments. */
 export function extractConversationImageIds(
   history: readonly ConversationMessage[],
-  currentImages?: readonly AssistantImageAttachment[],
-  contextSnapshot?: AssistantContextSnapshot | null
+  currentImages?: readonly AssistantImageAttachment[]
 ): Set<string> {
   const ids = new Set<string>();
-  const addSegmentWorkspaceIds = (messages: readonly ModelMessage[] | undefined) => {
-    for (const msg of messages ?? []) {
-      if (msg.role !== 'user' || typeof msg.content !== 'string') continue;
-      if (msg.providerOptions?.neuink?.context !== 'workspace_context') continue;
-      const start = '<workspace_context>\n';
-      const end = '\n</workspace_context>';
-      if (!msg.content.startsWith(start) || !msg.content.endsWith(end)) continue;
-      try {
-        const parsed = JSON.parse(msg.content.slice(start.length, -end.length)) as {
-          pinned_segments?: Array<{ image_id?: unknown }>;
-        };
-        for (const pinned of parsed.pinned_segments ?? []) {
-          if (typeof pinned?.image_id === 'string' && isSegmentImageId(pinned.image_id)) {
-            ids.add(pinned.image_id);
-          }
-        }
-      } catch {
-        // Ignore malformed historical workspace blocks.
-      }
-    }
-  };
-
   for (const message of history) {
     for (const part of message.parts ?? []) {
       if (part.type === 'images') {
         for (const image of part.images) {
           if (image?.imageId) ids.add(image.imageId);
-        }
-      } else if (part.type === 'context-snapshot') {
-        for (const item of part.items) {
-          if (
-            item.kind === 'segment' &&
-            item.entryId &&
-            item.segmentUid &&
-            (item.segmentType === 'figure' ||
-              item.segmentType === 'table' ||
-              item.segmentType === 'math')
-          ) {
-            ids.add(formatSegmentImageId(item.entryId, item.segmentUid));
-          }
-        }
-      } else if (part.type === 'model-transcript') {
-        addSegmentWorkspaceIds(part.transcript.inputMessages);
-        addSegmentWorkspaceIds(part.transcript.messages);
-      } else if (part.type === 'tool-call' && part.toolName === 'read_image') {
-        const args = part.args as { image_id?: unknown } | undefined;
-        if (typeof args?.image_id === 'string' && isSegmentImageId(args.image_id)) {
-          ids.add(args.image_id);
         }
       }
     }
@@ -211,12 +188,94 @@ export function extractConversationImageIds(
   for (const image of currentImages ?? []) {
     if (image?.imageId) ids.add(image.imageId);
   }
-  for (const pinned of contextSnapshot?.pinned_segments ?? []) {
-    if (pinned.has_image && pinned.image_id && isSegmentImageId(pinned.image_id)) {
-      ids.add(pinned.image_id);
+  return ids;
+}
+
+/**
+ * Collects authorized paper entry IDs whose parsed segments may be inspected via `read_image`.
+ * Combines the frozen conversation/retrieval scopes with explicitly pinned paper segments
+ * across the current and previous turns so multi-turn follow-ups and autonomous
+ * `read_segment_content` reads remain bounded to the conversation's frozen paper scope.
+ */
+export function extractAllowedSegmentEntryIds(options: {
+  scope?: ScopeSnapshot | null;
+  retrievalScope?: ScopeSnapshot | null;
+  history?: readonly ConversationMessage[];
+  contextSnapshot?: AssistantContextSnapshot | null;
+}): Set<string> {
+  const entryIds = new Set<string>();
+  const add = (id?: string | null) => {
+    const trimmed = id?.trim();
+    if (trimmed) entryIds.add(trimmed);
+  };
+
+  for (const id of options.scope?.entry_ids ?? []) add(id);
+  for (const id of options.retrievalScope?.entry_ids ?? []) add(id);
+  for (const pinned of options.contextSnapshot?.pinned_segments ?? []) add(pinned.entry_id);
+
+  for (const message of options.history ?? []) {
+    for (const part of message.parts ?? []) {
+      if (part.type === 'context-snapshot') {
+        for (const item of part.items) {
+          if (item.kind === 'segment') add(item.entryId);
+        }
+      }
     }
   }
-  return ids;
+
+  return entryIds;
+}
+
+/**
+ * Estimates visual tokens for dynamic images that will be hydrated on this model step
+ * (the active turn's attached images plus unconsumed trailing `read_image` results).
+ * Historical evicted user turns and already-consumed tool images contribute 0.
+ */
+export function estimatePendingDynamicImageTokens(
+  messages: readonly ModelMessage[],
+  runtime?: DynamicImageRuntimeState
+): number {
+  if (!runtime) return 0;
+
+  let total = 0;
+
+  for (const message of messages) {
+    if (message.role !== 'user' || typeof message.content !== 'string') continue;
+    const neuink = message.providerOptions?.neuink as Record<string, unknown> | undefined;
+    if (neuink?.dynamicPreviewRunId !== runtime.runId) continue;
+    const attached = extractAttachedImagesFromMessage(message);
+    if (attached.length === 0) continue;
+    const delivery = resolveFirstTurnImageDelivery(attached.length);
+    for (const item of attached) {
+      total +=
+        delivery === 'original'
+          ? estimateImagePartTokens(item.width, item.height)
+          : estimateImagePartTokens(item.previewWidth, item.previewHeight);
+    }
+  }
+
+  if (runtime.activeToolImages.size > 0) {
+    let lastAssistantIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'assistant') {
+        lastAssistantIndex = i;
+        break;
+      }
+    }
+    for (let i = lastAssistantIndex + 1; i < messages.length; i += 1) {
+      const msg = messages[i];
+      if (msg.role !== 'tool') continue;
+      for (const part of msg.content) {
+        if (part.type !== 'tool-result') continue;
+        const payload = runtime.activeToolImages.get(part.toolCallId);
+        if (payload) {
+          total += estimateImagePartTokens(payload.outputWidth, payload.outputHeight);
+        }
+      }
+    }
+  }
+
+  return total;
 }
 
 async function loadOriginalCached(

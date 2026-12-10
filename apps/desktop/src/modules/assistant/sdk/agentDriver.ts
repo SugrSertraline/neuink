@@ -7,7 +7,11 @@ import type { AgentDriver, AgentTool, AgentToolCall } from '../agent-core/agent'
 import { AgentLocalLimitError, AgentStoppedError, AgentToolNotExecutedError } from '../agent-core/agent';
 import { createAgentToolFailure, isAgentToolFailure } from '../agent-core/toolFailure';
 import { createNeuinkModel, generationSettings } from './provider';
-import { projectDynamicImageBlocks, type DynamicImageRuntimeState } from './dynamicImageBlocks';
+import {
+  estimatePendingDynamicImageTokens,
+  projectDynamicImageBlocks,
+  type DynamicImageRuntimeState
+} from './dynamicImageBlocks';
 import { throwIfUnsupportedMultimodalError } from './multimodalError';
 import type { RunBudget } from '../agent-core';
 import { createContextProjector, type ProjectionState } from './contextProjection';
@@ -73,7 +77,14 @@ export function createAgentDriver(options: {
       if (overheadTokens >= modelContextTokens(options.settings.max_context_length) * COMPACTION_TRIGGER_RATIO)
         throw new AgentLocalLimitError('context_capacity', '系统指令和工具声明超过上下文容量。');
       // Compaction is bookkeeping, including on the final synthesis turn; only its token budget applies.
-      const projected = await projector.project(messages, 0, signal, true, overheadTokens);
+      const pendingImageTokens = estimatePendingDynamicImageTokens(messages, options.dynamicImages);
+      const projected = await projector.project(
+        messages,
+        0,
+        signal,
+        true,
+        overheadTokens + pendingImageTokens
+      );
       const { messages: hydratedMessages, hasDynamicImages } = await projectDynamicImageBlocks({
         messages: projected,
         protocol: resolveLlmApiProtocol(options.settings.api_protocol),

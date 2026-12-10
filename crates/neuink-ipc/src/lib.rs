@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod services;
 pub mod storage;
 pub mod translation_log;
 

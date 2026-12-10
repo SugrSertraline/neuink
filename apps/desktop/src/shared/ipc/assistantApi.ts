@@ -316,6 +316,9 @@ export type ReadSegmentContentResponse = {
   segment_uid: string;
   page_idx: number;
   text: string;
+  segment_type?: import('../types/domain').SegmentType | null;
+  has_image?: boolean;
+  image_id?: string | null;
 };
 
 export type EntryAssistantSource = ConversationSourceLink;

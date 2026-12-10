@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use neuink_domain::{EntryId, SegmentType, SegmentUid, SourceSegment};
+use neuink_domain::{EntryId, EntryMeta, SegmentType, SegmentUid, SourceSegment};
 use neuink_workspace::{
     agent_image_processing::{render_view_from_bitmap, RenderedImageView},
     entry_assets::MAX_ASSET_FILE_BYTES,
@@ -9,7 +9,7 @@ use neuink_workspace::{
 };
 use serde::Serialize;
 
-use super::search::page_render;
+use super::pdf_render as page_render;
 
 pub const SEGMENT_IMAGE_PREFIX: &str = "seg:";
 
@@ -340,27 +340,18 @@ fn resolve_entry_pdf_path(workspace: &Workspace, entry_id: &EntryId) -> Option<P
     None
 }
 
-/// Resolves authoritative visual metadata and pixel sources for a workspace segment.
-/// Never trusts caller-supplied file paths: reads exclusively from authoritative workspace data.
-pub fn resolve_segment_visual(
+/// Resolves authoritative visual metadata and pixel sources using an already-loaded
+/// entry, segment, and optional sibling segment slice (zero extra disk reads for segments.json).
+pub fn resolve_segment_visual_with_segments(
     workspace: &Workspace,
-    entry_id: &EntryId,
-    segment_uid: &SegmentUid,
-) -> Result<ResolvedSegmentVisual, String> {
-    let entry = workspace
-        .read_entry(entry_id)
-        .map_err(|error| error.to_string())?;
-    let target = workspace
-        .resolve_source_segment(entry_id, segment_uid)
-        .map_err(|error| error.to_string())?;
-    let segments = if target.visual_group_id.is_some() {
-        workspace.read_segments(entry_id).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let visual = resolve_visual_sibling(&target, &segments);
+    entry: &EntryMeta,
+    target: &SourceSegment,
+    segments: &[SourceSegment],
+) -> ResolvedSegmentVisual {
+    let entry_id = &entry.id;
+    let visual = resolve_visual_sibling(target, segments);
 
-    let asset_path = segment_asset_path(visual).or_else(|| segment_asset_path(&target));
+    let asset_path = segment_asset_path(visual).or_else(|| segment_asset_path(target));
     let mut sources = Vec::new();
 
     if let Some(relative_asset) = asset_path {
@@ -397,17 +388,48 @@ pub fn resolve_segment_visual(
         }
     }
 
-    let quote = pick_quote(&target, visual, &segments);
-    Ok(ResolvedSegmentVisual {
-        entry_id: entry.id,
-        entry_title: entry.title,
+    let quote = pick_quote(target, visual, segments);
+    ResolvedSegmentVisual {
+        entry_id: entry.id.clone(),
+        entry_title: entry.title.clone(),
         segment_uid: target.uid.clone(),
         visual_segment_uid: visual.uid.clone(),
         segment_type: visual.segment_type,
         page_idx: visual.page_idx,
         quote,
         sources,
-    })
+    }
+}
+
+/// Resolves authoritative visual metadata and pixel sources for an already-loaded segment.
+/// Never trusts caller-supplied file paths: reads exclusively from authoritative workspace data.
+pub fn resolve_segment_visual_from_loaded(
+    workspace: &Workspace,
+    entry: &EntryMeta,
+    target: &SourceSegment,
+) -> ResolvedSegmentVisual {
+    let segments = if target.visual_group_id.is_some() {
+        workspace.read_segments(&entry.id).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    resolve_segment_visual_with_segments(workspace, entry, target, &segments)
+}
+
+/// Resolves authoritative visual metadata and pixel sources for a workspace segment.
+/// Never trusts caller-supplied file paths: reads exclusively from authoritative workspace data.
+pub fn resolve_segment_visual(
+    workspace: &Workspace,
+    entry_id: &EntryId,
+    segment_uid: &SegmentUid,
+) -> Result<ResolvedSegmentVisual, String> {
+    let entry = workspace
+        .read_entry(entry_id)
+        .map_err(|error| error.to_string())?;
+    let target = workspace
+        .resolve_source_segment(entry_id, segment_uid)
+        .map_err(|error| error.to_string())?;
+    Ok(resolve_segment_visual_from_loaded(workspace, &entry, &target))
 }
 
 fn read_bounded_disk_file(path: &Path) -> Result<Vec<u8>, WorkspaceError> {

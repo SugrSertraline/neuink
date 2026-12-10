@@ -4,9 +4,12 @@ import type { ModelMessage } from 'ai';
 import { AgentStoppedError } from '../agent-core/agent';
 import {
   createDynamicImageRuntimeState,
+  estimatePendingDynamicImageTokens,
+  extractAllowedSegmentEntryIds,
   extractConversationImageIds,
   FIRST_TURN_ORIGINAL_IMAGE_LIMIT,
   formatAttachedImagesBlock,
+  parseSegmentImageId,
   projectDynamicImageBlocks,
   resolveFirstTurnImageDelivery,
   type AttachedImageDescriptor,
@@ -283,78 +286,103 @@ describe('multimodalError', () => {
   });
 });
 
-describe('extractConversationImageIds', () => {
-  it('collects current pinned figure images and multi-turn historical visual handles without including ordinary paragraphs', () => {
-    const ids = extractConversationImageIds(
-      [
-        {
-          message_id: 'm1',
-          role: 'user',
-          content: 'Explain figure',
-          created_at: '',
-          source_links: [],
-          parts: [
-            {
-              type: 'context-snapshot',
-              items: [
-                {
-                  id: 's-fig',
-                  kind: 'segment',
-                  entryId: 'paper-a',
-                  entryTitle: 'A',
-                  segmentUid: 'fig-1',
-                  segmentType: 'figure',
-                  pageIdx: 0,
-                  text: 'images/fig1.png',
-                  addedAt: ''
-                },
-                {
-                  id: 's-para',
-                  kind: 'segment',
-                  entryId: 'paper-a',
-                  entryTitle: 'A',
-                  segmentUid: 'para-1',
-                  segmentType: 'paragraph',
-                  pageIdx: 0,
-                  text: 'Plain paragraph',
-                  addedAt: ''
-                }
-              ]
-            },
-            {
-              type: 'model-transcript',
-              transcript: {
-                version: 2,
-                runId: 'r1',
-                capturedAt: '',
-                profileId: 'p',
-                model: 'm',
-                protocol: 'openai_compatible',
-                messages: [],
-                inputMessages: [
-                  {
-                    role: 'user',
-                    content:
-                      '<workspace_context>\n{"pinned_segments":[{"entry_id":"paper-b","segment_uid":"cap-1","image_id":"seg:paper-b:cap-1"}]}\n</workspace_context>',
-                    providerOptions: { neuink: { context: 'workspace_context' } }
-                  }
-                ],
-                sources: []
-              }
-            }
-          ]
-        }
-      ],
-      [],
+describe('parseSegmentImageId', () => {
+  it('parses valid segment handles including synthetic colon UIDs and rejects traversal or non-segment IDs', () => {
+    expect(parseSegmentImageId('seg:paper-1:fig-2')).toEqual({
+      entryId: 'paper-1',
+      segmentUid: 'fig-2'
+    });
+    expect(parseSegmentImageId('seg:paper-1:parent:list-item:0')).toEqual({
+      entryId: 'paper-1',
+      segmentUid: 'parent:list-item:0'
+    });
+    expect(parseSegmentImageId('img_abc')).toBeNull();
+    expect(parseSegmentImageId('seg::fig-1')).toBeNull();
+    expect(parseSegmentImageId('seg:../evil:fig-1')).toBeNull();
+    expect(parseSegmentImageId('seg:paper/a:fig-1')).toBeNull();
+  });
+});
+
+describe('extractConversationImageIds & extractAllowedSegmentEntryIds', () => {
+  it('separates uploaded conversation image IDs from authorized paper scope entry IDs without XML scraping', () => {
+    const history = [
       {
+        message_id: 'm1',
+        role: 'user' as const,
+        content: 'Explain figure',
+        created_at: '',
+        source_links: [],
+        parts: [
+          {
+            type: 'images' as const,
+            images: [
+              {
+                imageId: 'img_hist_1',
+                originalHash: 'h1',
+                imageUrl: 'neuink-image://img_hist_1',
+                previewAbsPath: '',
+                width: 800,
+                height: 600,
+                previewWidth: 512,
+                previewHeight: 384,
+                sizeBytes: 100,
+                bitmapAvailable: true,
+                deduplicated: false
+              }
+            ]
+          },
+          {
+            type: 'context-snapshot' as const,
+            items: [
+              {
+                id: 's-fig',
+                kind: 'segment' as const,
+                entryId: 'paper-hist',
+                entryTitle: 'Historical Paper',
+                segmentUid: 'fig-1',
+                segmentType: 'figure' as const,
+                pageIdx: 0,
+                text: 'images/fig1.png',
+                addedAt: ''
+              }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const convIds = extractConversationImageIds(history, [
+      {
+        imageId: 'img_curr_1',
+        originalHash: 'h2',
+        imageUrl: 'neuink-image://img_curr_1',
+        previewAbsPath: '',
+        width: 800,
+        height: 600,
+        previewWidth: 512,
+        previewHeight: 384,
+        sizeBytes: 100,
+        bitmapAvailable: true,
+        deduplicated: false
+      }
+    ]);
+    expect(convIds.has('img_hist_1')).toBe(true);
+    expect(convIds.has('img_curr_1')).toBe(true);
+    expect(convIds.size).toBe(2);
+
+    const entryIds = extractAllowedSegmentEntryIds({
+      scope: { tag_ids: [], tag_names: [], entry_ids: ['paper-scope'], entry_titles: [] },
+      retrievalScope: { tag_ids: [], tag_names: [], entry_ids: ['paper-retrieval'], entry_titles: [] },
+      history,
+      contextSnapshot: {
         metadata_only: true,
         active_entry: null,
         active_note: null,
         document: null,
         pinned_segments: [
           {
-            entry_id: 'paper-c',
-            entry_title: 'C',
+            entry_id: 'paper-pinned',
+            entry_title: 'Pinned',
             segment_uid: 'tbl-1',
             page_idx: 2,
             text: '',
@@ -362,16 +390,88 @@ describe('extractConversationImageIds', () => {
             truncated: true,
             segment_type: 'table',
             has_image: true,
-            image_id: 'seg:paper-c:tbl-1'
+            image_id: 'seg:paper-pinned:tbl-1'
           }
         ],
         warnings: []
       }
-    );
+    });
 
-    expect(ids.has('seg:paper-a:fig-1')).toBe(true);
-    expect(ids.has('seg:paper-b:cap-1')).toBe(true);
-    expect(ids.has('seg:paper-c:tbl-1')).toBe(true);
-    expect(ids.has('seg:paper-a:para-1')).toBe(false);
+    expect([...entryIds].sort()).toEqual([
+      'paper-hist',
+      'paper-pinned',
+      'paper-retrieval',
+      'paper-scope'
+    ]);
+  });
+});
+
+describe('estimatePendingDynamicImageTokens', () => {
+  it('estimates only active-turn user images and unconsumed trailing tool images', () => {
+    const runtime = createDynamicImageRuntimeState({ runId: 'run-active' });
+    runtime.activeToolImages.set('call-active', makeToolImagePayload('seg:paper-1:fig-2', 'region'));
+    runtime.activeToolImages.set('call-stale', makeToolImagePayload('img_old', 'full'));
+
+    const messages: ModelMessage[] = [
+      // Historical turn (different runId) -> contributes 0
+      {
+        role: 'user',
+        content: 'Old question',
+        providerOptions: {
+          neuink: {
+            dynamicPreviewRunId: 'run-old',
+            attachedImages: [makeAttached(0)]
+          }
+        }
+      },
+      { role: 'assistant', content: 'Old answer' },
+      // Active turn user message (1 image <= 4 -> original 2400x1600 -> capped at 2048 tokens)
+      {
+        role: 'user',
+        content: 'Current question',
+        providerOptions: {
+          neuink: {
+            dynamicPreviewRunId: 'run-active',
+            attachedImages: [makeAttached(1)]
+          }
+        }
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'call-active', toolName: 'read_image', input: { image_id: 'seg:paper-1:fig-2' } }
+        ]
+      },
+      // Trailing unconsumed tool batch -> makeToolImagePayload output 400x320 -> floor 256 tokens
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-active',
+            toolName: 'read_image',
+            output: { type: 'json', value: { image_id: 'seg:paper-1:fig-2', mode: 'region' } }
+          }
+        ]
+      }
+    ];
+
+    expect(estimatePendingDynamicImageTokens(messages, runtime)).toBe(2048 + 256);
+
+    // >4 images on active turn uses thumbnail preview dimensions (512x341 -> floor 256 tokens each)
+    const fiveImageRuntime = createDynamicImageRuntimeState({ runId: 'run-five' });
+    const fiveMessages: ModelMessage[] = [
+      {
+        role: 'user',
+        content: 'Five images',
+        providerOptions: {
+          neuink: {
+            dynamicPreviewRunId: 'run-five',
+            attachedImages: [1, 2, 3, 4, 5].map(makeAttached)
+          }
+        }
+      }
+    ];
+    expect(estimatePendingDynamicImageTokens(fiveMessages, fiveImageRuntime)).toBe(5 * 256);
   });
 });
