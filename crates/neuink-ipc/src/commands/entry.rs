@@ -1530,6 +1530,16 @@ pub async fn refresh_parse_status<R: Runtime>(
         .or(parse.endpoint.clone())
         .ok_or_else(|| "parser endpoint is required".to_string())?;
 
+    if let Some(original) = parse.endpoint.as_deref() {
+        let original = original.trim().trim_end_matches('/');
+        let selected = endpoint.trim().trim_end_matches('/');
+        if original != selected
+            && (original.ends_with("/parse/async") || selected.ends_with("/parse/async"))
+        {
+            return Err("解析服务已切换，请恢复提交此任务时的服务配置后再刷新。".to_string());
+        }
+    }
+
     let provider = CustomEndpointParserProvider::with_api_key(endpoint.clone(), request.api_key)
         .map_err(|error| error.to_string())?;
 
@@ -1576,7 +1586,7 @@ pub async fn refresh_parse_status<R: Runtime>(
                 &request.entry_id,
                 PdfParseStatus::Succeeded,
                 Some(format!(
-                    "Parsed {} segments; saved MinerU outputs",
+                    "Parsed {} segments",
                     result.document.segments.len()
                 )),
                 Some(task.task_id),

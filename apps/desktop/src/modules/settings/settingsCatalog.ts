@@ -65,6 +65,7 @@ const ALL_SETTINGS_CATALOG: SettingDefinition[] = [
   { id: 'translation-content', tab: 'translation', title: '自动翻译内容范围', description: '选择段落、标题、表格等参与翻译的内容类型。', keywords: '翻译 图片 公式 页眉 页脚 列表' },
   { id: 'parser-auto', tab: 'parser', title: '导入 PDF 后自动解析', description: '默认关闭；开启后使用已配置的解析服务，客户端结果导入不受影响。', keywords: '上传PDF后自动开始解析 导入 解析' },
   { id: 'parser-account', tab: 'parser', title: '账号解析服务', description: '登录后使用 Neuink 服务器解析论文。', keywords: 'MinerU 账号 局域网 服务器 登录 排队 解析' },
+  { id: 'parser-oxr', tab: 'parser', title: 'OXR / SoMark', description: '配置 SoMark 官方解析服务。', keywords: 'OXR SoMark OCR 解析 API Key' },
   { id: 'parser-service', tab: 'parser', title: '自建 MinerU 服务', description: '配置自己的解析服务地址和可选密钥。', keywords: 'MinerU 服务器 自建 URL 密钥 API Key token 凭据 解析 Base URL' },
   { id: 'parser-zip', tab: 'parser', title: '导入 MinerU 客户端结果', description: '使用客户端生成的结果目录、ZIP 或 RAR。', keywords: '离线 解析 导入 目录 ZIP RAR content_list' },
   { id: 'parser-mineru-local', tab: 'parser', title: 'MinerU 本地结果目录', description: '选择或自动查找 MinerU 解析结果所在的文件夹。', keywords: 'MinerU 本地 自动查找 下载 结果目录 导入' },

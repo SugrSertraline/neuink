@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { GUIDE_MINERU_TUTORIAL_EVENT } from '@/modules/onboarding/progress';
 import { cloudAccount } from '@/shared/ipc/cloudAccountApi';
-import { persistAutoParseOnPdfImport, readAutoParseOnPdfImport } from '@/shared/lib/parserSettings';
+import { isOxrParserEndpoint, OXR_PARSER_ENDPOINT, persistAutoParseOnPdfImport, persistOxrParserApiKey, readAutoParseOnPdfImport, readOxrParserApiKey } from '@/shared/lib/parserSettings';
 import type { SettingsNavigationTarget } from '../settingsCatalog';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 import { SettingsPage, SettingSwitch } from './SettingsPrimitives';
@@ -21,26 +21,34 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
   children?: ReactNode;
   navigationTarget?: SettingsNavigationTarget | null;
 }) {
+  const activeMethod = props.customParserEndpoint === 'neuink-account' ? 'account'
+    : isOxrParserEndpoint(props.customParserEndpoint) ? 'oxr' : 'service';
+  const [oxrKey, setOxrKey] = useState(readOxrParserApiKey);
+  const [oxrKeyStatus, setOxrKeyStatus] = useState<"saved" | "error" | null>(null);
   // Search may reveal a panel without changing the selected parsing source.
-  const [method, setMethod] = useState(() => props.customParserEndpoint === 'neuink-account' ? 'account' : 'service');
+  const [method, setMethod] = useState(activeMethod);
   const [accountMessage, setAccountMessage] = useState('');
   const [checkingAccount, setCheckingAccount] = useState(false);
   const [customDraft, setCustomDraft] = useState(() => window.localStorage.getItem('neuink.parser.customEndpoint') ?? '');
-  useEffect(() => { setMethod(props.customParserEndpoint === 'neuink-account' ? 'account' : 'service'); }, [props.customParserEndpoint]);
+  useEffect(() => { setMethod(activeMethod); }, [activeMethod]);
   useLayoutEffect(() => {
     if (navigationTarget?.id === 'parser-service') setMethod('service');
+    else if (navigationTarget?.id === 'parser-oxr') setMethod('oxr');
     else if (navigationTarget?.id === 'parser-account') setMethod('account');
   }, [navigationTarget?.id, navigationTarget?.nonce]);
+
+  const rememberMineru = () => {
+    if (activeMethod !== 'service') return;
+    window.localStorage.setItem('neuink.parser.customEndpoint', props.customParserEndpoint);
+    setCustomDraft(props.customParserEndpoint);
+  };
 
   const selectAccount = () => {
     if (checkingAccount) return;
     setCheckingAccount(true); setAccountMessage('');
     void cloudAccount<{available: boolean}>({action: 'parse_availability'}).then(result => {
       if (!result.available) { setAccountMessage('服务器尚未启用账号解析。'); return; }
-      if (props.customParserEndpoint !== 'neuink-account') {
-        window.localStorage.setItem('neuink.parser.customEndpoint', props.customParserEndpoint);
-        setCustomDraft(props.customParserEndpoint);
-      }
+      rememberMineru();
       props.onParserEndpointChange('neuink-account'); setMethod('account'); setAccountMessage('已选择账号解析服务。');
     }).catch(() => setAccountMessage('无法使用账号解析，请先连接服务器并登录。')).finally(() => setCheckingAccount(false));
   };
@@ -48,17 +56,28 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
   return <SettingsPage tab="parser" title="导入与解析" description="从本地资料库导入论文，或配置 PDF 解析方式。">
     <section className="settings-group pt-0">
       <h3 className="text-sm font-semibold">解析设置</h3>
-      <p className="text-xs leading-5 text-muted-foreground">当前使用：<span className="break-all font-medium text-foreground">{props.customParserEndpoint === 'neuink-account' ? 'NeuInk 账号解析' : props.effectiveParserEndpointLabel}</span></p>
+      <p className="text-xs leading-5 text-muted-foreground">当前使用：<span className="break-all font-medium text-foreground">{props.customParserEndpoint === 'neuink-account' ? 'NeuInk 账号解析' : activeMethod === 'oxr' ? 'OXR / SoMark' : props.effectiveParserEndpointLabel}</span></p>
       <AutoParseOnImportSetting />
     </section>
     <section className="settings-group grid gap-3 border-t border-border" aria-label="解析方式">
-      <h3 className="text-sm font-semibold">选择解析方式</h3>
-      <ToggleGroup type="single" size="sm" spacing={0} className="w-full max-w-md rounded-lg border border-border bg-muted/60 p-1" aria-label="解析方式" value={props.customParserEndpoint === 'neuink-account' ? 'account' : 'service'} onValueChange={value => {
+      <h3 className="text-sm font-semibold">解析提供商</h3>
+      <ToggleGroup type="single" size="sm" spacing={0} className="w-full max-w-md rounded-lg border border-border bg-muted/60 p-1" aria-label="解析方式" value={activeMethod} onValueChange={value => {
         if (value === 'account') selectAccount();
-        if (value === 'service') { setAccountMessage(''); setMethod('service'); if (props.customParserEndpoint === 'neuink-account') props.onParserEndpointChange(customDraft); }
+        if (value === 'service') {
+          setAccountMessage('');
+          setMethod('service');
+          if (activeMethod !== 'service') props.onParserEndpointChange(customDraft);
+        }
+        if (value === 'oxr') {
+          rememberMineru();
+          setAccountMessage('');
+          setMethod('oxr');
+          props.onParserEndpointChange(OXR_PARSER_ENDPOINT);
+        }
       }}>
         <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="account" disabled={checkingAccount}><Check aria-hidden className={props.customParserEndpoint === 'neuink-account' ? 'size-3.5' : 'invisible size-3.5'} />账号解析服务</ToggleGroupItem>
-        <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="service" disabled={checkingAccount}><Check aria-hidden className={props.customParserEndpoint !== 'neuink-account' ? 'size-3.5' : 'invisible size-3.5'} />自建 MinerU 服务</ToggleGroupItem>
+        <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="service" disabled={checkingAccount}><Check aria-hidden className={activeMethod === 'service' ? 'size-3.5' : 'invisible size-3.5'} />自建 MinerU 服务</ToggleGroupItem>
+        <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="oxr" disabled={checkingAccount}><Check aria-hidden className={activeMethod === 'oxr' ? 'size-3.5' : 'invisible size-3.5'} />OXR / SoMark</ToggleGroupItem>
       </ToggleGroup>
       {accountMessage && <p role={accountMessage.startsWith('已选择') ? 'status' : 'alert'} className={`rounded-md px-3 py-2 text-xs leading-5 ${accountMessage.startsWith('已选择') ? 'bg-accent text-accent-foreground' : 'bg-destructive/10 text-destructive'}`}>{accountMessage}</p>}
     </section>
@@ -80,8 +99,8 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
           <div className="grid gap-2">
             <Label htmlFor="parser-endpoint">MinerU URL</Label>
             <Input id="parser-endpoint" placeholder="http://127.0.0.1:18000"
-              value={props.customParserEndpoint === 'neuink-account' ? customDraft : props.customParserEndpoint} onChange={event => {
-                if (props.customParserEndpoint === 'neuink-account') {
+              value={activeMethod !== 'service' ? customDraft : props.customParserEndpoint} onChange={event => {
+                if (activeMethod !== 'service') {
                   setCustomDraft(event.target.value);
                   window.localStorage.setItem('neuink.parser.customEndpoint', event.target.value);
                 } else props.onParserEndpointChange(event.target.value);
@@ -94,6 +113,31 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
           </div>
           <p className="text-xs leading-5 text-muted-foreground">服务可返回 MinerU 兼容 JSON，或包含 content_list JSON 及正文图片的 ZIP。</p>
         </section>
+    </div>
+    <div className="settings-group border-t border-border" hidden={method !== 'oxr'}>
+      <section data-setting-id="parser-oxr" tabIndex={-1} className="grid gap-3">
+        <h3 className="text-sm font-semibold">OXR / SoMark</h3>
+        <p className="text-xs leading-5 text-muted-foreground">使用 SoMark 官方 API。选用此提供商后，待解析的 PDF 会上传到 SoMark。</p>
+        <div className="grid gap-2">
+          <Label htmlFor="oxr-api-key">SoMark API Key</Label>
+          <div className="flex gap-2">
+            <Input id="oxr-api-key" type="password" placeholder="必填" value={oxrKey} onChange={event => {
+              setOxrKey(event.target.value);
+              setOxrKeyStatus(null);
+            }} />
+            <Button type="button" variant="outline" onClick={() => {
+              try {
+                persistOxrParserApiKey(oxrKey.trim());
+                setOxrKeyStatus('saved');
+              } catch {
+                setOxrKeyStatus('error');
+              }
+            }}>保存 SoMark 密钥</Button>
+          </div>
+          {oxrKeyStatus === 'saved' && <p role="status" className="text-xs text-muted-foreground">已保存 SoMark 密钥设置。</p>}
+          {oxrKeyStatus === 'error' && <p role="alert" className="text-xs text-destructive">未能保存 SoMark 密钥，请重试。</p>}
+        </div>
+      </section>
     </div>
     {children && <section className="settings-group border-t border-border"><h3 className="text-sm font-semibold">导入来源</h3>{children}</section>}
         <section data-setting-id="parser-zip" tabIndex={-1} className="settings-group grid gap-3 border-t border-border">

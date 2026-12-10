@@ -42,3 +42,18 @@ it('places import sources after service selection and keeps client instructions 
   expect(selection.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByText('导入 MinerU 客户端结果')).toBeTruthy();
 });
+it('keeps SoMark credentials separate when switching providers', () => {
+  render(<Harness />);
+  const mineruKey = screen.getByLabelText('服务 API Key') as HTMLInputElement;
+  fireEvent.change(mineruKey, {target: {value: 'mineru-test'}});
+  fireEvent.click(screen.getByRole('radio', {name: 'OXR / SoMark'}));
+  const oxrKey = screen.getByLabelText('SoMark API Key') as HTMLInputElement;
+  expect(oxrKey.value).toBe('');
+  fireEvent.change(oxrKey, {target: {value: 'oxr-test'}});
+  fireEvent.click(screen.getByRole('button', {name: '保存 SoMark 密钥'}));
+  fireEvent.click(screen.getByRole('radio', {name: '自建 MinerU 服务'}));
+  expect(mineruKey.value).toBe('mineru-test');
+  expect((screen.getByLabelText('MinerU URL') as HTMLInputElement).value).toBe('http://localhost:18000');
+  fireEvent.click(screen.getByRole('radio', {name: 'OXR / SoMark'}));
+  expect(oxrKey.value).toBe('oxr-test');
+});

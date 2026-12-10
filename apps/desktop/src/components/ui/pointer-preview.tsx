@@ -124,6 +124,23 @@ export function PointerPreview({
   }, [onMoveReady]);
 
   useLayoutEffect(() => { anchorRef.current = anchor; repositionRef.current(); }, [anchor, width, maxHeight]);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!interactive || !surface) return;
+    const scrollPreview = (event: WheelEvent) => {
+      if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey
+        || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !event.deltaY) return;
+      const limit = surface.scrollHeight - surface.clientHeight;
+      if (limit <= 0) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientHeight : 1;
+      // This portal owns vertical scrolling while the pointer is inside the card.
+      event.preventDefault();
+      event.stopPropagation();
+      surface.scrollTop = clamp(surface.scrollTop + event.deltaY * unit, 0, limit);
+    };
+    surface.addEventListener('wheel', scrollPreview, { passive: false });
+    return () => surface.removeEventListener('wheel', scrollPreview);
+  }, [interactive]);
   if (typeof document === 'undefined') return null;
   return createPortal(<ViewportOverlay enabled layer="reader-preview" ref={viewportRef} interactive={interactive}>
     <div {...props} ref={surfaceRef} data-slot="pointer-preview" data-hover-surface="true"

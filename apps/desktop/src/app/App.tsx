@@ -151,7 +151,7 @@ import {
   readStoredReaderPreferences,
   type ReaderPreferences
 } from '../shared/lib/readerPreferences';
-import { getEffectiveParserEndpoint } from '../shared/lib/parserSettings';
+import { getEffectiveParserEndpoint, isOxrParserEndpoint, OXR_PARSER_KEY_CHANGED, readOxrParserApiKey } from '../shared/lib/parserSettings';
 import {
   applyNoteProposal,
   isSciverseConversationSource,
@@ -281,12 +281,21 @@ export function App() {
   );
   const [sciverseBackgroundJobs, setSciverseBackgroundJobs] = useState<Job[]>([]);
   const [mineruEndpoint, setMineruEndpoint] = useParserSource();
-  const [parserApiKey, setParserApiKey] = useState(() => {
+  const [mineruApiKey, setParserApiKey] = useState(() => {
     if (typeof window === 'undefined') {
       return '';
     }
     return window.localStorage.getItem(PARSER_API_KEY_STORAGE_KEY) ?? '';
   });
+  const [oxrApiKey, setOxrApiKey] = useState(readOxrParserApiKey);
+  useEffect(() => {
+    const refresh = () => setOxrApiKey(readOxrParserApiKey());
+    window.addEventListener(OXR_PARSER_KEY_CHANGED, refresh);
+    return () => window.removeEventListener(OXR_PARSER_KEY_CHANGED, refresh);
+  }, []);
+  const usesOxr = isOxrParserEndpoint(mineruEndpoint);
+  const parserApiKey = usesOxr ? oxrApiKey : mineruApiKey;
+  const parserConfigured = Boolean(mineruEndpoint.trim()) && (!usesOxr || Boolean(oxrApiKey.trim()));
   const [surfaceLayout, dispatchSurface] = useWorkspaceSession({
     root: workspace.root, status: workspace.status, entries: workspace.entries, tags: workspace.tags,
     onSaveError: () => notify({ tone: 'danger', title: '阅读会话未能保存', description: '当前阅读不受影响，但下次打开时可能无法恢复。' })
@@ -351,7 +360,7 @@ export function App() {
   }), [entries, librarySourceCatalog.sources, librarySourceSync.enabledSources]);
   const taskEntryTitles = useMemo(() => Object.fromEntries(workspace.entries.map(entry => [entry.id, entry.title])), [workspace.entries]);
   const parseQueue = usePdfParseQueue(workspace.status === 'ready' ? workspace.root : null,
-    mineruEndpoint, parserApiKey,
+    parserConfigured ? mineruEndpoint : "", parserApiKey,
     workspace.entries.map(entry => `${entry.id}:${entry.pdf?.parse.status}`).join('|'),
     () => workspace.refreshEntries());
   const [mineruDrop, setMineruDrop] = useState<{ path: string; nonce: number } | null>(null);
@@ -739,7 +748,7 @@ export function App() {
     openSetting('data-cloud-sync');
   };
   const pdfParseAction: PdfParseAction = {
-    configured: Boolean(mineruEndpoint.trim()),
+    configured: parserConfigured,
     disabled: workspace.status !== 'ready' || !workspace.root,
     onStart: entryId => workspace.startQueuedPdfParseForEntry(entryId, mineruEndpoint, parserApiKey),
     onConfigure: () => openSetting('parser-zip')
@@ -2269,7 +2278,7 @@ export function App() {
           onCreateWorkspaceRoot={createWorkspace}
           onResetWorkspaceRoot={openDefaultWorkspace}
           parserEndpoint={mineruEndpoint}
-          parserApiKey={parserApiKey}
+          parserApiKey={mineruApiKey}
           readerPreferences={readerPreferences}
           onParserEndpointChange={value => {
             window.localStorage.setItem(PARSER_ENDPOINT_STORAGE_KEY, getEffectiveParserEndpoint(value));

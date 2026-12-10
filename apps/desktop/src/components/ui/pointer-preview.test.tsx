@@ -79,6 +79,25 @@ describe('PointerPreview', () => {
     expect(content.className).toContain('pointer-events-none');
   });
 
+  it('scrolls overflowing cards without sending vertical wheel to the reader', () => {
+    const readerWheel = vi.fn();
+    render(<div onWheel={readerWheel}>
+      <PointerPreview anchor={{ x: 50, top: 50, bottom: 50 }} width={300} interactive>
+        <p>可选中的原文</p>
+      </PointerPreview>
+    </div>);
+    const text = screen.getByText('可选中的原文');
+    const card = text.parentElement!;
+    Object.defineProperties(card, { clientHeight: { value: 100 }, scrollHeight: { value: 340 } });
+    expect(fireEvent.wheel(text, { deltaY: 80 })).toBe(false);
+    expect(card.scrollTop).toBe(80);
+    expect(fireEvent.wheel(text, { deltaY: 200 })).toBe(false);
+    expect(card.scrollTop).toBe(240);
+    expect(readerWheel).not.toHaveBeenCalled();
+    expect(fireEvent.wheel(text, { deltaY: -80, ctrlKey: true })).toBe(true);
+    expect(card.scrollTop).toBe(240);
+  });
+
   it('bounds interactive previews to a narrow viewport and keeps the outside layer transparent to pointers', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(280);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);

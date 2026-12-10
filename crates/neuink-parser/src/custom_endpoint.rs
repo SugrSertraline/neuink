@@ -39,6 +39,7 @@ pub struct CustomParseResult {
 
 #[derive(Clone, Debug)]
 pub struct CustomEndpointParserProvider {
+    oxr_endpoint: Option<String>,
     endpoints: ParseEndpoints,
     client: reqwest::Client,
     api_key: Option<String>,
@@ -60,8 +61,15 @@ impl CustomEndpointParserProvider {
         endpoint: impl Into<String>,
         api_key: Option<impl Into<String>>,
     ) -> Result<Self, ParserError> {
+        let endpoint = endpoint.into();
+        let oxr_endpoint = endpoint
+            .trim()
+            .trim_end_matches('/')
+            .strip_suffix("/parse/async")
+            .map(str::to_owned);
         Ok(Self {
-            endpoints: normalize_parse_endpoints(endpoint.into()),
+            oxr_endpoint,
+            endpoints: normalize_parse_endpoints(endpoint),
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(900))
                 .build()?,
@@ -73,6 +81,23 @@ impl CustomEndpointParserProvider {
     }
 
     pub async fn parse_pdf(&self, pdf_path: &Path) -> Result<NeuinkDocument, ParserError> {
+        if self.oxr_endpoint.is_some() {
+            let task = self.submit_pdf_task(pdf_path).await?;
+            for _ in 0..300 {
+                sleep(Duration::from_secs(3)).await;
+                let response = self.check_oxr_task(&task.task_id).await?;
+                match crate::oxr::task(&response)?.state {
+                    ParseTaskState::Succeeded => return normalize_parser_response(&response),
+                    ParseTaskState::Failed | ParseTaskState::Canceled => {
+                        return Err(ParserError::TaskFailed(
+                            "OXR did not complete parsing".into(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            return Err(ParserError::TaskTimeout);
+        }
         let file_name = pdf_path
             .file_name()
             .and_then(|name| name.to_str())
@@ -100,11 +125,36 @@ impl CustomEndpointParserProvider {
             .unwrap_or("paper.pdf")
             .to_string();
         let pdf_bytes = std::fs::read(pdf_path)?;
+        if let Some(base) = &self.oxr_endpoint {
+            let form = multipart::Form::new()
+                .part(
+                    "file",
+                    multipart::Part::bytes(pdf_bytes)
+                        .file_name(file_name)
+                        .mime_str("application/pdf")?,
+                )
+                .text("output_formats", "json")
+                .text(
+                    "feature_config",
+                    r#"{"enable_title_level_recognition":true,"keep_header_footer":true}"#,
+                );
+            let response = crate::oxr::request(
+                &self.client,
+                &format!("{base}/parse/async"),
+                self.api_key.as_deref(),
+                form,
+            )
+            .await?;
+            return crate::oxr::task(&response);
+        }
         self.submit_task_request(PRIMARY_FILE_FIELD, file_name, pdf_bytes)
             .await
     }
 
     pub async fn fetch_task_status(&self, task_id: &str) -> Result<ParseTask, ParserError> {
+        if self.oxr_endpoint.is_some() {
+            return crate::oxr::task(&self.check_oxr_task(task_id).await?);
+        }
         let value = self.task_status(task_id).await?;
         Ok(parse_task_from_value(task_id, &value))
     }
@@ -118,6 +168,15 @@ impl CustomEndpointParserProvider {
         &self,
         task_id: &str,
     ) -> Result<CustomParseResult, ParserError> {
+        if self.oxr_endpoint.is_some() {
+            let response = self.check_oxr_task(task_id).await?;
+            let document = normalize_parser_response(&response)?;
+            return Ok(CustomParseResult {
+                document,
+                raw_response: None,
+                zip_bytes: None,
+            });
+        }
         let result_url = format!("{}/{}/result", self.endpoints.tasks, task_id);
         let response = self.authorized(self.client.get(&result_url)).send().await?;
 
@@ -154,6 +213,21 @@ impl CustomEndpointParserProvider {
             raw_response: Some(raw_response),
             zip_bytes: None,
         })
+    }
+
+    async fn check_oxr_task(&self, task_id: &str) -> Result<Value, ParserError> {
+        let base = self
+            .oxr_endpoint
+            .as_deref()
+            .ok_or_else(|| ParserError::InvalidResponse("missing OXR endpoint".into()))?;
+        let form = multipart::Form::new().text("task_id", task_id.to_owned());
+        crate::oxr::request(
+            &self.client,
+            &format!("{base}/parse/async_check"),
+            self.api_key.as_deref(),
+            form,
+        )
+        .await
     }
 
     async fn attach_download_artifacts(
