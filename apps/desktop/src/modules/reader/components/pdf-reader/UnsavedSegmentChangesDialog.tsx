@@ -25,7 +25,7 @@ export function UnsavedSegmentChangesDialog({
     <Dialog open={open} onOpenChange={(nextOpen) => {
       if (!nextOpen && !busy) onCancel();
     }}>
-      <DialogContent showCloseButton={!busy}>
+      <DialogContent closeDisabled={busy}>
         <DialogHeader>
           <DialogTitle>保存修改后再关闭？</DialogTitle>
           <DialogDescription>

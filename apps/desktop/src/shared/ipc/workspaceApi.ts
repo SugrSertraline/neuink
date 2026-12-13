@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
 import { noteMutation, SEGMENT_BOOKMARK_CHANGED } from './noteCatalogApi';
 
@@ -989,9 +989,10 @@ export async function refreshParseStatus(
   });
 }
 
-export async function readPdfReader(root: string, entryId: EntryId): Promise<PdfReaderResponse> {
+export async function readPdfReader(root: string, entryId: EntryId, recordsOnly = false): Promise<PdfReaderResponse> {
   return invoke<PdfReaderResponse>('read_pdf_reader', {
     request: {
+      ...(recordsOnly ? { records_only: true } : {}),
       root,
       entry_id: entryId
     }

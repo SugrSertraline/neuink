@@ -1,3 +1,5 @@
+import { EntryFieldRecommendations } from '../EntryFieldRecommendations';
+import type { SourceSegment } from '@/shared/types/domain';
 import { HoverContentSwitch } from './HoverContentSwitch';
 import {
   Columns2,
@@ -53,6 +55,7 @@ export function ReaderToolbar({
   navigation,
   entry,
   workspaceRoot,
+  paperSegments,
   titleCheckReloadKey = 0,
   onRefreshEntries,
   pageCount,
@@ -101,9 +104,11 @@ export function ReaderToolbar({
   reparseBusy = false,
   onZoomIn,
   onZoomOut,
-  onZoomReset
+  onZoomReset,
+  onCenterPage
 }: {
   navigation?: import('react').ReactNode;
+  paperSegments?: SourceSegment[];
   workspaceRoot?: string | null;
   titleCheckReloadKey?: number;
   onRefreshEntries?: () => Promise<void>;
@@ -155,6 +160,7 @@ export function ReaderToolbar({
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
+  onCenterPage?: () => void;
 }) {
   const readingSession = useReadingSession();
   const translationPaused = !translationBusy && translation?.status === 'paused' && Boolean(translation.task);
@@ -173,6 +179,9 @@ export function ReaderToolbar({
     onResumeTranslation={onResumeTranslation} translationPaused={translationPaused}
     onRetryPdfParse={onRetryPdfParse} onRevealPdf={onRevealPdf} onStartPdfParse={onStartPdfParse} />;
 
+  const fieldControls = entry.status === 'Parsed' && workspaceRoot && onRefreshEntries
+    ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} segments={paperSegments} refresh={onRefreshEntries} />
+    : null;
   const tagControls = showTagSuggestionsInReader && entry.status === 'Parsed' && (onGenerateRecommendedTags || recommendedTags.length > 0 || tagSuggestionBusy || tagSuggestionError)
     ? <RecommendedTagControls busy={tagSuggestionBusy} open={tagSuggestionsOpen} error={tagSuggestionError} appliedPaths={entry.tags}
       recommendedTags={recommendedTags} selectedRecommendedTagPaths={selectedRecommendedTagPaths} onApply={onApplyRecommendedTags}
@@ -185,8 +194,8 @@ export function ReaderToolbar({
     <div className="min-w-0 flex-1" />
     <PdfViewControls />
     <PdfReadingModeControl preferences={readerPreferences} onChange={onReaderPreferencesChange} />
-    <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} />
-    {tagControls}
+    <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
+    {tagControls}{fieldControls}
     <Popover>
       <PopoverTrigger asChild><Button size="sm" variant="outline" className="px-2 text-xs" aria-label="阅读显示" title="调整单页/双页与悬停预览">显示</Button></PopoverTrigger>
       <PopoverContent viewportAligned align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-3 text-xs">
@@ -314,7 +323,7 @@ export function ReaderToolbar({
           </ToolbarTooltip>
         ) : null}
 
-        {tagControls}
+        {tagControls}{fieldControls}
 
         {overflowMenu()}
       </EntryContentHeader>
@@ -344,7 +353,7 @@ export function ReaderToolbar({
           >
             <Columns2 size={14} aria-hidden="true" />
           </Button>
-          <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} />
+          <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
         </div>
         <div className="pdf-reader-page-controls" role="group" aria-label="PDF 阅读导航">{pageNavigation}</div>
         <div className="pdf-reader-search">{searchControls}</div>

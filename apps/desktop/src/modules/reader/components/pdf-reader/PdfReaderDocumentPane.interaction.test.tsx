@@ -11,10 +11,11 @@ vi.mock('./usePdfBookNavigation', () => ({ usePdfBookNavigation: () => ({ rowInd
 vi.mock('./PdfLayoutAnchor', () => ({ PdfLayoutAnchor: ({ children }: { children: ReactNode }) => children }));
 afterEach(cleanup);
 const noop = () => {};
-function Harness({ onZoom, ready = true }: { onZoom: ReturnType<typeof vi.fn>; ready?: boolean }) {
+function Harness({ onZoom, ready = true, recordWidth = 0, recordSide = 'left' }: { recordWidth?: number; recordSide?: 'left' | 'right'; onZoom: ReturnType<typeof vi.fn>; ready?: boolean }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const props: ComponentProps<typeof PdfReaderDocumentPane> = {
-    noteMargin: 300, noteOverlay: <div className="app-floating-segment-panel">Block note</div>,
+    recordWidth, recordSide,
+    noteOverlay: <div className="app-floating-segment-panel">Block note</div>,
     entry: { id: 'test', title: 'PDF', contents: [], tagIds: [], tags: [], fields: {}, createdAt: '', updatedAt: '',
       status: 'Parsed', progress: 100, pdfFileName: 'test.pdf', parseMessage: null, parseEndpoint: null },
     flashSegmentUid: null, hoveredSegmentUid: null, annotationsBySegmentUid: new Map(), notesBySegmentUid: new Map(), pageWidth: 400,
@@ -54,12 +55,21 @@ it('releases wheel and Space ownership when the document becomes unavailable', (
   expect(onZoom).not.toHaveBeenCalled();
 });
 
-it('puts notes inside the paper scroll stage and reserves both margins', () => {
+it('keeps the floating record within the paper scroll area and releases its left margin on close', () => {
   const ui = render(<Harness onZoom={vi.fn()} />);
   const note = ui.getByText('Block note');
   const stage = note.closest<HTMLElement>('[data-pdf-document-stage]');
-  expect(stage?.style.paddingLeft).toBe('300px');
-  expect(stage?.style.paddingRight).toBe('36px');
+  expect(stage?.style.paddingLeft).toBe('24px');
+  ui.rerender(<Harness onZoom={vi.fn()} recordWidth={280} />);
+  expect(stage?.style.paddingLeft).toBe('276px');
+  expect(stage?.style.paddingRight).toBe('24px');
+  ui.rerender(<Harness onZoom={vi.fn()} recordWidth={440} />);
+  expect(stage?.style.paddingLeft).toBe('436px');
+  ui.rerender(<Harness onZoom={vi.fn()} recordWidth={280} recordSide="right" />);
+  expect(stage?.style.paddingLeft).toBe('24px');
+  expect(stage?.style.paddingRight).toBe('276px');
+  ui.rerender(<Harness onZoom={vi.fn()} />);
+  expect(stage?.style.paddingLeft).toBe('24px');
   expect(stage?.style.position).toBe('relative');
   expect(note.closest('[data-reader-scroll]')).toBeTruthy();
 });

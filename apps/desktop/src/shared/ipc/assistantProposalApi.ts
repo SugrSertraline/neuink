@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { AssistantEntryMetaProposal, AssistantTagProposal } from '../types/assistant';
 import type { EntryMeta, TagMeta } from '../types/domain';
 

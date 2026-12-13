@@ -72,7 +72,7 @@ describe('settings information architecture and navigation', () => {
     fireEvent.click(await screen.findByRole('button', { name: '编辑' }));
     const editor = screen.getByRole('dialog');
     fireEvent.change(within(editor).getByLabelText('名称'), { target: { value: 'unsaved model name' } });
-    fireEvent.click(within(editor).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(editor).getByRole('button', { name: '关闭对话框' }));
     const warning = await screen.findByRole('dialog', { name: '保存修改后再继续？' });
     fireEvent.click(within(warning).getByRole('button', { name: '取消' }));
     expect(within(editor).getByLabelText('名称')).toHaveProperty('value', 'unsaved model name');
@@ -197,7 +197,8 @@ describe('settings information architecture and navigation', () => {
     expect(screen.getByRole('heading', { level: 2, name: '搜索与研究' }).closest('.settings-form')).toBeTruthy();
     expect(screen.getByRole('heading', { name: '基础检索' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '可选服务' })).toBeTruthy();
-    expect(view.container.querySelectorAll('.settings-service')).toHaveLength(3);
+    const retrievalPage = screen.getByRole('heading', { name: '基础检索' }).closest('[role=tabpanel]');
+    expect(retrievalPage?.querySelectorAll('.settings-service')).toHaveLength(3);
   });
   it('selects incomplete providers, shows their models, and requires an explicit protocol before syncing or saving', async () => {
     vi.mocked(loadPublicModelCatalog).mockResolvedValue({ ...catalog, models: [{ id: 'remote-chat', providerId: 'remote-demo', providerName: 'Remote Demo' }] });

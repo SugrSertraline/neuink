@@ -92,3 +92,16 @@ it('does not replay queued zoom after reset, document switch or unmount', () => 
   act(() => vi.advanceTimersByTime(500));
   expect(localStorage.getItem('neuink.reader.pdfZoom.b')).toBeNull();
 });
+
+it('fits the record layout without overwriting the paper zoom', () => {
+  localStorage.setItem('neuink.reader.pdfZoom.a', '1.4');
+  const view = renderHook((fitRecord: boolean) => usePdfReaderZoom({ ...options, fitRecord }), { initialProps: false });
+  view.rerender(true);
+  expect(view.result.current.zoom).toBe(1);
+  expect(view.result.current.pageWidth).toBe(504);
+  act(() => view.result.current.updateZoom(() => 1.1));
+  expect(view.result.current.zoom).toBe(1.1);
+  view.rerender(false);
+  expect(view.result.current.zoom).toBe(1.4);
+  expect(localStorage.getItem('neuink.reader.pdfZoom.a')).toBe('1.4');
+});

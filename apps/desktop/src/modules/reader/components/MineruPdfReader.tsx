@@ -6,6 +6,7 @@ import { ReadingNavigationScope, segmentTarget, useReadingNavigation } from './n
 import { ReadingNavigationControls } from './navigation/ReadingNavigationControls';
 import { usePdfReadingNavigation } from './navigation/usePdfReadingNavigation';
 import { readingAssistantContext } from './readingAssistantContext';
+import { metric } from '@/shared/lib/performanceLog';
 import { buildSegmentNoteLookup } from './pdf-reader/segmentNoteLookup';
 import { useReadingSession } from '../parallel-reading/ReadingSessionContext';
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -63,6 +64,7 @@ import { SegmentRail } from "./pdf-reader/SegmentRail";
 import { SegmentRailLayout } from "./pdf-reader/SegmentRailLayout";
 import {
   PDF_RAIL_WIDTH,
+  pdfRecordInset,
   PDF_ZOOM_STEP,
 } from "./pdf-reader/readerConstants";
 import type { PageSegments } from "./pdf-reader/types";
@@ -71,6 +73,7 @@ import {
   hasNoteText,
   inferPageCount,
   logicalSegmentUid,
+  recordSideForSegment,
   scrollToPage,
   scrollToPdfRect,
   scrollToSegment,
@@ -438,6 +441,7 @@ function MineruPdfReaderBody({
   const {
     noteBusy,
     noteDirty,
+    discardNote,
     noteText,
     saveNote,
     selectedSegment,
@@ -488,7 +492,12 @@ function MineruPdfReaderBody({
       notePaneOpen: globalNotePaneOpen,
       segments,
     });
-  const effectivePageDisplayMode = bookMode && pdfViewportWidth < 860
+  const [manualRecordSide, setRecordSide] = useState<'left' | 'right' | null>(null);
+  const fitRecord = !bookMode && segmentOverlayVisible && Boolean(selectedSegment);
+  const recordWidth = Math.min(280, Math.max(260, Math.floor((pdfViewportWidth - PDF_RAIL_WIDTH) * 0.36)));
+  // Extremely narrow split panes can pan instead of collapsing the paper to one pixel.
+  const paperViewport = fitRecord ? Math.max(300, pdfViewportWidth - pdfRecordInset(recordWidth)) : pdfViewportWidth;
+  const effectivePageDisplayMode = (bookMode || fitRecord) && paperViewport < 860
     ? 'single' : readerPreferences.pageDisplayMode;
   const {
     handleCtrlWheelZoom,
@@ -499,7 +508,8 @@ function MineruPdfReaderBody({
   } = usePdfReaderZoom({
     entryId: entry.id,
     onInteractionStart: () => setHoveredSegmentUid(null),
-    viewportWidth: bookMode ? pdfViewportWidth : Math.max(320, pdfViewportWidth - (segmentOverlayVisible ? 336 : 72)),
+    viewportWidth: paperViewport,
+    fitRecord,
     pageDisplayMode: effectivePageDisplayMode,
   });
   const {
@@ -527,6 +537,10 @@ function MineruPdfReaderBody({
     pdfState.status === "ready"
       ? pdfState.document.numPages
       : inferPageCount(segments);
+
+  const pairedPage = effectivePageDisplayMode === 'dual' && !!selectedSegment &&
+    (selectedSegment.page_idx % 2 === 1 || selectedSegment.page_idx + 1 < pageCount);
+  const recordSide = manualRecordSide ?? recordSideForSegment(selectedSegment, pairedPage);
 
   const pages = useMemo(
     () => groupSegmentsByPage(segments, pageCount),
@@ -712,6 +726,7 @@ function MineruPdfReaderBody({
       return false;
     }
     if (!selectSegment(segment)) return false;
+    if (!segmentOverlayVisible || selectedSegment?.uid !== segment.uid) setRecordSide(null);
     setAnnotationFocusId(null);
     setNoteMode(options.mode ?? "segment");
     if (options.localOnly) restartSegmentHighlight(segment.uid);
@@ -721,6 +736,7 @@ function MineruPdfReaderBody({
 
   const closeSegmentOverlayNow = useCallback(() => {
     setSegmentOverlayOpen(false);
+    setRecordSide(null);
     setAnnotationFocusId(null);
   }, []);
   const closeSegmentOverlay = useCallback(() => {
@@ -775,15 +791,17 @@ function MineruPdfReaderBody({
   const guardedToggleSegment = useGuardedSegmentAction(toggleSegment);
 
   const openSegmentNotePane = (segment: SourceSegment) => {
+    const start = performance.now();
     if (!activateSegment(segment, { mode: "segment" })) return;
-    updateZoom(() => 1);
+    requestAnimationFrame(() => metric('panel.note.frame', performance.now() - start));
     setSegmentOverlayOpen(true);
   };
 
   const openSegmentAnnotationPane = (segment: SourceSegment, annotationId?: string) => {
+    const start = performance.now();
     if (!activateSegment(segment, { mode: "annotation" })) return;
+    requestAnimationFrame(() => metric('panel.annotation.frame', performance.now() - start));
     setAnnotationFocusId(annotationId ?? null);
-    updateZoom(() => 1);
     setSegmentOverlayOpen(true);
   };
 
@@ -1034,73 +1052,82 @@ function MineruPdfReaderBody({
     );
   }
 
-  const recordSide = selectedSegment?.bbox && (selectedSegment.bbox[0] + selectedSegment.bbox[2]) / 2 > 500 ? 'right' : 'left';
-  const segmentPanel = (
-selectedSegment ? (
-              <FloatingSegmentPanel
-                onClose={closeSegmentOverlay}
-                open={segmentOverlayVisible}
-                storageKey={noteMode === "annotation" ? "neuink.reader.segmentPanel.pdf" : `neuink.reader.blockNote.${entry.id}.${selectedSegment.uid}`}
-                compact={!bookMode}
-                preferredSide={recordSide}
-                layoutVersion={pageWidth}
-                label={noteMode === "annotation" ? "批注" : "块笔记"}
-                sourceSegmentUid={selectedSegment.uid}
-              >
-                {noteMode === "annotation" ? (
-                  <SegmentAnnotationEditor
-                    compact={!bookMode}
-                    annotations={annotations}
-                    busy={annotationBusy}
-                    draftScopeKey={editorScopeKey}
-                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
-                    selectedAnnotationId={annotationFocusId}
-                    showCloseButton={false}
-                    relatedSegmentUids={navigableSegments
-                      .filter(
-                        (segment) =>
-                          logicalSegmentUid(segment) === logicalSegmentUid(selectedSegment),
-                      )
-                      .map((segment) => segment.uid)}
-                    segments={navigableSegments}
-                    segment={selectedSegment}
-                    sourceEntryId={entry.id}
-                    workspaceRoot={workspaceRoot}
-                    onClose={closeSegmentOverlay}
-                    onDelete={scheduleAnnotationDelete}
-                    onModeChange={switchReaderPanelMode}
-                    onSave={saveAnnotation}
-                    onSelectAnnotation={(annotation) =>
-                      focusPdfAnnotation(annotation, selectedSegment)
-                    }
-                  />
-                ) : (
-                  <BlockNotePanel
-                    textScale={zoom}
-                    showModeSwitch={false}
-                    annotationCount={
-                      annotationsBySegmentUid.get(selectedSegment.uid)?.length ?? 0
-                    }
-                    busy={noteBusy}
-                    dirty={noteDirty}
-                    noteText={noteText}
-                    pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
-                    segment={selectedSegment}
-                    showCloseButton={false}
-                    sourceEntryId={entry.id}
-                    translatedText={
-                      translationBySegmentUid.get(selectedSegment.uid)?.translated_text ?? null
-                    }
-                    workspaceRoot={workspaceRoot}
-                    onClose={closeSegmentOverlay}
-                    onModeChange={switchReaderPanelMode}
-                    onNoteTextChange={updateNoteText}
-                    onSave={saveSegmentNote}
-                  />
-                )}
-              </FloatingSegmentPanel>
-            ) : null
-  );
+  const recordContent = selectedSegment ? (
+    <>
+      <BlockNotePanel
+        textScale={zoom}
+        onDiscardNote={discardNote}
+        annotations={annotationsBySegmentUid.get(logicalSegmentUid(selectedSegment))
+          ?? annotationsBySegmentUid.get(selectedSegment.uid) ?? []}
+        onOpenAnnotation={id => {
+          setAnnotationFocusId(id ?? null);
+          setNoteMode("annotation");
+        }}
+        showModeSwitch={false}
+        annotationCount={
+          annotationsBySegmentUid.get(selectedSegment.uid)?.length ?? 0
+        }
+        busy={noteBusy}
+        dirty={noteDirty}
+        noteText={noteText}
+        pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
+        segment={selectedSegment}
+        showCloseButton={false}
+        sourceEntryId={entry.id}
+        translatedText={
+          translationBySegmentUid.get(selectedSegment.uid)?.translated_text
+          ?? translationBySegmentUid.get(logicalSegmentUid(selectedSegment))?.translated_text
+          ?? null
+        }
+        workspaceRoot={workspaceRoot}
+        onClose={closeSegmentOverlay}
+        onModeChange={switchReaderPanelMode}
+        onNoteTextChange={updateNoteText}
+        onSave={saveSegmentNote}
+      />
+      {noteMode === "annotation" && (
+        <SegmentAnnotationEditor
+          compact dialogMode
+          annotations={annotations}
+          busy={annotationBusy}
+          draftScopeKey={editorScopeKey}
+          pdfDocument={pdfState.status === "ready" ? pdfState.document : null}
+          selectedAnnotationId={annotationFocusId}
+          showModeSwitch={false}
+          showCloseButton={false}
+          relatedSegmentUids={navigableSegments
+            .filter(
+              (segment) =>
+                logicalSegmentUid(segment) === logicalSegmentUid(selectedSegment),
+            )
+            .map((segment) => segment.uid)}
+          segments={navigableSegments}
+          segment={selectedSegment}
+          sourceEntryId={entry.id}
+          workspaceRoot={workspaceRoot}
+          onClose={() => {
+            setAnnotationFocusId(null);
+            setNoteMode("segment");
+          }}
+          onDelete={scheduleAnnotationDelete}
+          onModeChange={switchReaderPanelMode}
+          onSave={saveAnnotation}
+          onSelectAnnotation={(annotation) =>
+            focusPdfAnnotation(annotation, selectedSegment)
+          }
+        />
+      )}
+    </>
+  ) : null;
+  const segmentPanel = selectedSegment && segmentOverlayVisible ? (
+    <FloatingSegmentPanel onClose={closeSegmentOverlay} open={segmentOverlayVisible}
+      compact={!bookMode} preferredSide={recordSide} compactWidth={recordWidth}
+      onSideChange={bookMode ? undefined : setRecordSide} onResetSide={() => setRecordSide(null)}
+      storageKey="neuink.reader.segmentPanel.pdf" layoutVersion={pageWidth}
+      label="片段记录" sourceSegmentUid={selectedSegment.uid}>
+      {recordContent}
+    </FloatingSegmentPanel>
+  ) : null;
 
   return (
     <PaperReferencesProvider segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} pdfDocument={pdfState.status === "ready" ? pdfState.document : null} hoverEnabled={readerPreferences.paperReferenceHoverEnabled && !readingSession?.resizing}>
@@ -1109,6 +1136,7 @@ selectedSegment ? (
         workspaceRoot={workspaceRoot}
         titleCheckReloadKey={reloadKey}
         onRefreshEntries={onRefreshEntries}
+        paperSegments={segments}
         navigation={<ReadingNavigationControls segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} />}
         currentPage={currentPageIdx + 1}
         effectivePageDisplayMode={effectivePageDisplayMode}
@@ -1158,6 +1186,12 @@ selectedSegment ? (
         onZoomIn={() => { beginUserNavigation?.(); updateZoom((currentZoom) => currentZoom + PDF_ZOOM_STEP); }}
         onZoomOut={() => { beginUserNavigation?.(); updateZoom((currentZoom) => currentZoom - PDF_ZOOM_STEP); }}
         onZoomReset={() => { beginUserNavigation?.(); updateZoom(() => 1); }}
+        onCenterPage={() => {
+          const viewport = pdfScrollRef.current;
+          if (!viewport) return;
+          beginUserNavigation?.();
+          viewport.scrollLeft = Math.max(0, (viewport.scrollWidth - viewport.clientWidth) / 2);
+        }}
       />
     }>
       <PaperExportDialog
@@ -1203,9 +1237,10 @@ selectedSegment ? (
         data-reader-body
         className={`relative grid h-full min-h-0 min-w-0 overflow-hidden ${notePaneResizePreviewWidth !== null ? "is-note-pane-resizing" : ""}`}
         style={{
-          gridTemplateColumns: globalNotePaneOpen
-            ? `minmax(0, 1fr) 8px ${notePaneWidth}px`
-            : "minmax(0, 1fr)",
+          gridTemplateColumns: [
+            "minmax(0, 1fr)",
+            globalNotePaneOpen ? `8px ${notePaneWidth}px` : "",
+          ].filter(Boolean).join(" "),
           gridTemplateRows: "minmax(0, 1fr)",
         }}
       >
@@ -1244,8 +1279,8 @@ selectedSegment ? (
 
           <PdfReaderDocumentPane
             noteOverlay={!bookMode ? segmentPanel : undefined}
-            noteMargin={bookMode ? 0 : segmentOverlayVisible ? 300 : 36}
-            noteSide={recordSide}
+            recordWidth={fitRecord ? recordWidth : 0}
+            recordSide={recordSide}
             openedPanel={segmentOverlayVisible ? (noteMode === "annotation" ? "annotation" : "segment") : undefined}
             openedPanelSegmentUid={segmentOverlayVisible && selectedSegment ? logicalSegmentUid(selectedSegment) : undefined}
             activeAnnotationId={annotationFocusId}

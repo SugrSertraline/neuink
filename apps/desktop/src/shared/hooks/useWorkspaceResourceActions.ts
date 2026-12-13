@@ -742,11 +742,11 @@ export function useWorkspaceResourceActions({
   );
 
   const readEntryPdfReader = useCallback(
-    async (entryId: string) => {
+    async (entryId: string, recordsOnly = false) => {
       if (!root) {
         throw new Error('workspace is not open');
       }
-      return readPdfReader(root, entryId);
+      return recordsOnly ? readPdfReader(root, entryId, true) : readPdfReader(root, entryId);
     },
     [root]
   );

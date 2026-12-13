@@ -98,6 +98,18 @@ describe('PointerPreview', () => {
     expect(card.scrollTop).toBe(240);
   });
 
+  it('passes wheel over a short card to its own reading pane', () => {
+    const pane = document.createElement('div');
+    Object.defineProperties(pane, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    render(<PointerPreview anchor={{ x: 50, top: 50, bottom: 50 }} width={300} interactive
+      getScrollFallback={() => pane}>短预览</PointerPreview>);
+    const card = screen.getByText('短预览');
+    Object.defineProperties(card, { clientHeight: { value: 100 }, scrollHeight: { value: 100 } });
+    expect(fireEvent.wheel(card, { deltaY: 80 })).toBe(false);
+    expect(card.scrollTop).toBe(0);
+    expect(pane.scrollTop).toBe(80);
+  });
+
   it('bounds interactive previews to a narrow viewport and keeps the outside layer transparent to pointers', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(280);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);

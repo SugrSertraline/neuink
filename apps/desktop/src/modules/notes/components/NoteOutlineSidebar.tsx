@@ -3,7 +3,7 @@ import { ListTree, PanelLeftClose } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { collectNoteOutline, type NoteOutlineItem } from '../editor/noteOutline';
 import { revealNoteOutlinePosition } from '../editor/noteOutlineNavigation';
 
@@ -116,8 +116,8 @@ export function NoteOutlineSidebar({ editor, scrollRef, disabled = false }: {
             <Button type="button" size="xs" variant={showElements ? 'secondary' : 'ghost'} aria-pressed={showElements}
               onClick={() => setShowElements(true)}>全部元素</Button>
           </div>
-          <Input aria-label="搜索笔记目录" className="shrink-0" placeholder="搜索标题或元素" value={query}
-            onChange={event => setQuery(event.target.value)} />
+          <SearchInput label="搜索笔记目录" className="flex-none" placeholder="搜索标题或元素" value={query}
+            onValueChange={setQuery} />
           {error ? <p role="alert" className="shrink-0 text-xs text-destructive">{error}</p> : null}
           <nav aria-label="笔记文内定位" className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             onKeyDown={navigateRows}>

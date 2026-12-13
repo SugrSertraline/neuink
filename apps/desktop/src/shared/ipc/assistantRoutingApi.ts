@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type SemanticRoute = 'chat' | 'read' | 'edit' | 'research' | 'plan' | 'other';
 export type AssistantRouteSignals = {

@@ -1,3 +1,4 @@
+import { READER_BLOCK_PREVIEW_DELAY_MS } from '@/components/ui/hover-interactions';
 // @vitest-environment jsdom
 
 import { cloneElement, Profiler, type ProfilerOnRenderCallback } from 'react';
@@ -77,6 +78,7 @@ describe('PdfSourcePage performance boundaries', () => {
       ui.rerender(cloneElement(pdfSourcePage(page), { sentenceHoverEnabled: true, sentenceLinkEnabled: true,
         hoverPreviewEnabled: true, hoverPreviewShowOriginal: true, sentenceHoverShowOriginal: true, onToggleSegment }));
       act(() => vi.advanceTimersByTime(40));
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       const sentencePreview = ui.getByRole('region', { name: '片段悬停预览' });
       expect(sentencePreview.textContent).toContain('The model predicts future traffic.');
       expect(sentencePreview.textContent).not.toMatch(/第\s*2\s*句|点击定位/);
@@ -90,6 +92,7 @@ describe('PdfSourcePage performance boundaries', () => {
       fireEvent.pointerMove(hit, { buttons: 0, clientX: 100, clientY: 70 });
       act(() => vi.advanceTimersByTime(20));
       expect(ui.container.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('当前句原文暂不可用');
       ui.rerender(cloneElement(pdfSourcePage(page), { hoverPreviewEnabled: false, sentenceHoverEnabled: false,
         sentenceLinkEnabled: true, onToggleSegment }));
@@ -117,6 +120,7 @@ describe('PdfSourcePage performance boundaries', () => {
           translationBySegmentUid: new Map([[source.uid, translation]]), onToggleSegment }));
         fireEvent.pointerMove(hit, { buttons: 0, clientX: 100, clientY: 70 });
         act(() => vi.advanceTimersByTime(20));
+        act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
         const translatedPreview = ui.getByRole('region', { name: '片段悬停预览' });
         expect(translatedPreview.textContent).toContain('模型预测未来交通流量。');
         expect(translatedPreview.textContent).not.toContain('The model predicts future traffic.');
@@ -157,6 +161,7 @@ describe('PdfSourcePage performance boundaries', () => {
       fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 70 });
       act(() => vi.advanceTimersByTime(20));
       act(() => vi.advanceTimersByTime(40));
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       const preview = ui.getByRole('region', { name: '片段悬停预览' });
       expect(preview.textContent).toContain('模型预测未来交通流量。');
       expect(preview.textContent).not.toContain('早期交通模式发生变化。');
@@ -264,13 +269,24 @@ describe('PdfSourcePage performance boundaries', () => {
     const hit = ui.getByTestId('pdf-page-hit-layer-0');
     vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 0');
+    expect(ui.getAllByRole('button', { name: '打开片段记录' })).toHaveLength(1);
+    const recordAction = ui.getByRole('button', { name: '打开片段记录' });
+    fireEvent.pointerDown(recordAction, { button: 0 });
+    expect(recordAction.isConnected).toBe(true);
+    fireEvent.pointerUp(recordAction, { button: 0 });
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 201 });
     act(() => vi.advanceTimersByTime(20));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
+    expect(ui.getAllByRole('button', { name: '打开片段记录' })).toHaveLength(1);
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 1');
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 400 });
     act(() => vi.advanceTimersByTime(20));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 0');
+    fireEvent.pointerLeave(hit);
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
   });
 
   it('hands an open preview to native selection, closes with Escape, then resumes hover on movement', () => {
@@ -289,6 +305,7 @@ describe('PdfSourcePage performance boundaries', () => {
     textLayer.textContent = 'Chosen passage';
     hit.appendChild(textLayer);
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     fireEvent.pointerDown(textLayer, { button: 0, buttons: 1, clientX: 100, clientY: 100 });
     const range = document.createRange();
@@ -313,6 +330,7 @@ describe('PdfSourcePage performance boundaries', () => {
     expect(window.getSelection()?.isCollapsed).toBe(true);
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 270, clientY: 100 });
     act(() => vi.advanceTimersByTime(30));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
   });
 
@@ -326,11 +344,13 @@ describe('PdfSourcePage performance boundaries', () => {
       x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
     });
     fireEvent.pointerEnter(hitLayer, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     fireEvent.scroll(document);
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeNull();
     fireEvent.pointerMove(hitLayer, { buttons: 0, clientX: 110, clientY: 110 });
     act(() => { vi.advanceTimersByTime(20); });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     expect(interaction).not.toHaveBeenCalled();
   });
@@ -494,6 +514,7 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 400, clientY: 400 });
     act(() => vi.advanceTimersByTime(20));
     expect(ui.queryByRole('region', { name: '选区批注悬停预览' })).toBeNull();
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     const segmentPreview = ui.getByRole('region', { name: '片段悬停预览' });
     expect(segmentPreview.textContent).toContain('批注原文B');
     expect(segmentPreview.textContent).toContain('B 的译文');
@@ -505,6 +526,7 @@ describe('PdfSourcePage performance boundaries', () => {
     { segment: true, inline: false, master: true, selected: false, whole: true },
     { segment: false, inline: true, master: false, selected: true, whole: false },
   ])('keeps inline and segment annotation hover independent: %j', ({ segment, inline, master, selected, whole }) => {
+    vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', MouseEvent);
     const annotation = {
       annotation_id: 'annotation-1', segment_uid: 'segment-0', kind: 'translation',
@@ -523,6 +545,7 @@ describe('PdfSourcePage performance boundaries', () => {
     vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 200, clientY: 120 });
     expect(Boolean(ui.queryByRole('region', { name: '选区批注悬停预览' }))).toBe(selected);
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(Boolean(ui.queryByRole('region', { name: '片段悬停预览' }))).toBe(whole);
   });
 

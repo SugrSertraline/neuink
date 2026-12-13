@@ -1,3 +1,4 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { EntryPaperCards } from '@/modules/ideation/EntryPaperCards';
 import { withListItemSegments } from '@/shared/lib/listItemSegments';
 import { SegmentBookmarksProvider, usePublishSegmentNotes, type SetSegmentBookmark } from './SegmentBookmarks';
@@ -6,19 +7,11 @@ import {
   ListTodo,
   MessageSquareText
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { SegmentRecordsHeader } from './SegmentRecordsHeader';
 import { SegmentRecordsLoadStatus } from './SegmentRecordsLoadStatus';
 import { useSegmentRecordsData } from './useSegmentRecordsData';
@@ -76,6 +69,7 @@ import {
   getSegmentNoteValidation,
   getSegmentNoteVisibleText
 } from './pdf-reader/segmentNoteLimits';
+import { RecordPdfDemand } from './pdf-reader/SegmentSourceContextPreview';
 import { usePdfBytes } from './pdf-reader/usePdfBytes';
 import { usePdfDocument } from './pdf-reader/usePdfDocument';
 import { ReflowEntryReader } from './reflow/ReflowEntryReader';
@@ -149,7 +143,7 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     segmentUid: string
   ) => Promise<{ markdown_path: string; file_path: string }>;
   onReadMarkdownNote: (entryId: string, noteId: string) => Promise<NoteDocument>;
-  onReadPdfReader: (entryId: string) => Promise<PdfReaderResponse>;
+  onReadPdfReader: (entryId: string, recordsOnly?: boolean) => Promise<PdfReaderResponse>;
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
   onCloseSidePane: () => void;
@@ -300,12 +294,15 @@ export function EntryWorkspaceView({
     pendingNoteImageInsertion.noteId === note.note_id
       ? pendingNoteImageInsertion
       : null;
+  const loadRecords = useCallback((id: string) => onReadPdfReader(id, true), [onReadPdfReader]);
   const recordsData = useSegmentRecordsData({ entryId: entry.id, workspaceRoot,
     enabled: activeContentId === 'segment-notes' && Boolean(entry.pdfFileName),
-    refreshKey: `${pdfReaderReloadKey}:${segmentRecordReloadKey}`, load: onReadPdfReader });
+    refreshKey: `${pdfReaderReloadKey}:${segmentRecordReloadKey}`, load: loadRecords });
   const readerData = recordsData.data;
+  const [previewCount, setPreviewCount] = useState(0);
+  const requestPdf = useCallback((delta: number) => setPreviewCount(count => count + delta), []);
   const recordPdfBytes = usePdfBytes(
-    activeContentId === 'segment-notes' ? readerData?.pdf_path ?? null : null,
+    activeContentId === 'segment-notes' && previewCount > 0 ? readerData?.pdf_path ?? null : null,
     entry.pdfContentHash
   );
   const recordPdfState = usePdfDocument(
@@ -313,6 +310,7 @@ export function EntryWorkspaceView({
   );
 
   const content = (
+    <RecordPdfDemand.Provider value={requestPdf}>
     <SegmentBookmarksProvider key={`${workspaceRoot}:${entry.id}`} save={onSetSegmentBookmark}>
       <div className="grid h-full min-h-0 min-w-0 gap-3">
         <Card className={cn('grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] rounded-none py-0', activeContentId === 'overview' && 'border-0 shadow-none ring-0')}>
@@ -508,6 +506,7 @@ export function EntryWorkspaceView({
         </Card>
       </div>
     </SegmentBookmarksProvider>
+    </RecordPdfDemand.Provider>
   );
 
   if (standalone) {
@@ -997,32 +996,14 @@ function SegmentNotesOverview({
           : recordFilter === 'bookmark' ? { kinds: ['segment_note'], segment_uids: visibleNotes.filter(note => note.bookmarked).map(note => note.segment_uid) }
           : { kinds: recordFilter === 'note' ? ['segment_note'] : recordFilter === 'annotation' ? ['annotation'] : ['segment_note', 'annotation'] }} />
 
-      <Dialog open={clearNoteConfirmOpen} onOpenChange={setClearNoteConfirmOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>确认移除片段笔记？</DialogTitle>
-            <DialogDescription>
-              本次修改会直接移除当前片段的笔记，该片段将从记录列表中消失。确认后右侧编辑面板也会关闭。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setClearNoteConfirmOpen(false)}>
-              继续编辑
-            </Button>
-            <Button
-              disabled={busy}
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                setClearNoteConfirmOpen(false);
-                void deleteNote();
-              }}
-            >
-              确认移除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={clearNoteConfirmOpen} title="确认移除片段笔记？"
+        description="本次修改会直接移除当前片段的笔记，该片段将从记录列表中消失。确认后右侧编辑面板也会关闭。"
+        cancelLabel="继续编辑" confirmLabel="确认移除" busy={busy}
+        onCancel={() => setClearNoteConfirmOpen(false)}
+        onConfirm={() => {
+          setClearNoteConfirmOpen(false);
+          return deleteNote();
+        }} />
 
       <div className="flex min-h-0 flex-col overflow-hidden">
         <SegmentRecordsLoadStatus error={loadError} hasData={Boolean(readerData)} loading={loading} onRetry={onRetry} />
@@ -1056,7 +1037,8 @@ function SegmentNotesOverview({
                   const active = selectedSegment
                     ? logicalSegmentUid(selectedSegment) === logicalUid
                     : selectedSegmentUid === itemUid;
-                  const sourceText = segment?.markdown ?? segment?.text ?? '';
+                  const sourceSnapshot = note?.source_snapshot ?? itemAnnotations.find(item => item.segment_snapshot)?.segment_snapshot;
+                  const sourceText = segment?.markdown ?? segment?.text ?? sourceSnapshot?.markdown ?? sourceSnapshot?.text ?? '';
                   return (
                     <button
                       className={cn(
@@ -1126,7 +1108,7 @@ function SegmentNotesOverview({
                 segments={sourceSegments}
                 selectedAnnotationId={null}
                 showCloseButton={false}
-                sourceInitiallyExpanded
+                sourceInitiallyExpanded={false}
                 sourceEntryId={entry.id}
                 workspaceRoot={workspaceRoot}
                 onClose={() => undefined}
@@ -1145,7 +1127,7 @@ function SegmentNotesOverview({
                 pdfDocument={pdfDocument}
                 segment={selectedSegment}
                 showCloseButton={false}
-                sourceInitiallyExpanded
+                sourceInitiallyExpanded={false}
                 highlightSelections={selectedAnnotations.flatMap((annotation) =>
                   annotation.text_selection ? [annotation.text_selection] : []
                 )}

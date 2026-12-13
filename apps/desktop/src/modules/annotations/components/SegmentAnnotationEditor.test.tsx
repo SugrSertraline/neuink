@@ -128,3 +128,17 @@ it('shows only the clicked annotation in the compact reader panel', () => {
   expect(screen.getByText('A useful conclusion')).toBeTruthy();
   expect(screen.queryByText('Second annotation')).toBeNull();
 });
+
+it.each([true, false])('opens directly in a modal form, editing existing=%s', async existing => {
+  const onClose = vi.fn(), onSave = vi.fn().mockResolvedValue(true);
+  render(<SegmentAnnotationEditor annotations={[annotation]} busy={false} compact dialogMode
+    selectedAnnotationId={existing ? annotation.annotation_id : null}
+    segment={segment} segments={[segment]} sourceEntryId="entry-1" workspaceRoot={null}
+    onClose={onClose} onDelete={vi.fn()} onModeChange={vi.fn()} onSave={onSave} />);
+  const field = await screen.findByRole('textbox') as HTMLTextAreaElement;
+  expect(field.value).toBe(existing ? annotation.content : '');
+  fireEvent.change(field, { target: { value: 'Draft text' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ annotationId: existing ? annotation.annotation_id : null, content: 'Draft text' }));
+});

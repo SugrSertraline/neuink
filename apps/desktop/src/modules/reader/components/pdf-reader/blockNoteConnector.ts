@@ -16,7 +16,11 @@ export function blockNoteConnector(note: ConnectorRect, block: ConnectorRect) {
   } else return null;
   const horizontal = side === 'left' || side === 'right';
   const middle = horizontal ? (start[0] + end[0]) / 2 : (start[1] + end[1]) / 2;
+  // Aligned endpoints would otherwise flatten the cubic into a straight line.
+  const bend = horizontal && Math.abs(ny - by) < 24
+    ? (Math.min(ny, by) < 32 ? 1 : -1) * Math.min(24, Math.abs(end[0] - start[0]) * 0.35)
+    : 0;
   return { side, start, end, path: horizontal
-    ? `M ${start[0]} ${start[1]} C ${middle} ${start[1]}, ${middle} ${end[1]}, ${end[0]} ${end[1]}`
+    ? `M ${start[0]} ${start[1]} C ${middle} ${start[1] + bend}, ${middle} ${end[1] + bend}, ${end[0]} ${end[1]}`
     : `M ${start[0]} ${start[1]} C ${start[0]} ${middle}, ${end[0]} ${middle}, ${end[0]} ${end[1]}` };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   PDF_MAX_ZOOM,
@@ -16,6 +16,7 @@ type UsePdfReaderZoomOptions = {
   entryId: string;
   onInteractionStart: () => void;
   viewportWidth: number;
+  fitRecord?: boolean;
   pageDisplayMode: 'single' | 'dual';
 };
 
@@ -23,6 +24,7 @@ export function usePdfReaderZoom({
   entryId,
   onInteractionStart,
   viewportWidth,
+  fitRecord = false,
   pageDisplayMode,
 }: UsePdfReaderZoomOptions) {
   const [zoom, setZoom] = useState(() => readStoredPdfZoom(entryId));
@@ -42,12 +44,14 @@ export function usePdfReaderZoom({
     wheelSample.current = null;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     entryIdRef.current = entryId;
     cancelWheel();
-    zoomRef.current = readStoredPdfZoom(entryId);
+    // Opening a record temporarily fits the remaining space. Restore the
+    // paper's independent zoom when the card closes.
+    zoomRef.current = fitRecord ? 1 : readStoredPdfZoom(entryId);
     setZoom(zoomRef.current);
-  }, [entryId, cancelWheel]);
+  }, [entryId, fitRecord, cancelWheel]);
 
   useEffect(
     () => () => {
@@ -80,9 +84,9 @@ export function usePdfReaderZoom({
     if (nextZoom === zoomRef.current) return;
     zoomRef.current = nextZoom;
     beginZoomInteraction();
-    writeStoredPdfZoom(entryIdRef.current, nextZoom);
+    if (!fitRecord) writeStoredPdfZoom(entryIdRef.current, nextZoom);
     setZoom(nextZoom);
-  }, [beginZoomInteraction]);
+  }, [beginZoomInteraction, fitRecord]);
 
   const updateZoom = useCallback(
     (updater: (currentZoom: number) => number) => {
@@ -139,7 +143,7 @@ export function resolvePdfPageWidth({
 
 function clampZoom(value: number) {
   return (
-    Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, value)) * 100) /
+    Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, value)) * 100 + 1e-9) /
     100
   );
 }

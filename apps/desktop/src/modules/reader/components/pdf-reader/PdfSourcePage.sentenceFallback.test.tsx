@@ -1,3 +1,4 @@
+import { READER_BLOCK_PREVIEW_DELAY_MS } from '@/components/ui/hover-interactions';
 // @vitest-environment jsdom
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { ComponentProps } from 'react';
@@ -87,9 +88,10 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     });
     hit.append(layer);
   }
-  const hover = (x = 100, y = 70) => {
+  const hover = (x = 100, y = 70, waitForPreview = true) => {
     fireEvent.pointerMove(hit, { buttons: 0, clientX: x, clientY: y });
     act(() => vi.advanceTimersByTime(20));
+    if (waitForPreview) act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
   };
   return { ...ui, hit, layer, source, props, hover,
     update: (next: Partial<Props>) => { Object.assign(props, next); ui.rerender(<PdfSourcePage {...props} />); },
@@ -217,7 +219,7 @@ describe('PDF sentence translation fallback', () => {
       expect(ui.getByText(/点击句子右上方按钮/)).toBeTruthy();
       const button = ui.getByRole('button', { name: '选中此句' });
       // Cross whitespace between text and button without losing the action.
-      ui.hover(430, 70);
+      ui.hover(430, 70, false);
       fireEvent.pointerEnter(button);
       act(() => vi.advanceTimersByTime(200));
       fireEvent.pointerDown(button, { button: 0 });
@@ -368,7 +370,7 @@ describe('PDF sentence translation fallback', () => {
     const ui = setup();
     ui.hover();
     let preview = ui.getByRole('region', { name: '片段悬停预览' });
-    ui.hover(100, 145);
+    ui.hover(100, 145, false);
     fireEvent.pointerEnter(preview);
     act(() => vi.advanceTimersByTime(200));
     fireEvent.scroll(preview, { target: { scrollTop: 100 } });

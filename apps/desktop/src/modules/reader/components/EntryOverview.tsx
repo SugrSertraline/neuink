@@ -17,6 +17,7 @@ import { BookCover } from './book/BookCover';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
 import { EntryEditPage } from '@/modules/library/components/EntryEditPage';
 import { EntryPdfActions, type EntryPdfHandlers } from '@/modules/library/components/EntryPdfActions';
+import { EntryFieldRecommendations } from './EntryFieldRecommendations';
 import { EntryTagRecommendations } from './EntryTagRecommendations';
 import { buildTagPathById } from '@/modules/library/utils/tagTree';
 import { TagDisplaySettingsMenu } from '@/modules/library/components/TagDisplaySettingsMenu';
@@ -107,6 +108,9 @@ export function EntryOverview({
   if (editOpen) return <EntryEditPage key={`${workspaceRoot}:${entry.id}`} entry={entry} tags={tags} workspaceRoot={workspaceRoot ?? null}
     scopeKey={editorScopeKey} onUpdateEntry={onUpdateEntry} onBack={() => setEditOpen(false)} />;
 
+  const fieldRecommendations = workspaceRoot && onRefreshEntries && entry.status === 'Parsed' && !entry.sourceInfo?.kinds.length
+    ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} refresh={onRefreshEntries} />
+    : null;
   return (
     <ReaderSurfaceFrame className="entry-overview bg-card" toolbar={
       <EntryContentHeader className="bg-card" contentTitle="条目概览" entryTitle={entry.title} showEntryTitle={false}>
@@ -199,8 +203,9 @@ export function EntryOverview({
           organization={entry.sourceInfo.zotero_organization} tags={tags} tagPaths={tagPaths}
           onAddTagPath={path => onApplyEntryTagPaths ? onApplyEntryTagPaths(entry.id, [path]) : onUpdateEntry(entry.id, { title: entry.title, fields: entry.fields, tagPaths: [...new Set([...tagPaths, path])] })} /></div> : null}
 
-        {customFields.length > 0 ? (
-          <ReaderSection className="entry-overview-section" title="条目属性" description="创建或编辑条目时保存的补充信息">
+        {customFields.length > 0 || fieldRecommendations ? (
+          <ReaderSection className="entry-overview-section" title="条目属性" actions={fieldRecommendations}
+            description={customFields.length ? '创建或编辑条目时保存的补充信息' : '可根据论文正文推荐属性，核对后保存。'}>
             <dl className="entry-overview-fields grid gap-x-8 gap-y-4">
               {customFields.map(([key, value]) => (
                 <div className="min-w-0" key={key}>

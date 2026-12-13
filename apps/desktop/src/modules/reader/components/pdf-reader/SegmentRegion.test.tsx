@@ -16,38 +16,26 @@ describe('PDF segment preview layout', () => {
     expect(long.contentStyle.columnCount).toBe(1);
   });
 
-  it('offers a direct add-note button on hover without selecting the block', () => {
-    const open = vi.fn(), toggle = vi.fn(), annotations = vi.fn();
+  it('offers one records button on hover without selecting the block', () => {
+    const open = vi.fn(), toggle = vi.fn();
     const region = <SegmentRegion active={false} flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
       pageIdx={0} previewPosition={null} previewAnnotations={[]} previewNote={null}
       previewShowOriginal={false} previewShowTranslation={false} previewShowNote={false} previewShowAnnotation={false} previewShowRegion={false}
       regionBbox={[100, 100, 800, 300]} regionId="note-hover" segment={{ uid: 'note-hover', markdown: null, segment_type: 'paragraph', page_idx: 0, text: 'Text', bbox: [100, 100, 800, 300] }}
       showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
-      onOpenNote={open} onOpenAnnotation={annotations} annotationCount={3} onToggleSegment={toggle} />;
+      onOpenNote={open} onToggleSegment={toggle} />;
     const ui = render(region);
-    fireEvent.click(ui.getByRole('button', { name: '添加块笔记' }));
+    fireEvent.click(ui.getByRole('button', { name: '打开片段记录' }));
     expect(open).toHaveBeenCalledOnce();
     expect(toggle).not.toHaveBeenCalled();
     ui.rerender(cloneElement(region, { openedPanel: 'segment' }));
-    expect(ui.queryByRole('button', { name: '添加块笔记' })).toBeNull();
-    fireEvent.click(ui.getByRole('button', { name: '添加块批注' }));
-    expect(annotations).toHaveBeenCalledOnce();
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
     ui.rerender(cloneElement(region, { openedPanel: 'annotation' }));
-    expect(ui.queryByRole('button', { name: '添加块批注' })).toBeNull();
-    expect(ui.getByRole('button', { name: '添加块笔记' })).toBeTruthy();
-    const first = { annotation_id: 'a1', segment_uid: 'note-hover', kind: 'comment', content: 'First', importance: 'normal' as const, created_at: '', updated_at: '' };
-    const second = { ...first, annotation_id: 'a2', content: 'Second' };
-    ui.rerender(cloneElement(region, { previewAnnotations: [first, second], openedPanel: undefined }));
-    fireEvent.pointerEnter(ui.getByRole('button', { name: '打开批注 2' }));
-    expect(ui.container.querySelector('[data-annotation-anchor-preview]')).toBeTruthy();
-    fireEvent.click(ui.getByRole('button', { name: '打开批注 2' }));
-    expect(annotations).toHaveBeenLastCalledWith(region.props.segment, 'a2');
-    ui.rerender(cloneElement(region, { previewAnnotations: [first, second], openedPanel: 'annotation', openedAnnotationId: 'a2' }));
-    expect(ui.queryByRole('button', { name: '打开批注 2' })).toBeNull();
-    expect(ui.getByRole('button', { name: '打开批注 1' })).toBeTruthy();
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
   });
 
-  it('lets paragraph previews receive pointers and scroll without closing or selecting the source', () => {
+  it('lets paragraph previews receive pointers and scroll without closing or selecting the source', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
     const onEnter = vi.fn(), onLeave = vi.fn(), onToggle = vi.fn();
     const view = render(<SegmentRegion active flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
       pageIdx={0} previewPosition={{ x: 100, segmentTop: 100, segmentBottom: 150 }} previewAnnotations={[]} previewNote={null}
@@ -55,7 +43,8 @@ describe('PDF segment preview layout', () => {
       regionBbox={[100, 100, 800, 300]} regionId="long-paragraph" segment={{ uid: 'long-paragraph', segment_type: 'paragraph', page_idx: 0, markdown: null, text: '长正文。'.repeat(500), bbox: [100, 100, 800, 300] }}
       showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
       onPreviewPointerEnter={onEnter} onPreviewPointerLeave={onLeave} onToggleSegment={onToggle} />);
-    const preview = view.getByRole('region', { name: '片段悬停预览' });
+    expect(view.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    const preview = await view.findByRole('region', { name: '片段悬停预览' });
     expect(preview.className).toContain('overflow-y-auto');
     fireEvent.pointerEnter(preview);
     expect(onEnter).toHaveBeenCalled();
@@ -66,6 +55,9 @@ describe('PDF segment preview layout', () => {
     fireEvent.pointerLeave(preview);
     expect(onLeave).toHaveBeenCalled();
     fireEvent.keyDown(preview, { key: 'Escape' });
+    expect(preview.classList.contains('reader-hover-exit')).toBe(true);
+    expect(preview.hasAttribute('inert')).toBe(true);
+    await waitFor(() => expect(preview.isConnected).toBe(false));
     expect(view.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
   });
   beforeEach(() => {
@@ -79,6 +71,7 @@ describe('PDF segment preview layout', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -243,14 +236,12 @@ describe('PDF segment preview layout', () => {
         translationVisible={false}
         workspaceRoot={null}
         onOpenNote={vi.fn()}
-        onOpenAnnotation={vi.fn()}
         onAddSourceLink={vi.fn()}
         onToggleSegment={vi.fn()}
       />
     );
 
-    expect((document.querySelector('[data-block-action="note"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
-    expect((document.querySelector('[data-block-action="annotation"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
+    expect((document.querySelector('[data-block-action="records"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
     expect(document.querySelector('[title="1 个笔记引用"]')?.className).toContain('-translate-x-full');
   });
 

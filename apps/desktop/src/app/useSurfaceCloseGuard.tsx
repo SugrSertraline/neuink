@@ -71,7 +71,7 @@ export function useSurfaceCloseGuard({ root, onClose }: { root: string | null; o
     finally { busyRef.current = false; if (live.current) setBusy(false); }
   };
   const dialog = <Dialog open={pending !== null && pending.root === root} onOpenChange={(open) => { if (!open && !busyRef.current) setPending(null); }}>
-    <DialogContent showCloseButton={!busy} onCloseAutoFocus={(event) => {
+    <DialogContent closeDisabled={busy} onCloseAutoFocus={(event) => {
       event.preventDefault();
       const target = returnFocus.current;
       if (target?.root === context.current.root && target.element.isConnected) target.element.focus();

@@ -102,7 +102,7 @@ export function SearchDialog({
           if (event.key === 'Enter' && event.nativeEvent.isComposing) event.stopPropagation();
         }}
       >
-        <div className="border-b bg-popover p-3">
+        <div className="border-b bg-popover p-3 [&_[data-slot=command-input-wrapper]]:pr-9">
           <CommandInput
             autoFocus
             className="pr-8"
@@ -113,7 +113,7 @@ export function SearchDialog({
           />
           {!commandMode && busy ? (
             <Loader2
-              className="absolute right-6 top-6 size-4 animate-spin text-muted-foreground"
+              className="absolute right-14 top-6 size-4 animate-spin text-muted-foreground"
               aria-hidden="true"
             />
           ) : null}

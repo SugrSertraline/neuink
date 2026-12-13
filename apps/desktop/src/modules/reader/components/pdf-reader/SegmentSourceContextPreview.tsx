@@ -1,6 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -19,6 +19,8 @@ import type { AnnotationTextSelection, SourceSegment } from '@/shared/types/doma
 
 import { readCachedPdfSegmentSnapshot } from '../reflow/pdfSourceSnapshot';
 import { useStoredCollapseState } from './useStoredCollapseState';
+
+export const RecordPdfDemand = createContext<((delta: number) => void) | null>(null);
 
 export function SegmentSourceContextPreview({
   defaultExpanded = false,
@@ -61,6 +63,13 @@ export function SegmentSourceContextPreview({
   const localOriginalUrl = pdfFallbackUrl ?? originalImageUrl;
   const originalPreviewIsPdf = Boolean(pdfFallbackUrl);
   const displayMode = embeddedOriginal ? 'original' : mode;
+  const shouldRenderPdf = (embeddedOriginal || !collapsed) && displayMode === 'original';
+  const requestPdf = useContext(RecordPdfDemand);
+  useEffect(() => {
+    if (!requestPdf || !shouldRenderPdf) return;
+    requestPdf(1);
+    return () => requestPdf(-1);
+  }, [requestPdf, shouldRenderPdf]);
   const originalHighlights = useMemo(
     () => buildPdfOriginalHighlights(segment, highlightSelections),
     [highlightSelections, segment]
@@ -70,7 +79,7 @@ export function SegmentSourceContextPreview({
     let cancelled = false;
 
     setPdfFallbackUrl(null);
-    if (displayMode !== 'original' || !pdfDocument) {
+    if (!shouldRenderPdf || !pdfDocument) {
       setPdfFallbackLoading(false);
       return () => {
         cancelled = true;
@@ -93,7 +102,7 @@ export function SegmentSourceContextPreview({
     return () => {
       cancelled = true;
     };
-  }, [displayMode, pdfDocument, segment, originalImageUrl]);
+  }, [shouldRenderPdf, pdfDocument, segment]);
 
   const sourceContent = displayMode === 'parsed' ? (
     highlightSelections.length > 0 ? (

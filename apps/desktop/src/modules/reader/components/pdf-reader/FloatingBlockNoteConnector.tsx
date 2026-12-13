@@ -30,6 +30,7 @@ export function FloatingBlockNoteConnector({ panelRef, segmentUid, open, layoutK
     const schedule = () => { if (frame === null) frame = requestAnimationFrame(() => { frame = null; measure(); }); };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
+    if (panelRef.current) resize.observe(panelRef.current);
     const mutation = new MutationObserver(schedule);
     mutation.observe(host, { childList: true, subtree: true });
     host.addEventListener('scroll', schedule, true);

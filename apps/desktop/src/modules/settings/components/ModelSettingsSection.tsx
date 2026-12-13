@@ -1,10 +1,10 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { AssistantDebugSetting } from './AssistantDebugSetting';
 import { LocalAgentSettingsSection } from './LocalAgentSettingsSection';
 import { CheckCircle2, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { SettingsGroup, SettingsPage } from './SettingsPrimitives';
 import { TaskModelSetting, modelUsage } from './TaskModelSetting';
 import { ModelProfileEditor } from './ModelProfileEditor';
@@ -79,43 +79,23 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                   recovery={modelEditor.recovery} onSaved={modelEditor.saved} onDiscard={modelEditor.saved} />
                 {modelEditor.dialog}
     
-                <Dialog open={Boolean(deleteConfirmProfile)} onOpenChange={(open) => {
-                  if (!open) {
-                    setDeleteConfirmProfile(null);
-                  }
-                }}>
-                  <DialogContent className="sm:max-w-md">
-                    <DialogHeader>
-                      <DialogTitle>删除模型配置</DialogTitle>
-                      <DialogDescription>
+                <DestructiveActionDialog
+                  open={Boolean(deleteConfirmProfile)}
+                  title="删除模型配置"
+                  description={<>
                         确认删除“{deleteConfirmProfile?.name}”？引用该连接的任务和翻译需要重新选择模型，不会自动切换。
                         {deleteConfirmProfile && modelUsage(props, deleteConfirmProfile.id).length > 0 &&
                           <span className="mt-2 block">当前用于{modelUsage(props, deleteConfirmProfile.id).join('、')}。</span>}
-                      </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter className="sm:justify-center">
-                      <Button disabled={busy} size="sm" type="button" variant="outline" onClick={() => setDeleteConfirmProfile(null)}>
-                        取消
-                      </Button>
-                      <Button
-                        disabled={busy || !deleteConfirmProfile}
-                        size="sm"
-                        type="button"
-                        variant="destructive"
-                        onClick={() => {
-                          const profileId = deleteConfirmProfile?.id;
-                          if (!profileId) {
-                            return;
-                          }
-                          void Promise.resolve(onDeleteProfile(profileId)).then(() => setDeleteConfirmProfile(null));
-                        }}
-                      >
-                        <Trash2 />
-                        删除
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
+                      </>}
+                  confirmLabel="删除"
+                  busy={busy}
+                  onCancel={() => setDeleteConfirmProfile(null)}
+                  onConfirm={async () => {
+                    if (!deleteConfirmProfile?.id) return;
+                    await onDeleteProfile(deleteConfirmProfile.id);
+                    setDeleteConfirmProfile(null);
+                  }}
+                />
             </SettingsPage>
             </>
   );

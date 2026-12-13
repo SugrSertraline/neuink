@@ -133,7 +133,7 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
   };
 
   return <Dialog open={open} onOpenChange={(next) => { if (!busyRef.current) onOpenChange(next); }}>
-    <DialogContent layout="bounded" className="max-w-[42rem] gap-3 sm:max-w-[42rem]" showCloseButton={!busy} onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogContent layout="bounded" className="max-w-[42rem] gap-3 sm:max-w-[42rem]" closeDisabled={busy} onCloseAutoFocus={onCloseAutoFocus}>
       <DialogHeader className="shrink-0 pr-6">
         <DialogTitle>{scopeLabel ?? (noteId ? '导出文档笔记' : '导出阅读成果')}</DialogTitle>
         <DialogDescription className="space-y-1" asChild><div>

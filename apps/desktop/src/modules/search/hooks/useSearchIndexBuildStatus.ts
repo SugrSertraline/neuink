@@ -32,7 +32,13 @@ export function useSearchIndexBuildStatus({
       try {
         const next = await getSearchIndexBuildStatus(root);
         if (!cancelled) {
-          setStatus(next);
+          // Idle responses can receive a new server timestamp on every poll.
+          // Keep the previous object unless displayed progress really changed.
+          setStatus(prev => prev && prev.root === next.root && prev.state === next.state &&
+            prev.scope === next.scope && prev.phase === next.phase && prev.completed === next.completed &&
+            prev.total === next.total && prev.message === next.message && prev.error === next.error &&
+            (next.state === 'idle' || (prev.started_at_ms === next.started_at_ms && prev.updated_at_ms === next.updated_at_ms))
+            ? prev : next);
           setError(null);
         }
       } catch (caught) {

@@ -1,3 +1,4 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Extension, markInputRule } from '@tiptap/core';
 import Color from '@tiptap/extension-color';
@@ -13,14 +14,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { SegmentBookmarkButton } from '../SegmentBookmarks';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { MarkdownTextStyle } from '@/modules/notes/editor/MarkdownTextStyle';
 import { sanitizePastedNoteHtml } from '@/modules/notes/editor/pasteSanitizer';
@@ -77,6 +70,8 @@ export function SegmentNoteEditor({
   sourceInitiallyExpanded = false,
   showCloseButton = true,
   showModeSwitch = true,
+  showSourceContext = true,
+  dialogMode = false,
   segment,
   sourceEntryId,
   translatedText,
@@ -97,6 +92,8 @@ export function SegmentNoteEditor({
   sourceInitiallyExpanded?: boolean;
   showCloseButton?: boolean;
   showModeSwitch?: boolean;
+  showSourceContext?: boolean;
+  dialogMode?: boolean;
   segment: SourceSegment | null;
   sourceEntryId: string;
   translatedText?: string | null;
@@ -143,7 +140,7 @@ export function SegmentNoteEditor({
     editorProps: {
       attributes: {
         class:
-          'segment-note-editor h-full min-h-0 overflow-x-hidden overflow-y-auto rounded-md border bg-white px-3 py-3 pb-8 text-sm leading-6 outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 [&_blockquote]:border-l-4 [&_blockquote]:border-primary/40 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_hr]:my-3 [&_hr]:border-border [&_ol]:ml-5 [&_ol]:list-decimal [&_pre]:my-2 [&_ul]:ml-5 [&_ul]:list-disc'
+          'segment-note-editor h-full min-h-0 overflow-x-hidden overflow-y-auto rounded-md border bg-background px-3 py-3 pb-8 text-sm leading-6 outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 [&_blockquote]:border-l-4 [&_blockquote]:border-primary/40 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_h2]:mb-2 [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_hr]:my-3 [&_hr]:border-border [&_ol]:ml-5 [&_ol]:list-decimal [&_pre]:my-2 [&_ul]:ml-5 [&_ul]:list-disc'
       },
       transformPastedHTML: sanitizePastedNoteHtml
     },
@@ -154,7 +151,7 @@ export function SegmentNoteEditor({
   });
 
   const noteValidation = getSegmentNoteValidation(visibleNoteText);
-  useEffect(() => { editor?.setEditable(!recovery.loading && !recovery.pending, false); }, [editor, recovery.loading, recovery.pending]);
+  useEffect(() => { editor?.setEditable(!busy && !recovery.loading && !recovery.pending, false); }, [editor, busy, recovery.loading, recovery.pending]);
 
   useEffect(() => {
     if (!editor) {
@@ -185,30 +182,32 @@ export function SegmentNoteEditor({
 
   return (
     <aside data-guide="segment-editor" className={cn('grid h-full min-h-0 min-w-0 max-w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-l bg-card', className)}>
-      <div className="min-w-0 border-b bg-muted/40 px-3 py-2">
+      <div className={cn("min-w-0 border-b bg-muted/40 px-3 py-2", dialogMode && "pr-12")}>
         <EditRecoveryNotice recovery={recovery} />
-        <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">片段笔记</div>
-            <div className="mt-0.5 truncate text-xs text-muted-foreground">
+            <div className="truncate text-sm font-semibold">{dialogMode ? '编辑片段笔记' : '片段笔记'}</div>
+            {showSourceContext && <div className="mt-0.5 truncate text-xs text-muted-foreground">
               {segment
                 ? `${segmentTypeLabel(segment.segment_type)} · 第 ${segment.page_idx + 1} 页`
                 : '请先选择一个片段'}
-            </div>
+            </div>}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            <ReadingExportButton entryId={sourceEntryId} workspaceRoot={workspaceRoot} compact
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {!showSourceContext && segment && <SegmentBookmarkButton segment={segment} disabled={busy || noteValidation.overLimit}
+              beforeRemember={dirty ? onSave : undefined} />}
+            {!dialogMode && <ReadingExportButton entryId={sourceEntryId} workspaceRoot={workspaceRoot} compact
               scope={{ kinds: ['segment_note'], segment_uids: segment ? [segment.uid, logicalSegmentUid(segment)] : [] }}
               scopeLabel="导出当前片段笔记" disabled={!segment || busy || dirty || !hasNoteText(noteText)}
-              disabledReason={dirty ? '请先保存片段笔记再导出' : busy ? '请等待保存完成' : '当前片段没有已保存笔记'} preselectScope />
+              disabledReason={dirty ? '请先保存片段笔记再导出' : busy ? '请等待保存完成' : '当前片段没有已保存笔记'} preselectScope />}
             {busy ? <Badge variant="outline">保存中</Badge> : null}
             {!busy && dirty ? <Badge variant="secondary">未保存</Badge> : null}
             {!busy && segment && !hasNoteText(noteText) ? (
               <Badge variant="outline">空白</Badge>
             ) : null}
 
-            <Button
+            {!dialogMode && <Button
               disabled={!segment || busy || !dirty || noteValidation.overLimit}
               size="sm"
               type="button"
@@ -220,7 +219,7 @@ export function SegmentNoteEditor({
                 <Save size={14} aria-hidden="true" />
               )}
               保存
-            </Button>
+            </Button>}
 
             {onDelete ? (
               <Button
@@ -261,13 +260,13 @@ export function SegmentNoteEditor({
         />}
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden p-3">
+      <div className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", showSourceContext ? "p-3" : "p-2")}>
         {segment ? (
           <div className="flex h-full min-h-0 min-w-0 flex-col gap-3">
-            <section className="shrink-0 rounded-md border bg-muted/30 px-3 py-2">
+            {showSourceContext && <section className="shrink-0 rounded-md border bg-muted/30 px-3 py-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="min-w-[11rem] flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-foreground">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center flex-wrap gap-1.5 text-xs font-semibold text-foreground">
                     <FileText size={13} aria-hidden="true" />
                     <span>来源上下文</span>
                     <span className="font-normal text-muted-foreground">第 {segment.page_idx + 1} 页 · {segmentTypeLabel(segment.segment_type)}</span>
@@ -329,16 +328,16 @@ export function SegmentNoteEditor({
                   />
                 </div>
               ) : null}
-            </section>
+            </section>}
 
-            <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-t border-border pt-3">
+            <div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden", showSourceContext && "border-t border-border pt-3")}>
               <TipTapToolbar editor={editor} disabled={recovery.loading || Boolean(recovery.pending)} />
               <div className="relative min-h-0 min-w-0 overflow-hidden [&_.tiptap]:h-full">
                 <EditorContent className="h-full min-h-0" editor={editor} />
                 <div
                   aria-live="polite"
                   className={cn(
-                    'pointer-events-none absolute bottom-2 right-2 rounded bg-white/90 px-1 text-[11px] leading-4 shadow-sm',
+                    'pointer-events-none absolute bottom-2 right-2 rounded bg-card/90 px-1 text-[11px] leading-4 shadow-sm',
                     noteValidation.overLimit ? 'text-destructive' : 'text-muted-foreground'
                   )}
                 >
@@ -357,31 +356,12 @@ export function SegmentNoteEditor({
         )}
       </div>
 
-      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>删除片段笔记？</DialogTitle>
-            <DialogDescription>此操作会移除当前片段的笔记，无法撤销。</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button disabled={busy} type="button" variant="outline" onClick={() => setDeleteDialogOpen(false)}>
-              取消
-            </Button>
-            <Button
-              disabled={busy}
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                void Promise.resolve(onDelete?.()).then((deleted) => {
-                  if (deleted !== false) setDeleteDialogOpen(false);
-                });
-              }}
-            >
-              删除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={deleteDialogOpen} title="删除片段笔记？"
+        description="此操作会移除当前片段的笔记，无法撤销。" confirmLabel="删除"
+        busy={busy} onCancel={() => setDeleteDialogOpen(false)}
+        onConfirm={async () => {
+          if (await onDelete?.() !== false) setDeleteDialogOpen(false);
+        }} />
     </aside>
   );
 }

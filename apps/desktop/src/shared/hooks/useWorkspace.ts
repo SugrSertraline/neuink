@@ -135,17 +135,19 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
       }
       const entriesCurrent = readScope.begin(workspaceRoot, 'entries');
       const trashCurrent = readScope.begin(workspaceRoot, 'trash');
-      const [nextEntries, nextTrashedEntries, nextTrashItems] = await Promise.all([
-        listEntries(workspaceRoot),
-        listTrashedEntries(workspaceRoot),
-        listTrashItems(workspaceRoot)
+      await Promise.all([
+        listEntries(workspaceRoot).then(entries => {
+          if (!entriesCurrent()) return;
+          setEntries(entries);
+          selectFirstEntry(entries);
+        }),
+        listTrashedEntries(workspaceRoot).then(entries => {
+          if (entriesCurrent()) setTrashedEntries(entries);
+        }),
+        listTrashItems(workspaceRoot).then(items => {
+          if (trashCurrent()) setTrashItems(items);
+        })
       ]);
-      if (entriesCurrent()) {
-        setEntries(nextEntries);
-        setTrashedEntries(nextTrashedEntries);
-        selectFirstEntry(nextEntries);
-      }
-      if (trashCurrent()) setTrashItems(nextTrashItems);
     },
     [readScope, root, selectFirstEntry]
   );

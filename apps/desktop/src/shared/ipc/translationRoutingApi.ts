@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { TranslationServiceProvider } from './selectionTranslationApi';
 
 export type TranslationKind = 'word' | 'selection' | 'segment' | 'paragraph' | 'document';

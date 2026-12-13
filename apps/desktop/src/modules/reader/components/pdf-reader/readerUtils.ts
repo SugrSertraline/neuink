@@ -97,6 +97,12 @@ function compareSegments(left: SourceSegment, right: SourceSegment) {
   return left.uid.localeCompare(right.uid);
 }
 
+export function recordSideForSegment(segment: Pick<SourceSegment, 'bbox' | 'page_idx'> | null, spread = false) {
+  if (spread && segment) return segment.page_idx % 2 === 1 ? 'right' : 'left';
+  const box = normalizeBbox(segment?.bbox ?? null);
+  return box && (box[0] + box[2]) / 2 > 500 ? 'right' : 'left';
+}
+
 export function normalizeBbox(bbox: SourceSegment["bbox"]) {
   if (!validBbox(bbox)) {
     return null;

@@ -14,3 +14,8 @@ describe('block note facing edge', () => {
     expect(blockNoteConnector(block, block)).toBeNull();
   });
 });
+
+it('bends the arrow even when the note and text share a center line', () => {
+  const result = blockNoteConnector({ left: 0, right: 100, top: 250, bottom: 350 }, block);
+  expect(result?.path).toBe('M 100 300 C 150 276, 150 276, 200 300');
+});
