@@ -9,9 +9,6 @@ import { useLibrarySourceCatalog } from '@/modules/library/useLibrarySourceCatal
 import { useAssistantContextState } from './useAssistantContextState';
 import { fetchEntryPdf } from '@/shared/ipc/entryPdfApi';
 import { Library, ListFilter, MessageSquare, PanelRight, Search, Settings } from 'lucide-react';
-import { OnboardingGuide } from '@/modules/onboarding/OnboardingGuide';
-import { ONBOARDING_GUIDE_VISIBLE } from '@/modules/onboarding/availability';
-import { importOnboardingPaper } from '@/shared/ipc/onboardingApi';
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -151,7 +148,7 @@ import {
   readStoredReaderPreferences,
   type ReaderPreferences
 } from '../shared/lib/readerPreferences';
-import { getEffectiveParserEndpoint, isOxrParserEndpoint, OXR_PARSER_KEY_CHANGED, readOxrParserApiKey } from '../shared/lib/parserSettings';
+import { getEffectiveParserEndpoint, isOxrParserEndpoint, parserCredential, OXR_PARSER_KEY_CHANGED, readOxrParserApiKey } from '../shared/lib/parserSettings';
 import {
   applyNoteProposal,
   isSciverseConversationSource,
@@ -273,8 +270,8 @@ export function App() {
   }, [workspace.root, librarySourceSync.root, librarySourceSync.running, librarySourceSync.scanVersion, librarySourceSync.changes.length, librarySourceSync.issues.length, librarySourceSync.error, librarySourceSync.truncated]);
   const sourceSyncForLibrary = { ...librarySourceSync, review: () => setSourceReviewOpen(true) };
   const sourceAlertCount = librarySourceSync.changes.length + librarySourceSync.issues.length + (librarySourceSync.error ? 1 : 0) + (librarySourceSync.truncated ? 1 : 0);
-  const onboardingRootRef = useRef(workspace.root);
-  onboardingRootRef.current = workspace.root;
+  const currentWorkspaceRootRef = useRef(workspace.root);
+  currentWorkspaceRootRef.current = workspace.root;
   const { dismiss, notify } = useToast();
   const sciverseImportTasksRef = useRef(
     new Map<string, Promise<SciverseLibraryImportResult>>()
@@ -294,8 +291,8 @@ export function App() {
     return () => window.removeEventListener(OXR_PARSER_KEY_CHANGED, refresh);
   }, []);
   const usesOxr = isOxrParserEndpoint(mineruEndpoint);
-  const parserApiKey = usesOxr ? oxrApiKey : mineruApiKey;
-  const parserConfigured = Boolean(mineruEndpoint.trim()) && (!usesOxr || Boolean(oxrApiKey.trim()));
+  const parserApiKey = parserCredential(mineruEndpoint, mineruApiKey, oxrApiKey);
+  const parserConfigured = Boolean(mineruEndpoint.trim()) && (!usesOxr || Boolean(parserApiKey.trim()));
   const [surfaceLayout, dispatchSurface] = useWorkspaceSession({
     root: workspace.root, status: workspace.status, entries: workspace.entries, tags: workspace.tags,
     onSaveError: () => notify({ tone: 'danger', title: '阅读会话未能保存', description: '当前阅读不受影响，但下次打开时可能无法恢复。' })
@@ -751,7 +748,7 @@ export function App() {
     configured: parserConfigured,
     disabled: workspace.status !== 'ready' || !workspace.root,
     onStart: entryId => workspace.startQueuedPdfParseForEntry(entryId, mineruEndpoint, parserApiKey),
-    onConfigure: () => openSetting('parser-zip')
+    onConfigure: () => openSetting('parser-default')
   };
   const openSettingsTab = () => {
     dispatchSurface({ type: 'open', surface: { kind: 'settings' } });
@@ -1011,9 +1008,12 @@ export function App() {
       });
       if (result) {
         reloadPdfReaders(result.completedEntryIds);
+        if (result.translationNotices?.length) {
+          notify({ title: 'PDF 已解析，自动翻译未启动', description: result.translationNotices.join('；') });
+        }
       }
     },
-    [mineruEndpoint, parserApiKey, reloadPdfReaders, workspace.refreshParsingEntries]
+    [mineruEndpoint, parserApiKey, reloadPdfReaders, workspace.refreshParsingEntries, notify]
   );
 
   const selectLibraryView = (view: LibraryView, preserveTag = false) => changeLibraryContext(() => {
@@ -1057,7 +1057,7 @@ export function App() {
     try {
       await fetchEntryPdf(root, entryId, entry.title, async review => {
         const confirmed = await duplicateReview.confirm(review);
-        return confirmed && onboardingRootRef.current === root;
+        return confirmed && currentWorkspaceRootRef.current === root;
       });
     } catch (caught) {
       if (!(caught instanceof PdfDuplicateCancelledError)) throw caught;
@@ -2336,58 +2336,6 @@ export function App() {
       </NoteReviewProvider>
       </AssistantReplyActionsContext.Provider>
       </ResearchPaperActionsProvider>
-      {ONBOARDING_GUIDE_VISIBLE && <OnboardingGuide root={workspace.root} ready={workspace.status === 'ready'} entries={workspace.entries}
-        selectedEntryId={workspace.selectedEntryId} layout={surfaceLayout}
-        onImportSample={async () => {
-          const root = workspace.root;
-          if (!root) throw new Error('请先打开资料库。');
-          const entry = await importOnboardingPaper(root);
-          await workspace.refreshEntries(root);
-          if (onboardingRootRef.current !== root) throw new Error('资料库已切换，演示资料保留在原资料库。请在当前资料库重新打开引导。');
-          return entry.id;
-        }}
-        onRoute={(route, entryId) => {
-          if (route === 'library') { setSidePanel('library'); setSidebarOpen(true); openWorkspaceSurface({ kind:'library' }); }
-          else if (route === 'library-sidebar') { setSidePanel('library'); setSidebarOpen(true); }
-          else if (route === 'search') { setSidePanel('search'); setSidebarOpen(true); }
-          else if (route === 'tag-reading') { setSidePanel('same-tag'); setSidebarOpen(true); }
-          else if (route === 'settings') openSettingsTab();
-          else if (route === 'create') openWorkspaceSurface({ kind:'create-entry' });
-          else if (route === 'mineru-guide') openWorkspaceSurface({ kind:'mineru-client-guide' });
-          else if (route === 'parser') openSetting('parser-service');
-          else if (route === 'parser-zip') openSetting('parser-zip');
-          else if (route === 'models') openSetting('models-connections');
-          else if (route === 'translation') openSetting('translation-model');
-          else if (route === 'onboarding-settings') openSetting('data-onboarding');
-          else if (route === 'note' && entryId) {
-            const notes = entries.find(entry => entry.id === entryId)?.contents ?? [];
-            const note = notes.slice().reverse().find(item => item.kind === 'note');
-            if (note?.kind === 'note') openEntryContentTab(entryId, `note:${note.note_id}`);
-            else { openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          }
-          else if (route === 'pdf-note' && entryId) {
-            const notes = entries.find(entry => entry.id === entryId)?.contents ?? [];
-            const note = notes.slice().reverse().find(item => item.kind === 'note');
-            if (note?.kind === 'note') openMarkdownInPdfPane(entryId, note.note_id);
-            else { openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          }
-          else if (route === 'split-pdf' && entryId) {
-            const leftPdf = surfaceLayout.left.kind === 'pdf' && surfaceLayout.left.entryId === entryId;
-            const rightPdf = surfaceLayout.right?.kind === 'pdf' && surfaceLayout.right.entryId === entryId;
-            if (!leftPdf && !rightPdf) {
-              const source = entryContentSurface(entryId, 'pdf');
-              openEntryContentTab(entryId, 'pdf', 'left');
-              dispatchSurface({ type:'duplicate', key:surfaceKey(source), pane:'right', viewId:crypto.randomUUID() });
-            } else if (!rightPdf && leftPdf) {
-              dispatchSurface({ type:'duplicate', key:surfaceKey(surfaceLayout.left), pane:'right', viewId:crypto.randomUUID() });
-            } else if (!leftPdf && rightPdf && surfaceLayout.right) {
-              dispatchSurface({ type:'duplicate', key:surfaceKey(surfaceLayout.right), pane:'left', viewId:crypto.randomUUID() });
-            }
-          }
-          else if ((route === 'pdf' || route === 'reflow') && entryId) openEntryContentTab(entryId, route);
-          else if (route === 'details' && entryId) { workspace.setSelectedEntryId(entryId); openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          else if (route === 'assistant') { if (entryId) openEntryContentTab(entryId, 'pdf'); setSidePanel('assistant'); setSidebarOpen(true); }
-        }} />}
       <footer className="statusbar">
         <AppearanceExit />
         <button type="button">侧栏</button>

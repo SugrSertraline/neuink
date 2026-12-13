@@ -70,3 +70,14 @@ it('loads only when active and exposes loading errors without applying defaults'
   fireEvent.click(screen.getByRole('button', { name: '重新读取翻译来源' }));
   await screen.findByRole('combobox', { name: '整篇与批量来源' });
 });
+
+it('offers saved services only, and keeps a live task tier instead of pinning the current profile', async () => {
+  render(<TranslationSourcesSettings {...props} providers={['deepl']} models={{ assistant_profile_id: 'fast' }} />);
+  fireEvent.keyDown(await screen.findByRole('combobox', { name: '默认翻译来源' }), { key: 'ArrowDown' });
+  expect(await screen.findByRole('option', { name: 'DeepL API' })).toBeTruthy();
+  expect(screen.queryByRole('option', { name: '小牛翻译' })).toBeNull();
+  fireEvent.click(screen.getByRole('option', { name: '简单任务 · 快速模型' }));
+  await waitFor(() => expect(saveTranslationRouting).toHaveBeenCalledWith({
+    ...DEFAULT_TRANSLATION_ROUTING, default_source: { kind: 'tier', tier: 'simple' }
+  }));
+});

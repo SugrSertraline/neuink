@@ -362,6 +362,7 @@ pub struct ImportAndParsePdfResponse {
 
 #[derive(Debug, serde::Serialize)]
 pub struct RefreshParseStatusResponse {
+    pub translation_notice: Option<String>,
     pub entry: EntryMeta,
     pub segment_count: Option<usize>,
 }
@@ -1518,7 +1519,12 @@ pub async fn refresh_parse_status<R: Runtime>(
             root: request.root.clone(), entry_id: request.entry_id.clone(),
         }).await?;
         let entry: EntryMeta = serde_json::from_value(result).map_err(|_| "无法读取解析结果")?;
-        return Ok(RefreshParseStatusResponse { entry, segment_count: None });
+        let translation_notice = if entry.pdf.as_ref().is_some_and(|pdf| pdf.parse.status == PdfParseStatus::Succeeded) {
+            start_configured_auto_translation(&app, request.root.clone(), &request.entry_id).await.err()
+        } else {
+            None
+        };
+        return Ok(RefreshParseStatusResponse { entry, segment_count: None, translation_notice });
     }
     let task_id = parse
         .task_id
@@ -1533,9 +1539,7 @@ pub async fn refresh_parse_status<R: Runtime>(
     if let Some(original) = parse.endpoint.as_deref() {
         let original = original.trim().trim_end_matches('/');
         let selected = endpoint.trim().trim_end_matches('/');
-        if original != selected
-            && (original.ends_with("/parse/async") || selected.ends_with("/parse/async"))
-        {
+        if original != selected {
             return Err("解析服务已切换，请恢复提交此任务时的服务配置后再刷新。".to_string());
         }
     }
@@ -1563,6 +1567,7 @@ pub async fn refresh_parse_status<R: Runtime>(
                         Some(endpoint),
                     )?;
                     return Ok(RefreshParseStatusResponse {
+                        translation_notice: None,
                         entry,
                         segment_count: None,
                     });
@@ -1592,10 +1597,11 @@ pub async fn refresh_parse_status<R: Runtime>(
                 Some(task.task_id),
                 Some(endpoint),
             )?;
-            let _ =
+            let translation_notice =
                 start_configured_auto_translation(&app, request.root.clone(), &request.entry_id)
-                    .await;
+                    .await.err();
             Ok(RefreshParseStatusResponse {
+                translation_notice,
                 entry,
                 segment_count: Some(result.document.segments.len()),
             })
@@ -1611,6 +1617,7 @@ pub async fn refresh_parse_status<R: Runtime>(
                 Some(endpoint),
             )?;
             Ok(RefreshParseStatusResponse {
+                translation_notice: None,
                 entry,
                 segment_count: None,
             })
@@ -1625,6 +1632,7 @@ pub async fn refresh_parse_status<R: Runtime>(
                 Some(endpoint),
             )?;
             Ok(RefreshParseStatusResponse {
+                translation_notice: None,
                 entry,
                 segment_count: None,
             })
@@ -1639,6 +1647,7 @@ pub async fn refresh_parse_status<R: Runtime>(
                 Some(endpoint),
             )?;
             Ok(RefreshParseStatusResponse {
+                translation_notice: None,
                 entry,
                 segment_count: None,
             })
@@ -1651,7 +1660,7 @@ async fn start_configured_auto_translation<R: Runtime>(
     root: PathBuf,
     entry_id: &EntryId,
 ) -> Result<(), String> {
-    let settings = super::workspace::read_settings(app)?;
+    let settings = super::workspace::read_settings(app).map_err(|_| "无法读取自动翻译设置。")?;
     let automation = settings.translation_automation;
     if !automation.auto_translate_pdf {
         return Ok(());
@@ -1662,7 +1671,9 @@ async fn start_configured_auto_translation<R: Runtime>(
         entry_id.clone(),
         &automation.segment_types,
     )
-    .await?;
+    .await
+    .map_err(|_| "自动翻译启动失败，请检查整篇翻译来源及其连接后重试。")?
+    .ok_or("没有符合自动翻译范围的内容。")?;
     Ok(())
 }
 

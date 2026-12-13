@@ -266,6 +266,9 @@ class HttpIntegrationTest {
         var withFile=op("with-file",null,"document","manifest");
         ((ObjectNode)withFile.path("mutation").path("content")).putArray("_files").addObject().put("hash",hash).put("size",content.length);
         ok(call("POST",route+"/operations",access,Map.of("epoch",epoch,"operation",withFile)));
+        var ahead=call("GET",route+"/changes?epoch="+epoch+"&revision="+Long.MAX_VALUE,access,null);
+        assertEquals(400,ahead.statusCode());
+        assertEquals("invalid_cursor",json.readTree(ahead.body()).path("error").asText());
         var firstPage=ok(call("GET",route+"/changes?epoch="+epoch,access,null));
         assertTrue(firstPage.path("has_more").asBoolean());
         assertEquals(4,firstPage.path("changes").size());

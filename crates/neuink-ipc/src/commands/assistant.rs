@@ -21,7 +21,7 @@ use super::sciverse::{
     SciverseJsonRequest,
 };
 use super::search::{search_segments, SearchSegmentsRequest};
-use super::settings::read_assistant_profile;
+use super::settings::read_simple_profile;
 
 mod agent_run_registry;
 mod agent_runtime;
@@ -308,7 +308,7 @@ pub async fn analyze_entry_tags<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     request: AnalyzeEntryTagsRequest,
 ) -> Result<AnalyzeEntryTagsResponse, String> {
-    let profile = read_assistant_profile(&app)?
+    let profile = read_simple_profile(&app, "tags")?
         .ok_or_else(|| "Please configure an assistant model before analyzing tags.".to_string())?;
     let workspace = Workspace::open(&request.root).map_err(|error| error.to_string())?;
     let context = read_entry_assistant_context_from_workspace(&workspace, request.entry_id)?;

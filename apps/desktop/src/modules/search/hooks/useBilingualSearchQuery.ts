@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { generateText } from 'ai';
 import { useEffect, useState } from 'react';
 
@@ -39,7 +40,7 @@ export function useBilingualSearchQuery(query: string, enabled: boolean) {
   useEffect(() => {
     let cancelled = false;
     const applySettings = (settings: Awaited<ReturnType<typeof getLlmSettings>>) => {
-      const nextProfile = settings.assistant_profile;
+      const nextProfile = taskProfile(settings, 'search');
       const usable = Boolean(nextProfile?.base_url.trim() && nextProfile?.model.trim());
       if (!cancelled) {
         setProfile(usable ? nextProfile : null);

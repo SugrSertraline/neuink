@@ -18,6 +18,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
   reloadKey: number;
   onRefreshEntries: () => Promise<void>;
 }) {
+  const [model, setModel] = useState('');
   const [inspection, setInspection] = useState<TitleConsistency | null>(null);
   const [review, setReview] = useState<TitleReview | null>(null);
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
@@ -44,6 +45,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
   useEffect(() => {
     let cancelled = false;
     setInspection(null);
+    setModel('');
     setReview(null);
     setUnavailableReason(null);
     setError(null);
@@ -58,7 +60,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
         setReview({ status: 'uncertain', reason: 'PDF 首页没有可用于核对标题的解析文字，请查看原文后确认。' });
         return;
       }
-      const nextReview = await reviewTitleConsistency(result, retry > 0);
+      const nextReview = await reviewTitleConsistency(result, retry > 0, label => { if (!cancelled) setModel(label); });
       if (cancelled) return;
       setReview(nextReview);
       if (!nextReview) setOpen(false);
@@ -89,6 +91,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
     } catch (caught) {
       if (saved) {
         setInspection(null);
+    setModel('');
         setReview(null);
       }
       setError({ stage: saved ? 'refresh' : 'save', message: caught instanceof Error ? caught.message : String(caught) });
@@ -123,7 +126,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
       <DialogContent layout="bounded">
         <DialogHeader>
           <DialogTitle>核对论文标题</DialogTitle>
-          <DialogDescription>助手模型根据 PDF 首页解析文字提出建议。请核对原文，再决定是否修改。</DialogDescription>
+          <DialogDescription>{model || '标题核对模型'} 根据 PDF 首页解析文字提出建议。请核对原文，再决定是否修改。</DialogDescription>
         </DialogHeader>
         <DialogBody className="grid content-start gap-3 pr-1 text-sm">
         {inspection && review?.status === 'mismatch' ? <div className="grid gap-3">

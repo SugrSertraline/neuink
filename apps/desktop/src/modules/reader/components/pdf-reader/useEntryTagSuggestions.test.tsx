@@ -168,7 +168,7 @@ describe('useEntryTagSuggestions', () => {
   it('does not generate for a stale profile id or apply through a missing write callback', async () => {
     mocks.getLlmSettings.mockResolvedValue({ ...settings(null), assistant_profile_id: 'missing' });
     const hook = renderHook(() => useEntryTagSuggestions({ ...options, onApplyEntryTagPaths: undefined }));
-    await waitFor(() => expect(hook.result.current.disabledReason).toContain('配置助手模型'));
+    await waitFor(() => expect(hook.result.current.disabledReason).toContain('配置任务模型'));
     expect(mocks.analyzeEntryTags).not.toHaveBeenCalled();
     expect(hook.result.current.canApply).toBe(false);
     await act(() => hook.result.current.apply());

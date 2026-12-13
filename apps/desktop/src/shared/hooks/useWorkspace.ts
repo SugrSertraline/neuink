@@ -82,6 +82,7 @@ export type CreateEntryResult = {
 
 export type RefreshParsingEntriesResult = {
   completedEntryIds: string[];
+  translationNotices?: string[];
   updatedEntries: EntryMeta[];
 };
 
@@ -470,6 +471,9 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
           setError(null);
         }
         return {
+          translationNotices: results.flatMap(result =>
+            result.status === 'fulfilled' && result.value.translation_notice
+              ? [result.value.entry.title + ' · ' + result.value.translation_notice] : []),
           completedEntryIds: updatedEntries
             .filter(
               (entry) =>

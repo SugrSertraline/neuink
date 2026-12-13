@@ -670,7 +670,7 @@ fn resolve_rerank<R: tauri::Runtime>(
     String,
 > {
     let settings = crate::storage::read_settings(app)?.rerank;
-    let assistant = crate::commands::settings::peek_assistant_profile(app).ok().flatten();
+    let assistant = crate::commands::settings::read_simple_profile(app, "search").ok().flatten();
     let provider: Option<Arc<dyn neuink_search::RerankProvider>> =
         if settings.mode == neuink_config::RerankMode::CrossEncoder {
             match settings.transport {

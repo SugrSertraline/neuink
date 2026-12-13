@@ -1,4 +1,4 @@
-import { AutoParseOnImportSetting } from './ParserSettingsSection';
+import { taskId } from '@/shared/lib/modelRouting';
 import type { ReaderPreferences } from '@/shared/lib/readerPreferences';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 import { SettingsPage, SettingsGroup, SettingSelect, SettingSwitch, SettingCheckbox } from './SettingsPrimitives';
@@ -10,15 +10,17 @@ const PREVIEW_CONTENT = [
 
 export function ReaderSettingsSection({ props }: { props: SettingsPanelLayoutProps }) {
   const p = props.readerPreferences;
+  const foldModel = props.settings.profiles.find(profile => profile.id === taskId(props.settings, 'folds'));
+  const foldSource = props.modelsUnavailable ? '模型配置尚未就绪' : foldModel?.name ?? '未配置阅读详略模型';
   const update = (patch: Partial<ReaderPreferences>) => props.onReaderPreferencesChange({ ...p, ...patch });
   const previewDisabled = !p.hoverPreviewEnabled && !p.reflowHoverSourceEnabled;
   return <SettingsPage tab="reader" title="阅读与批注" description="设置打开论文、悬停预览和片段操作的方式。">
-    <SettingsGroup title="导入与打开论文">
-      <AutoParseOnImportSetting id="reader-auto-parse" />
+    <SettingsGroup title="打开论文">
       <SettingSwitch id="reader-open-pdf" label="有 PDF 时直接打开 PDF" description="打开条目时优先阅读 PDF；关闭后或没有 PDF 时显示条目概览。" checked={p.openEntryPdfByDefault ?? true} onCheckedChange={openEntryPdfByDefault => update({ openEntryPdfByDefault })} />
     </SettingsGroup>
     <SettingsGroup title="阅读详略">
-      <SettingSwitch id="reader-auto-fold" label="打开重排版时自动生成阅读详略" description="默认关闭；仅处理尚未生成或原文已变化的正文段落。使用助手模型，正文会发送至所配置的模型服务。关闭后不再自动启动新任务。" checked={p.autoGenerateFolds ?? false} onCheckedChange={autoGenerateFolds => update({ autoGenerateFolds })} />
+      <SettingSwitch id="reader-auto-fold" label="打开重排版时自动生成阅读详略" description={'仅将新段落或修改过的正文发送至阅读详略模型。当前选择 · ' + foldSource}
+        disabled={!p.autoGenerateFolds && !foldModel} checked={p.autoGenerateFolds ?? false} onCheckedChange={autoGenerateFolds => update({ autoGenerateFolds })} />
     </SettingsGroup>
     <SettingsGroup title="悬停预览">
       <SettingSwitch id="reader-preview" label="PDF 片段悬停" description="悬停在 PDF 片段上时显示整段内容、笔记和批注。" checked={p.hoverPreviewEnabled} onCheckedChange={hoverPreviewEnabled => update({ hoverPreviewEnabled })} />

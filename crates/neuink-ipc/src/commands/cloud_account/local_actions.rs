@@ -74,9 +74,8 @@ pub(super) async fn handle<R: Runtime>(
     }
     if let Request::SyncWake { root } = &request {
         let root = current_sync_root(&app, root)?;
-        if !scheduler::view(&root)?.blocked {
-            scheduler::reset(&root)?;
-        }
+        // Visibility and network events are hints, not explicit user retries.
+        scheduler::remote_changed(&root, scheduler::generation(&root)?)?;
         return Ok(Some(Value::Null));
     }
     if let Request::SyncAuto { root } = &request {

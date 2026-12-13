@@ -177,7 +177,7 @@ export function SearchPanel({ buildStatus = null, root, status, onOpenResult, on
                   aria-pressed={bilingualSearchEnabled}
                   className="shrink-0"
                   size="xs"
-                  title="使用已配置的助手模型把中文查询扩展为英文学术检索词"
+                  title="使用双语搜索任务模型把中文查询扩展为英文学术检索词"
                   type="button"
                   variant={bilingualSearchEnabled ? 'secondary' : 'ghost'}
                   onClick={() => setBilingualSearchEnabled((enabled) => !enabled)}

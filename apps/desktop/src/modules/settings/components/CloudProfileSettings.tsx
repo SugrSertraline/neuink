@@ -23,6 +23,8 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
   const [profile, setProfile] = useState<CloudProfile | null>(null);
   const [remote, setRemote] = useState<CloudProfile | null>(null);
   const [storage, setStorage] = useState<CloudStorage | null>(null);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [storageAttempt, setStorageAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
@@ -47,12 +49,20 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
   useEffect(() => {
     let current = true;
     setBusy(true); setMessage('');
-    Promise.all([cloudAccount<CloudProfile>({ action: 'profile' }), cloudAccount<CloudStorage>({ action: 'storage' })])
-      .then(([value, usage]) => { if (current) { baseline.current = value; setProfile(value); setStorage(usage); setDirty(false); } })
+    void cloudAccount<CloudProfile>({ action: 'profile' })
+      .then(value => { if (current) { baseline.current = value; setProfile(value); setDirty(false); } })
       .catch(() => { if (current) { setError(true); setMessage('个人资料暂时无法读取，请重试。'); } })
       .finally(() => { if (current) setBusy(false); });
     return () => { current = false; };
   }, [reload]);
+  useEffect(() => {
+    let valid = true;
+    setStorageFailed(false);
+    void cloudAccount<CloudStorage>({ action: 'storage' })
+      .then(value => { if (valid) setStorage(value); })
+      .catch(() => { if (valid) { setStorageFailed(true); setStorage(null); } });
+    return () => { valid = false; };
+  }, [storageAttempt]);
   async function save() {
     if (!profile || busy || recovery.blocked) return false;
     setBusy(true); setMessage(''); setError(false);
@@ -66,31 +76,27 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
   explicitSave.current = save;
   return <section id="account-profile" aria-label="个人资料" className="space-y-4">
     {recovery.notice}
-    <div className="flex flex-wrap items-start gap-5">
-      <div className="flex shrink-0 flex-col items-center gap-2">
-        <div className="flex size-20 items-center justify-center overflow-hidden rounded-full bg-muted text-muted-foreground">
-          {baseline.current?.avatar ? <img src={baseline.current.avatar} alt="账户头像" className="size-full object-cover" /> : <UserRound aria-label="默认头像" className="size-9" strokeWidth={1.5} />}
-        </div>
-        <Button type="button" size="sm" variant="ghost" disabled={!profile || busy} onClick={() => { setEditing(true); setMessage(''); }}>编辑头像</Button>
+    <div className="flex flex-wrap items-center gap-3">
+      <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-muted-foreground">
+        {baseline.current?.avatar ? <img src={baseline.current.avatar} alt="账户头像" className="size-full object-cover" /> : <UserRound aria-label="默认头像" className="size-6" strokeWidth={1.5} />}
       </div>
-      <div className="min-w-48 flex-1 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="break-words text-base font-semibold leading-6">{baseline.current?.nickname?.trim() || '默认昵称'}</h3>
-            <p className="break-all text-xs text-muted-foreground">账号：{account.username}</p>
-          </div>
-          <Button size="sm" variant="outline" disabled={!profile || busy} onClick={() => { setEditing(true); setMessage(''); }}>编辑</Button>
-        </div>
-        {profile && <dl className="grid gap-x-5 gap-y-2 text-xs sm:grid-cols-2">{fields.filter(([key]) => key !== 'nickname').map(([key,label]) => <div className={key === 'bio' ? 'flex gap-2 sm:col-span-2' : 'flex gap-2'} key={key}><dt className="w-16 shrink-0 text-muted-foreground">{label}</dt><dd className="min-w-0 whitespace-pre-wrap break-words">{baseline.current?.[key]?.trim() || '未填写'}</dd></div>)}</dl>}
+      <div className="min-w-0 flex-1 space-y-1">
+        <h3 className="break-all text-sm font-semibold">{baseline.current?.nickname?.trim() || account.username || '我的账户'}</h3>
+        <p className="break-all text-xs text-muted-foreground">{[baseline.current?.nickname?.trim() ? account.username : '', baseline.current?.affiliation?.trim()].filter(Boolean).join(' · ') || '已登录'}</p>
       </div>
-      {storage && <div className="w-52 space-y-2 text-xs">
-        <p className="font-medium">云端空间</p><p>{size(storage.used_bytes)} / {size(storage.quota)}</p>
-        <progress aria-label="云端空间使用量" className="h-2 w-full accent-primary" max={Math.max(storage.quota, 1)} value={Math.min(storage.used_bytes, Math.max(storage.quota, 1))} />
-        <p className="leading-5 text-muted-foreground">附件 {size(storage.file_bytes)}<br />正文与历史 {size(storage.metadata_bytes)} · 预留 {size(storage.reserved_bytes)}</p>
-        <CloudStorageCleanup />
-        {storage.available_bytes === 0 && <p role="status">可用空间已用完，新增上传会暂停；本地资料仍可使用。</p>}
-      </div>}
+      {profile && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(true); setMessage(''); }}>编辑资料</Button>}
     </div>
+    {storage ? <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">云端空间 <span className="ml-2 font-normal tabular-nums text-muted-foreground">{size(storage.used_bytes)} / {size(storage.quota)}</span></p>
+        <CloudStorageCleanup onCleaned={() => setStorageAttempt(n => n + 1)} />
+      </div>
+      <progress aria-label="云端空间使用量" className="block h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary" max={Math.max(storage.quota, 1)} value={Math.min(storage.used_bytes, Math.max(storage.quota, 1))} />
+      <p className="leading-5 text-muted-foreground">可用 {size(storage.available_bytes)} · 附件 {size(storage.file_bytes)} · 正文与历史 {size(storage.metadata_bytes)} · 预留 {size(storage.reserved_bytes)}</p>
+      {storage.available_bytes === 0 && <p role="status" className="text-warning">可用空间已用完，新增上传会暂停。本地资料仍可使用。</p>}
+    </div> : storageFailed ? <div role="alert" className="flex items-center gap-2 text-xs">无法读取云端空间
+      <Button size="xs" variant="outline" onClick={() => setStorageAttempt(n => n + 1)}>重试</Button>
+    </div> : <p role="status" className="text-xs text-muted-foreground">正在读取云端空间…</p>}
     {!profile ? busy ? <div role="status" aria-busy="true" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />正在读取个人资料…</div> : <Button variant="outline" onClick={() => setReload(n => n + 1)}>重新读取资料</Button> : <>
       <Dialog open={editing} onOpenChange={open => {
         if (busy) return;
@@ -104,7 +110,7 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
         {label}<Input value={profile[key]} maxLength={limit} disabled={busy || recovery.blocked} type={key === 'email' ? 'email' : 'text'} onChange={event => { setProfile({ ...profile, [key]: event.target.value }); setDirty(true); }} />
       </label>)}</div>
       <p className="text-xs leading-5 text-muted-foreground">以上资料均可留空。邮箱尚未验证，暂不用于登录或找回密码。</p>
-      <Button disabled={busy || !dirty || recovery.blocked} onClick={() => void save()}>{busy ? '正在保存…' : '保存'}</Button>
+
       {dirty && <Button variant="outline" disabled={busy || recovery.blocked} onClick={() => {
         setBusy(true); setError(false);
         void cloudAccount<CloudProfile>({ action: 'profile' }).then(current => {
@@ -120,7 +126,9 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
           </DialogBody>
           <DialogFooter><Button variant="outline" disabled={busy} onClick={() => {
             recovery.discard(); setProfile(baseline.current); setDirty(false); setRemote(null); setMessage(''); setEditing(false);
-          }}>{dirty ? '放弃修改' : '关闭'}</Button></DialogFooter>
+          }}>{dirty ? '放弃修改' : '关闭'}</Button>
+            <Button disabled={busy || !dirty || recovery.blocked} onClick={() => void save()}>{busy ? '正在保存…' : '保存'}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>}

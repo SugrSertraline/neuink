@@ -12,7 +12,7 @@ import { translationServices } from '../translationServices';
 import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
 
 /** This component owns the draft; settings-viewport owns scrolling. Native controls retain keyboard behavior. */
-export function TranslationServiceForm({ initial }: { initial: Settings }) {
+export function TranslationServiceForm({ initial, onSaved }: { initial: Settings; onSaved?: (value: Settings) => void }) {
   const owner = useId();
   const disclosure = useRef<HTMLDetailsElement>(null);
   const [saved, setSaved] = useState<Settings>(initial);
@@ -33,7 +33,7 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
   };
   const dirty = Boolean(saved && (JSON.stringify(saved) !== JSON.stringify(draft) || apiKey));
   const recovery = useFormRecovery({ id: `translation-service-${initial.provider}`, label: `${translationServices[initial.provider as TranslationServiceProvider].label} · 翻译配置`,
-    targetId: 'translation-sources', value: { draft, apiKey }, secretFields: ['apiKey'], dirty,
+    targetId: 'translation-service', value: { draft, apiKey }, secretFields: ['apiKey'], dirty,
     restore: value => { if (value.draft.provider !== initial.provider) throw new Error('服务不匹配'); setDraft(value.draft); setApiKey(value.apiKey); },
     reveal });
   useEffect(() => { if (recovery.pending && disclosure.current) disclosure.current.open = true; }, [recovery.pending?.key]);
@@ -46,7 +46,7 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
       ...recovery.handlers,
       isBusy: () => pending.current,
       saveRecovery: () => explicitSave.current(),
-      settingsTargetId: 'translation-sources',
+      settingsTargetId: 'translation-service',
       label: () => `${translationServices[latest.current.saved.provider as TranslationServiceProvider].label} · 翻译服务配置`,
       reveal,
       isDirty: () => latest.current.dirty || pending.current,
@@ -76,7 +76,7 @@ export function TranslationServiceForm({ initial }: { initial: Settings }) {
         await testSelectionTranslationService(request);
         if (!mounted.current || version !== generation.current) return false;
         const result = await saveTranslationService(request);
-        if (mounted.current && version === generation.current) { setSaved(result); setDraft(result); setApiKey(''); setTestResult('验证成功，配置已保存。可在下方“翻译行为”中选择使用。'); }
+        if (mounted.current && version === generation.current) { setSaved(result); onSaved?.(result); setDraft(result); setApiKey(''); setTestResult('验证成功，配置已保存。请在默认来源或单独场景中选择使用。'); }
       }
       return mounted.current && version === generation.current;
     } catch (caught) { if (mounted.current && version === generation.current) setError(typeof caught === 'string' ? caught : '操作未完成，请检查配置后重试。'); return false; }

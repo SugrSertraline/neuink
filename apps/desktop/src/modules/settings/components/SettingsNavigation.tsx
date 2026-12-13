@@ -5,9 +5,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SETTINGS_CATALOG, SETTINGS_CATEGORIES, searchSettings, settingsCategory, type SettingDefinition, type SettingsNavigationTarget, type SettingsTab } from '../settingsCatalog';
 
 export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
-  account: '账户与存储',
-  'getting-started': '入门与教程', appearance: '外观与界面', reader: '阅读与批注', translation: '翻译', parser: '导入与解析', data: '资料与存储',
-  models: '模型与助手', 'main-agent': '主助手', subagents: '子助手', 'external-tools': '检索与工具'
+  account: '账户与同步', storage: '存储与恢复', imports: '导入与来源', agents: 'Agent 与权限', index: '检索与索引',
+  appearance: '外观与界面', reader: '阅读与批注', translation: '翻译', parser: 'PDF 解析', data: '资料与存储',
+  models: '模型与助手', 'main-agent': '主助手', subagents: '子助手', 'external-tools': '搜索与研究'
 };
 
 export function useSettingsNavigation(activeTab: SettingsTab, onChange: (tab: SettingsTab) => void, target?: SettingsNavigationTarget) {
@@ -47,7 +47,8 @@ export function useSettingsNavigation(activeTab: SettingsTab, onChange: (tab: Se
         const clearance = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 24;
         viewport.scrollTop += (element.getBoundingClientRect().top - rect.top) / (scale || 1) - clearance;
       }
-      const focus = element.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),select:not(:disabled),summary') ?? element;
+      const focus = (element instanceof HTMLDetailsElement ? element.querySelector<HTMLElement>('input:not(:disabled)') : null)
+        ?? element.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),select:not(:disabled),summary') ?? element;
       focus.focus({ preventScroll: true });
     });
     const timer = window.setTimeout(() => { if (element) delete element.dataset.settingHighlight; }, 3000);
@@ -59,9 +60,14 @@ export function useSettingsNavigation(activeTab: SettingsTab, onChange: (tab: Se
 export function SettingsCategoryNavigation({ activeTab, onChange }: { activeTab: SettingsTab; onChange: (tab: SettingsTab) => void }) {
   const category = settingsCategory(activeTab);
   return <>
-    <nav className="settings-category-nav" data-material="sidebar-canvas" aria-label="设置分类">{SETTINGS_CATEGORIES.map(item =>
-      <Button key={item.id} size="sm" variant="ghost" aria-current={category.id === item.id ? 'page' : undefined}
-        className="w-full justify-start text-xs" onClick={() => onChange(item.tabs[0])}>{item.title}</Button>)}</nav>
+    <nav className="settings-category-nav" data-material="sidebar-canvas" aria-label="设置分类">{
+      [...new Set(SETTINGS_CATEGORIES.map(item => item.group))].map(group =>
+        <div key={group} role="group" aria-label={group} className="settings-nav-group">
+          <div className="px-3 pb-1 text-xs font-medium text-muted-foreground">{group}</div>
+          {SETTINGS_CATEGORIES.filter(item => item.group === group).map(item =>
+            <Button key={item.id} size="sm" variant="ghost" aria-current={category.id === item.id ? 'page' : undefined}
+              className="w-full justify-start text-[13px]" onClick={() => onChange(item.tabs[0])}>{item.title}</Button>)}
+        </div>)}</nav>
     <div className="settings-category-select"><Select value={category.id} onValueChange={value => {
       const selected = SETTINGS_CATEGORIES.find(item => item.id === value);
       if (selected) onChange(selected.tabs[0]);

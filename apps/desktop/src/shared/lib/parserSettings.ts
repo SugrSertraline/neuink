@@ -1,9 +1,20 @@
-export const OXR_PARSER_ENDPOINT = 'https://somark.cn/api/v1/parse/async';
+export const OXR_PARSER_ENDPOINT = 'https://free-oxr.somark.cn/api/v1/parse/async';
+export const SOMARK_PARSER_ENDPOINT = 'https://somark.cn/api/v1/parse/async';
 export const OXR_PARSER_KEY_CHANGED = 'neuink-oxr-parser-key-changed';
 const OXR_PARSER_KEY_STORAGE = 'neuink.parser.oxrApiKey';
 
 export function isOxrParserEndpoint(endpoint: string) {
   return endpoint.trim().replace(/\/+$/, '').endsWith('/parse/async');
+}
+
+// Keep the original storage slot for existing SoMark accounts. Never send it to a compatible host.
+export function parserCredential(endpoint: string, mineruKey: string, somarkKey: string) {
+  const target = endpoint.trim().replace(/\/+$/, '');
+  if (target === SOMARK_PARSER_ENDPOINT) return somarkKey;
+  // The compatible multipart protocol requires an api_key field even for anonymous requests.
+  if (target === OXR_PARSER_ENDPOINT) return 'dummy';
+  if (target === 'neuink-account' || isOxrParserEndpoint(target)) return '';
+  return mineruKey;
 }
 
 export function readOxrParserApiKey() {

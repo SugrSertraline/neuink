@@ -4,24 +4,30 @@ import { listen } from '@tauri-apps/api/event';
 import { cloudAccount, type CloudSyncState } from '@/shared/ipc/cloudAccountApi';
 import { getLocalBackgroundJobs, publishLocalBackgroundJob } from '@/shared/lib/localBackgroundJobs';
 import { ToastContext } from '@/shared/hooks/useToast';
+import { sameWorkspacePath } from '@/shared/lib/workspacePath';
 import { cloudSyncProgress } from './cloudSyncProgress';
 
 export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?: (root: string) => void) {
   const toast = useContext(ToastContext);
+  const currentRoot = useRef(root);
+  currentRoot.current = root;
   const openIssues = useRef(onOpenIssues); openIssues.current = onOpenIssues;
   useEffect(() => {
     if (!('__TAURI_INTERNALS__' in window)) return;
     let closed = false;
     let stop: (() => void) | undefined;
-    const errors = new Map<string, string>();
+    const errors = new Map<string, { message: string; notice?: string }>();
     void listen<{ root: string; automatic: boolean; task: CloudSyncState['task'] }>('cloud-sync-task', event => {
       if (closed) return;
       const { root: target, task } = event.payload;
       const id = 'cloud-task:' + task.id;
       const previous = getLocalBackgroundJobs().find(job => job.id === id);
+      // Late progress must not bring a finished task back into the running list.
+      if (previous && previous.status !== 'processing') return;
       const result = task.result;
-      const incomplete = !!result?.uploads_blocked || !!task.error || !!result?.conflicts || !!result?.failures.length;
-      const problems = [task.error,
+      const missing = !task.running && !task.cancelled && !result && !task.error;
+      const incomplete = missing || !!result?.uploads_blocked || !!task.error || !!result?.conflicts || !!result?.failures.length;
+      const problems = [task.error, missing ? '未收到同步结果，请重新核对。' : null,
         result?.uploads_blocked ? '配额不足，自动上传已暂停，云端下载继续。' : null,
         result?.conflicts ? `${result.conflicts} 项版本冲突，请在同步问题区查看及处理冲突。` : null,
         ...(result?.failures ?? []).map(([object, reason]) => `${object} · ${reason}`),
@@ -36,15 +42,19 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
         error: null, progress: display.progress,
         created_at: previous?.created_at ?? now, updated_at: now,
       });
-      if (!task.running && incomplete) {
+      if (task.running || task.cancelled) return;
+      const key = [...errors.keys()].find(path => sameWorkspacePath(path, target)) ?? target;
+      const prior = errors.get(key);
+      if (incomplete && prior?.message === problems) return;
+      if (prior?.notice) toast?.dismiss(prior.notice);
+      errors.delete(key);
+      if (incomplete && currentRoot.current && sameWorkspacePath(currentRoot.current, target)) {
         const message = problems;
-        if (errors.get(target) !== message) toast?.notify({ title: '同步需要处理', description: message, tone: 'danger',
+        const notice = toast?.notify({ title: '同步需要处理', description: message, tone: 'danger',
           navigation: { kind: 'cloud-sync', root: target },
-          action: onOpenIssues ? createElement(Button, { size: 'sm', variant: 'outline', onClick: () => openIssues.current?.(target) }, '立即处理') : undefined,
+          action: openIssues.current ? createElement(Button, { size: 'sm', variant: 'outline', onClick: () => openIssues.current?.(target) }, '立即处理') : undefined,
         });
-        errors.set(target, message);
-      } else if (!task.running && !task.cancelled) {
-        errors.delete(target);
+        errors.set(target, { message, notice });
       }
     }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; })
       .catch(() => { if (!closed) toast?.notify({ title: '同步状态通知不可用，请在账户设置查看', tone: 'danger' }); });
@@ -58,6 +68,8 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
     let timer: ReturnType<typeof setTimeout>;
     let watchTimer: ReturnType<typeof setTimeout>;
     let watching = false;
+    let checkFailed = false;
+    let checkNotice: string | undefined;
     // The server waits for a library revision change. Keep this independent of
     // local edits so a long poll never delays a saved note or translation.
     async function watch() {
@@ -77,8 +89,20 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
       if (closed || running) return;
       running = true;
       let delay = 1000;
-      try { await cloudAccount({ action: 'sync_auto', root: root! }); }
-      catch { delay = 60000; }
+      try {
+        await cloudAccount({ action: 'sync_auto', root: root! });
+        if (checkNotice) toast?.dismiss(checkNotice);
+        checkNotice = undefined;
+        checkFailed = false;
+      } catch {
+        delay = 60000;
+        if (!closed && !checkFailed) checkNotice = toast?.notify({
+          title: '自动同步检查未完成', tone: 'danger',
+          description: '将在一分钟后重试。可在账户与同步中检查资料库状态。',
+          navigation: { kind: 'cloud-sync', root: root! },
+        });
+        checkFailed = true;
+      }
       finally {
         running = false;
         if (!closed) timer = setTimeout(() => void tick(), delay);
@@ -95,8 +119,9 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
     void tick();
     void watch();
     return () => {
+      if (checkNotice) toast?.dismiss(checkNotice);
       closed = true; clearTimeout(timer); clearTimeout(watchTimer);
       window.removeEventListener('online', online); document.removeEventListener('visibilitychange', visible);
     };
-  }, [root, ready]);
+  }, [root, ready, toast]);
 }

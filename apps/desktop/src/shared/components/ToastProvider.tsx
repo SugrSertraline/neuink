@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { CheckCircle2, Bell, CircleAlert, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
-import { rememberNotification, removeNotification } from '../lib/notificationHistory';
+import { linkNotification, rememberNotification, removeNotification } from '../lib/notificationHistory';
 import { Toaster } from '@/components/ui/sonner';
 
 import {
@@ -17,7 +17,7 @@ const TOAST_DURATION_MS = 3600;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback((toastId: string) => {
-    toast.dismiss(toastId);
+    removeNotification(toastId);
   }, []);
 
   const notify = useCallback(
@@ -34,10 +34,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }: ToastInput) => {
       const id = crypto.randomUUID();
       rememberNotification(id, { title, description, tone, navigation });
-      let dismissed = false;
-      const dismissNotification = () => {
-        removeNotification(id);
-        if (!dismissed) { dismissed = true; onDismiss?.(); }
+      let finished = false;
+      const unlink = linkNotification(id, () => {
+        if (finished) return;
+        finished = true;
+        toast.dismiss(id);
+        onDismiss?.();
+      });
+      const dismissNotification = () => removeNotification(id);
+      const expire = () => {
+        if (finished) return;
+        finished = true;
+        unlink();
+        onExpire?.();
       };
       const toneStyles =
         tone === 'success'
@@ -62,20 +71,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               };
 
       toast.custom(
-        (toastId) => (
+        () => (
           <div
             className={[
-              'relative grid min-w-[18rem] max-w-[24rem] gap-2 rounded-lg border px-3 py-3 pr-10',
+              'relative grid w-[min(22rem,calc(100vw-2rem))] min-w-0 [overflow-wrap:anywhere] gap-2 rounded-lg border px-3 py-3 pr-10',
               toneStyles.cardClassName
             ].join(' ')}
           >
             <Button
               aria-label="关闭通知"
-              className="absolute right-2 top-2"
+              className="absolute right-2 top-2 z-10"
               size="icon-xs"
               type="button"
               variant="outline"
-              onClick={() => { dismissNotification(); toast.dismiss(toastId); }}
+              onClick={dismissNotification}
             >
               <X size={14} aria-hidden="true" />
             </Button>
@@ -122,7 +131,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           duration: durationMs,
           id,
           className: 'overflow-hidden border-0 bg-transparent p-0 shadow-none',
-          onAutoClose: onExpire,
+          onAutoClose: expire,
           onDismiss: dismissNotification,
           unstyled: false
         }
@@ -145,15 +154,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <Toaster
-        closeButton
+        closeButton={false}
         position="bottom-right"
         offset={{ bottom: 40, right: 16 }}
         toastOptions={{
           classNames: {
             toast:
-              'rounded-lg border border-border bg-popover text-popover-foreground shadow-lg',
-            closeButton:
-              'right-2.5 top-2.5 size-6 border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
+              'rounded-lg border border-border bg-popover text-popover-foreground shadow-lg'
           }
         }}
       />

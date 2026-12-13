@@ -10,7 +10,6 @@ import { useWorkspaceResourceActions } from './useWorkspaceResourceActions';
 vi.mock('@/shared/ipc/workspaceApi', () => ({
   checkPdfDuplicate: vi.fn(), createEntry: vi.fn(), queuePdfParse: vi.fn()
 }));
-vi.mock('../lib/parserSettings', () => ({ readAutoParseOnPdfImport: () => false }));
 beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
@@ -37,12 +36,15 @@ it('does not create an empty entry when the user cancels a duplicate', async () 
   expect(createEntry).not.toHaveBeenCalled();
 });
 
-it('passes the reviewed content hash to the native write only after consent', async () => {
+it.each([false, true])('queues a confirmed import with auto-parse %s', async enabled => {
+  const key = 'neuink.parser.autoParseOnPdfImport';
+  localStorage.setItem(key, enabled ? '1' : '0');
   vi.mocked(checkPdfDuplicate).mockResolvedValue(duplicate);
   vi.mocked(createEntry).mockResolvedValue(entry);
   vi.mocked(queuePdfParse).mockResolvedValue({ ...entry, pdf: { file_name: 'renamed.pdf', content_hash: 'same-hash', imported_at: '', parse: { status: 'not_started', updated_at: '', message: null, task_id: null, endpoint: null } } });
   const view = setup(vi.fn().mockResolvedValue(true));
   const result = await view.result.current.createLibraryEntry({ title: '新论文', pdfPath: 'renamed.pdf' }, '', '');
+  localStorage.removeItem(key);
   expect(result?.createdWithPdf).toBe(true);
-  expect(queuePdfParse).toHaveBeenCalledWith('library', 'new', 'renamed.pdf', false, 'same-hash');
+  expect(queuePdfParse).toHaveBeenCalledWith('library', 'new', 'renamed.pdf', enabled, 'same-hash');
 });

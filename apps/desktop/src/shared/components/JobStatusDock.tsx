@@ -7,6 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
 import type { Job } from '@/shared/ipc/workspaceApi';
+import { compareJobTimes } from '@/shared/lib/backgroundJobs';
+import { sameWorkspacePath } from '@/shared/lib/workspacePath';
 import { useAssistantDebug } from '@/shared/lib/assistantDebug';
 import {
   assistantTaskStatusLabels, formatJobProgress, isUnfinishedJob, jobDescription, jobStatusLabel, jobTitle, summarizeTasks,
@@ -23,7 +25,11 @@ function unfinishedTaskPriority(item: UnfinishedTask) {
   return status === 'paused' ? 3 : status === 'queued' ? 2 : status === 'waiting' ? 1 : 0;
 }
 
-export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, entryTitles, onOpenAssistantTask, onStopAssistantTask, onOpenJob, onOpenNotification }: {
+function jobVersion(job: Job) {
+  return JSON.stringify([job.id, job.status, job.created_at, job.updated_at, job.scope]);
+}
+
+export function JobStatusDock({ jobs: allJobs, assistantTasks = EMPTY_ASSISTANT_TASKS, entryTitles, onOpenAssistantTask, onStopAssistantTask, onOpenJob, onOpenNotification }: {
   /** Accepted for existing callers; displayed counts are derived from actual task states. */
   activeCount?: number;
   jobs: Job[];
@@ -35,6 +41,27 @@ export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, en
   onOpenNotification?: (notification: NotificationRecord) => void;
 }) {
   const notifications = useNotificationHistory();
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const jobs = useMemo(() => {
+    // Only the latest completed cloud check for a library can require attention.
+    const checks = allJobs.filter(job => job.id.startsWith('cloud-task:') && job.scope?.kind === 'workspace'
+      && (job.status === 'succeeded' || job.status === 'failed'));
+    return allJobs.filter(job => {
+      if (isUnfinishedJob(job)) return true;
+      if (hidden.has(jobVersion(job))) return false;
+      if (job.status !== 'failed' || !checks.includes(job)) return true;
+      return !checks.some(other => sameWorkspacePath(job.scope!.root, other.scope!.root)
+        && compareJobTimes(other, job) > 0);
+    });
+  }, [allJobs, hidden]);
+  function hideJobs(items: Job[]) {
+    // Only hide the exact finished attempts. Never cancel a task or suppress a retry.
+    setHidden(previous => {
+      const next = new Set(allJobs.map(jobVersion).filter(key => previous.has(key)));
+      for (const item of items) if (!isUnfinishedJob(item)) next.add(jobVersion(item));
+      return next;
+    });
+  }
   const [expanded, setExpanded] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
@@ -79,7 +106,8 @@ export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, en
             <div className="text-sm font-medium">通知与任务</div>
             <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{summary.description}</div>
           </div>
-          <Button aria-label="收起任务面板" title="收起任务面板" size="icon-xs" type="button" variant="ghost" onClick={() => setExpanded(false)}>
+          {(recent.length > 0 || failures.length > 0) && <Button size="xs" variant="ghost" onClick={() => hideJobs([...recent, ...failures])}>清除已结束</Button>}
+          <Button aria-label="收起任务面板"  title="收起任务面板" size="icon-xs" type="button" variant="ghost" onClick={() => setExpanded(false)}>
             <ChevronDown size={13} aria-hidden="true" />
           </Button>
         </div>
@@ -91,14 +119,14 @@ export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, en
             </div>
             {notifications.length === 0 && <p className="py-2 text-xs text-muted-foreground">暂无通知</p>}
             {notifications.filter(item => showNotifications || item.tone === 'danger').map(item => <div key={item.id} className="border-t py-2 first:border-0">
-              <div className="flex items-start justify-between gap-2"><div className={cn('text-xs font-medium', item.tone === 'danger' && 'text-destructive')}>{item.title}</div><Button size="icon-xs" variant="ghost" aria-label={`删除通知：${item.title}`} onClick={() => removeNotification(item.id)}><X size={13} aria-hidden="true" /></Button></div>
+              <div className="flex items-start justify-between gap-2"><div className={cn('min-w-0 text-xs font-medium [overflow-wrap:anywhere]', item.tone === 'danger' && 'text-destructive')}>{item.title}</div><Button size="icon-xs" className="shrink-0" variant="ghost" aria-label={`删除通知：${item.title}`} onClick={() => removeNotification(item.id)}><X size={13} aria-hidden="true" /></Button></div>
               {item.description && <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.description}</p>}
               <time className="text-[10px] text-muted-foreground" dateTime={new Date(item.time).toISOString()}>{new Date(item.time).toLocaleTimeString()}</time>
               {item.navigation && onOpenNotification && <Button size="xs" variant="outline" className="ml-2" onClick={() => { setExpanded(false); onOpenNotification(item); }}>立即处理</Button>}
             </div>)}
           </section>
           {failures.length > 0 && <section aria-label="需要处理的任务" className="divide-y border-b">
-            {failures.map(job => <JobTaskRow key={job.id} job={job} debug={debug} entryTitles={entryTitles} onOpen={onOpenJob ? openJob : undefined} />)}
+            {failures.map(job => <JobTaskRow key={job.id} job={job} onDismiss={() => hideJobs([job])} debug={debug} entryTitles={entryTitles} onOpen={onOpenJob ? openJob : undefined} />)}
           </section>}
           <section aria-label="未完成任务" className="divide-y">
             {unfinished.map(item => item.kind === 'assistant'
@@ -114,7 +142,7 @@ export function JobStatusDock({ jobs, assistantTasks = EMPTY_ASSISTANT_TASKS, en
               <ChevronDown className={cn('size-3.5', showRecent && 'rotate-180')} aria-hidden="true" />
             </Button>
             {showRecent && <section id={recentId} aria-label="最近已结束任务" className="divide-y">
-              {recent.map(job => <JobTaskRow key={job.id} job={job} debug={debug} entryTitles={entryTitles} onOpen={onOpenJob ? openJob : undefined} />)}
+              {recent.map(job => <JobTaskRow key={job.id} job={job} onDismiss={() => hideJobs([job])} debug={debug} entryTitles={entryTitles} onOpen={onOpenJob ? openJob : undefined} />)}
             </section>}
           </div>}
         </div>
@@ -160,7 +188,8 @@ function AssistantTaskRow({ task, onOpen, onStop }: {
   );
 }
 
-function JobTaskRow({ job, debug, entryTitles, onOpen }: {
+function JobTaskRow({ job, debug, entryTitles, onOpen, onDismiss }: {
+  onDismiss?: () => void;
   job: Job;
   debug: boolean;
   entryTitles?: Readonly<Record<string, string>>;
@@ -182,7 +211,8 @@ function JobTaskRow({ job, debug, entryTitles, onOpen }: {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
             <span className="text-xs font-medium">{title}</span>
-            <span className="text-[11px] text-muted-foreground">{jobStatusLabel(job)}{progress ? ` · ${progress}` : ''}</span>
+            <span className="ml-auto text-[11px] text-muted-foreground">{jobStatusLabel(job)}{progress ? ` · ${progress}` : ''}</span>
+            {onDismiss && <Button size="icon-xs" className="shrink-0" variant="ghost" aria-label={`移除任务记录：${title}`} onClick={onDismiss}><X aria-hidden /></Button>}
           </div>
           {entryTitle && <div className="mt-0.5 truncate text-xs font-medium" title={entryTitle}>{entryTitle}</div>}
           <div className="mt-0.5 whitespace-pre-wrap text-xs text-muted-foreground [overflow-wrap:anywhere]">{jobDescription(job, debug)}</div>

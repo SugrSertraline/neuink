@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { analyzeEntryTags, getLlmSettings, subscribeLlmSettings, type TagRecommendation } from '@/shared/ipc/assistantApi';
 import { useToast } from '@/shared/hooks/useToast';
@@ -24,11 +25,11 @@ export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceR
   const selectedPaths = useMemo(() => new Set(recommendations.filter(tag => snapshot.selectedPaths.includes(tag.path)).map(tag => tag.path)), [recommendations, snapshot.selectedPaths]);
   const selectedRecommendations = recommendations.filter(tag => selectedPaths.has(tag.path));
   const disabledReason = !workspaceRoot ? '请先打开资料库。' : entry.status !== 'Parsed' ? 'PDF 解析完成后可以生成推荐标签。'
-    : profile === undefined ? '正在读取模型设置…' : !profile ? '请先在设置中配置助手模型。' : null;
+    : profile === undefined ? '正在读取模型设置…' : !profile ? '请先在设置中配置任务模型。' : null;
   useEffect(() => {
     live.current = true; let cancelled = false, updated = false;
     const applySettings = (settings: Awaited<ReturnType<typeof getLlmSettings>>) => {
-      const model = settings.assistant_profile ?? settings.profiles.find(item => item.id === settings.assistant_profile_id);
+      const model = taskProfile(settings, 'tags');
       if (!cancelled) setProfile(model?.model.trim() && model.base_url.trim() ? model.id : null);
     };
     const unsubscribe = subscribeLlmSettings(settings => { updated = true; applySettings(settings); });

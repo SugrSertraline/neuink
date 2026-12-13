@@ -691,6 +691,7 @@ export type ImportAndParsePdfResponse = {
 };
 
 export type RefreshParseStatusResponse = {
+  translation_notice?: string | null;
   entry: EntryMeta;
   segment_count: number | null;
 };

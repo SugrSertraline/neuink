@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { SettingsGroup, SettingsPage } from './SettingsPrimitives';
-import { TaskModelSetting } from './TaskModelSetting';
+import { TaskModelSetting, modelUsage } from './TaskModelSetting';
 import { ModelProfileEditor } from './ModelProfileEditor';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 import { useModelProfileRecovery } from '../useModelProfileRecovery';
@@ -20,10 +20,15 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
     onProviderPresetSelect, onTestProfile, onDeleteProfile } = props;
 
   return (
-            <SettingsPage tab="models" title="模型与助手" description="选择助手使用的模型，管理服务商连接。">
+            <>
+            <SettingsPage tab="agents" title="Agent 与权限" description="管理本地 Agent、操作授权和调试信息。">
+              <LocalAgentSettingsSection active={props.activeSettingsTab === 'agents'} workspaceRoot={props.workspaceRoot} />
+              <AssistantDebugSetting />
+            </SettingsPage>
+            <SettingsPage tab="models" title="模型与助手" description="先添加连接，再按任务分配模型。对话中临时切换只影响当前会话。">
                 <SettingsGroup title="默认模型">
-                  <TaskModelSetting props={props} task="assistant" />
-                  <Button size="sm" variant="ghost" onClick={() => props.onSetActiveSettingsTab('translation')}>设置选中文字与整体翻译 →</Button>
+                  <TaskModelSetting props={props} />
+                  <Button size="sm" variant="ghost" onClick={() => props.onSetActiveSettingsTab('translation')}>设置翻译来源 →</Button>
                 </SettingsGroup>
                 <SettingsGroup id="models-connections" title="自定义大模型配置" action={
                   <Button disabled={props.modelsUnavailable || taskBusy(props)} size="sm" type="button" variant="outline" onClick={() => {
@@ -43,8 +48,7 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="min-w-0 truncate text-[13px] font-semibold" title={profile.name}>{profile.name}</span>
                           <span className="flex flex-wrap gap-1">
-                            {settings.assistant_profile_id === profile.id && <Badge variant="secondary">对话</Badge>}
-                            {settings.translation_profile_id === profile.id && <Badge variant="secondary">默认翻译</Badge>}
+                            {modelUsage(props, profile.id).map(label => <Badge key={label} variant="secondary">{label}</Badge>)}
                           </span>
                         </div>
                         <p className="mt-1 truncate text-xs" title={profile.model}>{profile.model}</p>
@@ -71,8 +75,6 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                 </div>
 
                 </SettingsGroup>
-                <LocalAgentSettingsSection active={props.activeSettingsTab === 'models'} workspaceRoot={props.workspaceRoot} />
-                <AssistantDebugSetting />
                 <ModelProfileEditor props={props} open={modelEditor.open} onOpenChange={modelEditor.onOpenChange}
                   recovery={modelEditor.recovery} onSaved={modelEditor.saved} onDiscard={modelEditor.saved} />
                 {modelEditor.dialog}
@@ -86,7 +88,9 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                     <DialogHeader>
                       <DialogTitle>删除模型配置</DialogTitle>
                       <DialogDescription>
-                        确认删除“{deleteConfirmProfile?.name}”？如果它正用于对话或翻译，相应任务会自动改用列表中的下一个可用配置。
+                        确认删除“{deleteConfirmProfile?.name}”？引用该连接的任务和翻译需要重新选择模型，不会自动切换。
+                        {deleteConfirmProfile && modelUsage(props, deleteConfirmProfile.id).length > 0 &&
+                          <span className="mt-2 block">当前用于{modelUsage(props, deleteConfirmProfile.id).join('、')}。</span>}
                       </DialogDescription>
                     </DialogHeader>
                     <DialogFooter className="sm:justify-center">
@@ -113,6 +117,7 @@ export function ModelSettingsSection({ props }: { props: SettingsPanelLayoutProp
                   </DialogContent>
                 </Dialog>
             </SettingsPage>
+            </>
   );
 }
 

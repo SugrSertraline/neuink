@@ -6,6 +6,18 @@ import { JobStatusDock, type AssistantDockTask } from './JobStatusDock';
 import { setAssistantDebug } from '@/shared/lib/assistantDebug';
 
 afterEach(() => { cleanup(); setAssistantDebug(false); window.localStorage.clear(); vi.restoreAllMocks(); });
+it('clears a stale cloud failure badge after the same workspace recovers', () => {
+  const failure: Job = {
+    id: 'cloud-task:81', kind: 'sync', scope: { kind: 'workspace', root: 'library' }, status: 'failed',
+    created_at: '', updated_at: '2026-12-11T10:00:00Z', error: null, message: '失败',
+    progress: { current: 0, total: 1, percent: 0 },
+  };
+  const recovery: Job = { ...failure, id: 'cloud-task:82', status: 'succeeded', updated_at: '2026-12-11T10:01:00Z' };
+  const view = render(<JobStatusDock jobs={[failure, { ...recovery, scope: { kind: 'workspace', root: 'other' } }]} />);
+  expect(view.getByRole('button', { name: '实时任务：最近任务有失败' })).toBeTruthy();
+  view.rerender(<JobStatusDock jobs={[failure, recovery]} />);
+  expect(view.getByRole('button', { name: '实时任务：最近任务' })).toBeTruthy();
+});
 it('shows paper imports with honest counts and safe failure text beside translation tasks', () => {
   const common = { scope: null, created_at: '', updated_at: '', error: null, message: null };
   const failed: Job = { ...common, id: 'research-import:batch', kind: 'pdf_import', status: 'failed',
@@ -260,4 +272,19 @@ it('shows sync problems without expanding history and routes both handling butto
   fireEvent.click(ui.getByRole('button', { name: '立即处理：资料库云同步' }));
   expect(onOpenJob).toHaveBeenCalledWith(job);
   act(() => clearNotificationHistory());
+});
+
+it('hides only ended attempts, leaving active tasks and retries visible', () => {
+  const failed: Job = { id: 'cloud-task:test', kind: 'sync', status: 'failed', scope: null,
+    created_at: '', updated_at: '1', error: null, message: '失败原因', progress: { current: 0, total: 0, percent: 0 } };
+  const running = { ...failed, id: 'next', status: 'processing' as const };
+  const ui = render(<JobStatusDock jobs={[failed, running]} />);
+  fireEvent.click(ui.getByRole('button', { name: '实时任务：1 个未完成任务' }));
+  fireEvent.click(ui.getByRole('button', { name: '移除任务记录：资料库云同步' }));
+  expect(ui.queryByRole('region', { name: '需要处理的任务' })).toBeNull();
+  ui.rerender(<JobStatusDock jobs={[{ ...failed, updated_at: '2' }, running]} />);
+  expect(ui.getByRole('region', { name: '需要处理的任务' })).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '清除已结束' }));
+  expect(ui.getByRole('region', { name: '未完成任务' })).toBeTruthy();
+  expect(ui.queryByRole('region', { name: '需要处理的任务' })).toBeNull();
 });

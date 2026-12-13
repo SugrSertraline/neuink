@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { runJsonModelTask } from '@/modules/assistant/sdk/modelTasks';
 import { getLlmSettings, type LlmProfile } from '@/shared/ipc/assistantApi';
 import type { TitleConsistency } from '@/shared/ipc/workspaceApi';
@@ -12,10 +13,11 @@ export type TitleReview = { status: 'mismatch';
 
 const reviews = new Map<string, Promise<TitleReview | null>>();
 
-export async function reviewTitleConsistency(inspection: TitleConsistency, force = false): Promise<TitleReview | null> {
+export async function reviewTitleConsistency(inspection: TitleConsistency, force = false, onModel?: (label: string) => void): Promise<TitleReview | null> {
   const settings = await getLlmSettings();
-  const profile = settings.assistant_profile ?? settings.profiles.find(item => item.id === settings.assistant_profile_id);
-  if (!profile) throw new Error('请先在设置中配置助手模型，再重新核对标题。');
+  const profile = taskProfile(settings, 'title');
+  if (!profile) throw new Error('请先在设置中配置任务模型，再重新核对标题。');
+  onModel?.(profile.name + " · " + profile.model);
   const key = JSON.stringify([inspection.source_revision, inspection.entry_title, inspection.pdf_file_name,
     profile.id, profile.model, profile.base_url]);
   if (force) reviews.delete(key);

@@ -21,8 +21,6 @@ pub enum WorkspaceError {
     #[error("invalid reading session: {0}")]
     InvalidReadingSession(String),
     #[error("{0}")]
-    Onboarding(String),
-    #[error("{0}")]
     PdfQueue(String),
     #[error("{0}")]
     PdfText(String),

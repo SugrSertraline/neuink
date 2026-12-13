@@ -32,7 +32,7 @@ describe('settings discovery', () => {
   });
   it('gives each target a unique identity within the settings categories', () => {
     expect(SETTINGS_CATEGORIES.map(category => category.id)).toEqual([
-      'account', 'appearance', 'reader', 'translation', 'parser', 'models', 'external-tools',
+      'appearance', 'reader', 'imports', 'parser', 'translation', 'models', 'agents', 'index', 'external-tools', 'account', 'storage',
     ]);
     expect(searchSettings('新手引导')).toEqual([]);
     expect(new Set(SETTINGS_CATALOG.map(item => item.id)).size).toBe(SETTINGS_CATALOG.length);
@@ -40,9 +40,9 @@ describe('settings discovery', () => {
   });
 });
 
-it('requires the complete dedicated reset command and routes storage to account', () => {
+it('requires the complete dedicated reset command and routes storage separately', () => {
   expect(searchSettings('重置密码')).toEqual([]);
   expect(searchSettings('/neuink::admin/account/password-reset')).toEqual([]);
   expect(searchSettings(ADMIN_PASSWORD_RESET_COMMAND)).toEqual([expect.objectContaining({ id: ADMIN_PASSWORD_RESET_TARGET, tab: 'account' })]);
-  expect(SETTINGS_CATALOG.find(item => item.id === 'data-workspace')?.tab).toBe('account');
+  expect(SETTINGS_CATALOG.find(item => item.id === 'data-workspace')?.tab).toBe('storage');
 });

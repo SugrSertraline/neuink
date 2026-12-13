@@ -277,12 +277,13 @@ export function useWorkspaceResourceActions({
         setError(null);
 
         if (request.pdfPath) {
-          const queued = await queuePdfParse(root, created.id, request.pdfPath, readAutoParseOnPdfImport(), confirmedDuplicateHash);
+          const autoParse = readAutoParseOnPdfImport();
+          const queued = await queuePdfParse(root, created.id, request.pdfPath, autoParse, confirmedDuplicateHash);
           setEntries((current) => [
             queued,
             ...current.filter((entry) => entry.id !== queued.id)
           ]);
-          if (readAutoParseOnPdfImport() && endpoint.trim()) {
+          if (autoParse && endpoint.trim()) {
             submitQueuedParse(root, queued.id, endpoint, apiKey);
           }
           return {
@@ -320,11 +321,12 @@ export function useWorkspaceResourceActions({
       try {
         const candidateTitle = entries.find(entry => entry.id === entryId)?.title ?? '当前条目';
         const confirmedDuplicateHash = await checkPdfDuplicateWithReview(pdfPath, 'pdf', candidateTitle);
-        const queued = await queuePdfParse(root, entryId, pdfPath, readAutoParseOnPdfImport(), confirmedDuplicateHash);
+        const autoParse = readAutoParseOnPdfImport();
+        const queued = await queuePdfParse(root, entryId, pdfPath, autoParse, confirmedDuplicateHash);
         setEntries((current) =>
           current.map((entry) => (entry.id === queued.id ? queued : entry))
         );
-        if (readAutoParseOnPdfImport() && endpoint.trim()) {
+        if (autoParse && endpoint.trim()) {
           submitQueuedParse(root, queued.id, endpoint, apiKey);
         }
         setError(null);

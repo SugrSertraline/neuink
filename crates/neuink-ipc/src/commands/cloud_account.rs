@@ -251,14 +251,12 @@ pub async fn cloud_account<R: Runtime>(
         }
         a.account_id = None;
         a.username = None;
+        scheduler::reset_all()?;
         save(&app, &a)?;
         return Ok(json!({"ok":true}));
     }
     if let Request::SyncRun { root } | Request::SyncAuto { root } = &request {
         let root = current_sync_root(&app, root)?;
-        if matches!(request, Request::SyncRun { .. }) {
-            scheduler::reset(&root)?;
-        }
         return execution::run(
             &app,
             &a,
@@ -413,7 +411,9 @@ pub async fn cloud_account<R: Runtime>(
             neuink_workspace::Workspace::open_existing(&root).map_err(|e| e.to_string())?;
         let preview=neuink_sync::workspace_sync::preview::inspect(&workspace,&c,library_id,&session.access_token).await?;
         if preview.token!=*token {return Err("同步范围或云端空间已变化，请重新预览后确认".into());}
+        current_sync_root(&app, &root)?;
         workspace.bind_sync(&binding).map_err(|e| e.to_string())?;
+        scheduler::reset(&root)?;
         return serde_json::to_value(binding).map_err(|_| "无法返回同步绑定".into());
     }
     if let Request::SyncRebaseline { root, token } = &request {

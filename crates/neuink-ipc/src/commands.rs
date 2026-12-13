@@ -23,7 +23,6 @@ mod llm_http;
 pub mod local_agent;
 pub mod mineru;
 pub mod note_catalog;
-pub mod onboarding;
 pub mod pdf_parse_queue;
 #[cfg(test)]
 mod pdf_parse_queue_tests;

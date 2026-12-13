@@ -22,9 +22,6 @@ public interface SyncServiceMapper {
     @Update("INSERT INTO libraries(id,owner,name) VALUES(#{id},#{owner},#{name})")
     int insertLibrary(@Param("id") String id, @Param("owner") String owner, @Param("name") String name);
 
-    @Select("SELECT minimum_revision FROM libraries WHERE id=#{library} FOR SHARE")
-    Long lockMinimumRevision(@Param("library") String library);
-
     @Select("SELECT revision,object_id,kind,content,deleted FROM changes WHERE library_id=#{library} AND revision>#{revision} ORDER BY revision LIMIT #{limit}")
     List<Map<String, Object>> listChanges(@Param("library") String library, @Param("revision") long revision, @Param("limit") int limit);
 

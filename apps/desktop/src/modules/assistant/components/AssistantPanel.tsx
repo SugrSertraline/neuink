@@ -1,3 +1,4 @@
+import { taskId } from '@/shared/lib/modelRouting';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
 import { warmAssistantRouter } from '@/shared/ipc/assistantRoutingApi';
 import { createApplicationActions } from '../runtime/applicationActions';
@@ -57,7 +58,6 @@ import {
   listConversations,
   loadConversation,
   renameConversation,
-  setTaskLlmProfile,
   subscribeLlmSettings,
   updateConversationMessage,
   type AssistantToolTraceEvent,
@@ -227,7 +227,8 @@ export function AssistantPanel({
   const [composerImagePreview, setComposerImagePreview] = useState<AssistantImagePreviewState>(null);
   const localAgentEnabled = useLocalAgentEnabled();
   const [selectedEngine, setSelectedEngine] = useState<AssistantEngine>(readLastAssistantEngine);
-  const engineSelectionRevision = useRef(0);
+  const defaultChatId = useRef<string | null>(null);
+  const conversationModel = useRef<string | null>(null);
   const {results:localDetections} = useLocalAgentDetections(localAgentEnabled,true);
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -412,9 +413,8 @@ export function AssistantPanel({
         return;
       }
       setProfiles(settingsState.profiles);
-      setSelectedProfileId(
-        settingsState.assistant_profile_id
-      );
+      defaultChatId.current = taskId(settingsState, 'chat');
+      setSelectedProfileId(conversationModel.current ?? defaultChatId.current);
     };
     const unsubscribe = subscribeLlmSettings((settingsState) => {
       publishedVersion += 1;
@@ -436,8 +436,9 @@ export function AssistantPanel({
   useEffect(() => {
     let mounted = true;
     if (previousRootRef.current !== root) {
-      engineSelectionRevision.current += 1;
       previousRootRef.current = root;
+      conversationModel.current = null;
+      setSelectedProfileId(defaultChatId.current);
       setConversation(null);
       setSelectedEngine(readLastAssistantEngine());
       setBusy(false);
@@ -686,7 +687,6 @@ export function AssistantPanel({
   };
 
   const selectProfile = async (profileId: string) => {
-    const selectionRevision = ++engineSelectionRevision.current;
     const nextProvider = selectionLocalProvider(profileId);
     const nextEngine = nextProvider ?? 'model';
     if (conversation?.messages.length && nextProvider !== localConversation) {
@@ -698,16 +698,9 @@ export function AssistantPanel({
       if (!saveLastAssistantEngine(nextEngine)) setError('本次选择已生效，但未能保存；下次打开时可能无法恢复。');
     };
     if (nextProvider) { remember(); return; }
+    conversationModel.current = profileId;
     setSelectedProfileId(profileId);
-    try {
-      const settingsState = await setTaskLlmProfile('assistant', profileId);
-      if (selectionRevision !== engineSelectionRevision.current) return;
-      setProfiles(settingsState.profiles);
-      setSelectedProfileId(settingsState.assistant_profile_id ?? profileId);
-      remember();
-    } catch (caught) {
-      if (selectionRevision === engineSelectionRevision.current) setError(caught instanceof Error ? caught.message : String(caught));
-    }
+    remember();
   };
 
   const openConversation = async (conversationId: string) => {
@@ -717,6 +710,8 @@ export function AssistantPanel({
     const generation = ++viewRef.current.generation;
     viewRef.current.conversationId = conversationId;
     runAbortControllerRef.current = null;
+    conversationModel.current = null;
+    setSelectedProfileId(defaultChatId.current);
     setConversation(null);
     setBusy(true);
     setError(null);
@@ -795,6 +790,8 @@ export function AssistantPanel({
         linkedRuns.map((run) => deleteAgentRun(root, run.runId).catch(() => undefined))
       );
       if (conversation?.id === item.id) {
+        conversationModel.current = null;
+        setSelectedProfileId(defaultChatId.current);
         setConversation(null);
         setOptimisticMessages([]);
         setStreamingMessageId(null);
@@ -962,6 +959,8 @@ export function AssistantPanel({
       setComposerResetKey(key => key + 1);
       composerImages.clearImages();
     }
+    conversationModel.current = null;
+    setSelectedProfileId(defaultChatId.current);
     setConversation(null);
     setOptimisticMessages([]);
     setStreamingMessageId(null);
@@ -1217,7 +1216,7 @@ export function AssistantPanel({
 
           {!selectedProfile ? (
             <div className="mt-2 rounded-md border bg-muted/30 p-2 text-xs leading-5 text-muted-foreground">
-              {usingLocalAgent ? !localAgentEnabled ? '本地 Agent 已关闭，请在设置 → 检索与工具中启用。'
+              {usingLocalAgent ? !localAgentEnabled ? '本地 Agent 已关闭，请在设置 → Agent 与权限中启用。'
                 : localDetection?.message ?? `正在检测 ${localProvider ? localAgentName(localProvider) : '本地 Agent'}…` : '请先在设置中配置模型或启用本地 Agent。'}
             </div>
           ) : null}

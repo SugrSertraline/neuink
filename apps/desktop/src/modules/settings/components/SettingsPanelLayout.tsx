@@ -30,6 +30,7 @@ type LlmProfileLike = {
 };
 
 type SettingsStateLike = {
+  model_routing?: import('@/shared/lib/modelRouting').ModelRouting;
   profiles: LlmProfileLike[];
   assistant_profile_id: string | null;
   translation_profile_id: string | null;
@@ -67,11 +68,9 @@ export type SettingsPanelLayoutProps = {
   customParserEndpoint: string;
   customParserApiKey: string;
   readerPreferences: ReaderPreferences;
-  draftAssistantProfileId: string | null;
-  draftTranslationProfileId: string | null;
+  assignments: import('@/shared/lib/modelRouting').ModelAssignments;
   editingId: string | null;
   editingProfile: LlmProfileLike | null;
-  effectiveParserEndpointLabel: string;
   maxContextLength: string;
   maxOutputTokens: string;
   model: string;
@@ -105,7 +104,7 @@ export type SettingsPanelLayoutProps = {
   onAddAgent: () => void;
   onRemoveAgent: (agentId: string) => void;
   onSelectAgent: (agentId: string) => void;
-  onSetTaskProfile: (task: 'assistant' | 'translation', profileId: string) => void;
+  onAssignmentsChange: (value: import('@/shared/lib/modelRouting').ModelAssignments) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
   onUiScaleChange: (value: UiScale) => void;
   onTest: () => void;
