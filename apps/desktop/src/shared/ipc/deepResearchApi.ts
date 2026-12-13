@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 export type ResearchSelection = { kind: 'entry'; entry_id: string } | { kind: 'note'; entry_id: string; note_id: string } | { kind: 'segment'; entry_id: string; segment_uid: string };
 export type ResearchTaskSummary = { id: string; query: string; created_at: string; status: string; stage: string; model: string; error: string | null };
 export type ResearchTask = ResearchTaskSummary & {

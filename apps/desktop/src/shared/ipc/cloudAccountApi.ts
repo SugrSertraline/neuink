@@ -1,5 +1,5 @@
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import { listen } from '@tauri-apps/api/event';
 import { sameWorkspacePath } from '../lib/workspacePath';
 

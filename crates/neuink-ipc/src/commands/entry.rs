@@ -376,16 +376,22 @@ pub fn create_entry(request: CreateEntryRequest) -> Result<EntryMeta, String> {
 }
 
 #[tauri::command]
-pub fn list_entries(request: ListEntriesRequest) -> Result<Vec<EntryMeta>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace.list_entries().map_err(|error| error.to_string())
+pub async fn list_entries(request: ListEntriesRequest) -> Result<Vec<EntryMeta>, String> {
+    crate::performance::read(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace.list_entries().map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn list_entry_sources(request: ListEntriesRequest) -> Result<std::collections::HashMap<String, neuink_workspace::entry_sources::EntrySourceInfo>, String> {
-    let workspace = neuink_workspace::Workspace::open_existing(request.root).map_err(|error| error.to_string())?;
-    workspace.entry_source_kinds().map_err(|error| error.to_string())
+pub async fn list_entry_sources(request: ListEntriesRequest) -> Result<std::collections::HashMap<String, neuink_workspace::entry_sources::EntrySourceInfo>, String> {
+    crate::performance::read(move || {
+        let workspace = neuink_workspace::Workspace::open_existing(request.root).map_err(|error| error.to_string())?;
+        workspace.entry_source_kinds().map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,12 +415,15 @@ pub async fn copy_source_to_local(request: CopySourceToLocalRequest) -> Result<n
 }
 
 #[tauri::command]
-pub fn list_trashed_entries(request: ListTrashedEntriesRequest) -> Result<Vec<EntryMeta>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .list_trashed_entries()
-        .map_err(|error| error.to_string())
+pub async fn list_trashed_entries(request: ListTrashedEntriesRequest) -> Result<Vec<EntryMeta>, String> {
+    crate::performance::read(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .list_trashed_entries()
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -620,14 +629,17 @@ pub fn purge_entry(request: PurgeEntryRequest) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn list_trash_items(request: ListTrashItemsRequest) -> Result<Vec<TrashItem>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    match request.entry_id {
-        Some(entry_id) => workspace.list_entry_trash_items(&entry_id),
-        None => workspace.list_trash_items(),
-    }
-    .map_err(|error| error.to_string())
+pub async fn list_trash_items(request: ListTrashItemsRequest) -> Result<Vec<TrashItem>, String> {
+    crate::performance::read(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        match request.entry_id {
+            Some(entry_id) => workspace.list_entry_trash_items(&entry_id),
+            None => workspace.list_trash_items(),
+        }
+        .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -658,62 +670,74 @@ pub fn empty_entry_trash(request: EmptyEntryTrashRequest) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn create_note(request: CreateNoteRequest) -> Result<EntryMeta, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .create_note(&request.entry_id, request.title)
-        .map_err(|error| error.to_string())
+pub async fn create_note(request: CreateNoteRequest) -> Result<EntryMeta, String> {
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .create_note(&request.entry_id, request.title)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn read_note(request: ReadNoteRequest) -> Result<NoteDocument, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .read_note(&request.entry_id, &request.note_id)
-        .map_err(|error| error.to_string())
+pub async fn read_note(request: ReadNoteRequest) -> Result<NoteDocument, String> {
+    crate::performance::read(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .read_note(&request.entry_id, &request.note_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_note(request: DeleteNoteRequest) -> Result<EntryMeta, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .delete_note(&request.entry_id, &request.note_id)
-        .map_err(|error| error.to_string())
+pub async fn delete_note(request: DeleteNoteRequest) -> Result<EntryMeta, String> {
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .delete_note(&request.entry_id, &request.note_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn update_note(request: UpdateNoteRequest) -> Result<NoteDocument, String> {
-    let UpdateNoteRequest {
-        root,
-        entry_id,
-        note_id,
-        title,
-        markdown,
-        links,
-        expected_revision,
-    } = request;
-    let workspace = neuink_workspace::Workspace::open(root).map_err(|error| error.to_string())?;
-    match links {
-        Some(links) => workspace.update_note_document_if_revision(
-            &entry_id,
-            &note_id,
+pub async fn update_note(request: UpdateNoteRequest) -> Result<NoteDocument, String> {
+    crate::performance::write(move || {
+        let UpdateNoteRequest {
+            root,
+            entry_id,
+            note_id,
             title,
             markdown,
-            &links,
-            expected_revision.as_deref(),
-        ),
-        None => workspace.update_note_if_revision(
-            &entry_id,
-            &note_id,
-            title,
-            markdown,
-            expected_revision.as_deref(),
-        ),
-    }
-    .map_err(|error| error.to_string())
+            links,
+            expected_revision,
+        } = request;
+        let workspace = neuink_workspace::Workspace::open(root).map_err(|error| error.to_string())?;
+        match links {
+            Some(links) => workspace.update_note_document_if_revision(
+                &entry_id,
+                &note_id,
+                title,
+                markdown,
+                &links,
+                expected_revision.as_deref(),
+            ),
+            None => workspace.update_note_if_revision(
+                &entry_id,
+                &note_id,
+                title,
+                markdown,
+                expected_revision.as_deref(),
+            ),
+        }
+        .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]

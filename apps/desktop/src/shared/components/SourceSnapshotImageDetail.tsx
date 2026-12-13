@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { useImageViewport } from './useImageViewport';
 
@@ -21,7 +21,7 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
   }, [src]);
   const failed = loadError || status === 'error';
   const ready = Boolean(src) && !failed && status === 'ready';
-  return <DialogContent showCloseButton={false} layout="bounded"
+  return <DialogContent closeLabel="关闭大图" layout="bounded"
     className="h-[min(38rem,calc(100%-2rem))] max-w-[56rem] gap-2 sm:max-w-[56rem]"
     onClick={event => event.stopPropagation()}
     onDoubleClick={event => event.stopPropagation()}
@@ -33,12 +33,11 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
     onOpenAutoFocus={event => { event.preventDefault(); image.focus(); }}
     onCloseAutoFocus={onCloseAutoFocus ? event => { event.preventDefault(); onCloseAutoFocus(); } : undefined}
     onEscapeKeyDown={event => { if (image.endDrag(true)) event.preventDefault(); }}>
-    <div className="flex min-w-0 shrink-0 items-center gap-3">
+    <div className="flex min-w-0 shrink-0 items-center gap-3 pr-8">
       <div className="min-w-0 flex-1 space-y-1">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="truncate" title={alt}>{alt}</DialogDescription>
       </div>
-      <DialogClose asChild><Button size="xs" variant="outline">关闭大图</Button></DialogClose>
     </div>
     <div className="flex shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="图片缩放">
       <Button size="xs" variant={image.isFitted ? 'secondary' : 'outline'} disabled={!ready} onClick={image.fit}>适应窗口</Button>

@@ -43,6 +43,7 @@ export function SegmentActionMenu({
   translationActions,
   displayActions,
   onOpenSegmentAnnotation,
+  unifiedRecords = false,
   onOpenSegmentNote,
   onOpenSegmentWorkspace,
   onOpenVisualDetail,
@@ -68,6 +69,7 @@ export function SegmentActionMenu({
   translationActions?: ReactNode;
   displayActions?: ReactNode;
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
+  unifiedRecords?: boolean;
   onOpenSegmentNote: (segment: SourceSegment) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
   onOpenVisualDetail?: (segment: SourceSegment) => void;
@@ -224,15 +226,15 @@ export function SegmentActionMenu({
       <MenuButton
         disabled={false}
         icon={<StickyNote size={13} aria-hidden="true" />}
-        label="为此处写笔记"
-        description="小窗口编辑，保存为关联原文的片段笔记"
+        label={unifiedRecords ? "打开片段记录" : "为此处写笔记"}
+        description={unifiedRecords ? undefined : "保存为关联原文的片段笔记"}
         onClick={() => {
           onOpenSegmentNote(segment);
           onClose();
         }}
       />
       <SegmentBookmarkButton segment={segment} menu onDone={onClose} />
-      <MenuButton
+      {!unifiedRecords && <MenuButton
         disabled={false}
         icon={<Pencil size={13} aria-hidden="true" />}
         label="添加批注"
@@ -241,7 +243,7 @@ export function SegmentActionMenu({
           onOpenSegmentAnnotation(segment);
           onClose();
         }}
-      />
+      />}
       {pins ? <MenuButton disabled={false} icon={<Pin size={13} aria-hidden="true" />}
         label={pins.has(segment.uid) ? '查看固钉' : '固定'}
         description="固定在阅读区，滚动其他页面时继续对照"

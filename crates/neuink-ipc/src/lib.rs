@@ -1,4 +1,5 @@
 pub mod commands;
+mod performance;
 pub mod storage;
 pub mod translation_log;
 
@@ -9,6 +10,7 @@ pub fn initialize_arxiv_gate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     let handler: Box<dyn Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
+            performance::record_performance,
             commands::cloud_account::cloud_account,
             commands::agent_images::ingest_agent_image_bytes,
             commands::agent_images::ingest_agent_image_path,

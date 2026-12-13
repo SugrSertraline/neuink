@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type CardKind = 'background' | 'problem' | 'method' | 'component' | 'constraint' | 'assumption' | 'result' | 'limitation' | 'idea';
 export type CardSource = { segment_uid: string; page_idx: number; quote: string };

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { EntryMeta, NoteTarget, ReadingMode, TagMeta } from '@/shared/types/domain';
 import { sameNoteTarget } from '@/shared/lib/noteOwner';
 

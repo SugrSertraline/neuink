@@ -25,6 +25,8 @@ it('delivers source navigation to exactly one retained reader copy', async () =>
     onFocusSurface: vi.fn(), onOpenSurface: vi.fn(), readerPreferences: readStoredReaderPreferences() } as unknown as ComponentProps<typeof ReaderPane>;
   const ui = render(<ReaderPane {...props} surfaceLayout={layout} />);
   await ui.findAllByTestId('reader');
+  expect(ui.getAllByTestId('reader')).toHaveLength(2);
+  ui.rerender(<ReaderPane {...props} surfaceLayout={{ ...layout, left: reflow }} />);
   const pdfJumpByEntryId = { e: { kind: 'page' as const, pageIdx: 3, requestKey: 7, targetSurfaceKey: 'pdf:e:view:copy' } };
   ui.rerender(<ReaderPane {...props} pdfJumpByEntryId={pdfJumpByEntryId} surfaceLayout={layout} />);
   const readers = ui.getAllByTestId('reader');

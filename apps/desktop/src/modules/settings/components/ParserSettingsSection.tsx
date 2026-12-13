@@ -10,7 +10,7 @@ import { cloudAccount } from '@/shared/ipc/cloudAccountApi';
 import { isOxrParserEndpoint, OXR_PARSER_ENDPOINT, persistAutoParseOnPdfImport, persistOxrParserApiKey, readAutoParseOnPdfImport, readOxrParserApiKey } from '@/shared/lib/parserSettings';
 import type { SettingsNavigationTarget } from '../settingsCatalog';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
-import { SettingsPage, SettingSwitch } from './SettingsPrimitives';
+import { SettingsGroup, SettingsPage, SettingsServiceSection, SettingSwitch } from './SettingsPrimitives';
 
 type ParserProps = Pick<SettingsPanelLayoutProps,
   'customParserEndpoint' | 'customParserApiKey' | 'effectiveParserEndpointLabel'
@@ -54,11 +54,10 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
   };
 
   return <SettingsPage tab="parser" title="导入与解析" description="从本地资料库导入论文，或配置 PDF 解析方式。">
-    <section className="settings-group pt-0">
-      <h3 className="text-sm font-semibold">解析设置</h3>
+    <SettingsGroup title="解析设置">
       <p className="text-xs leading-5 text-muted-foreground">当前使用：<span className="break-all font-medium text-foreground">{props.customParserEndpoint === 'neuink-account' ? 'NeuInk 账号解析' : activeMethod === 'oxr' ? 'OXR / SoMark' : props.effectiveParserEndpointLabel}</span></p>
       <AutoParseOnImportSetting />
-    </section>
+    </SettingsGroup>
     <section className="settings-group grid gap-3 border-t border-border" aria-label="解析方式">
       <h3 className="text-sm font-semibold">解析提供商</h3>
       <ToggleGroup type="single" size="sm" spacing={0} className="w-full max-w-md rounded-lg border border-border bg-muted/60 p-1" aria-label="解析方式" value={activeMethod} onValueChange={value => {
@@ -82,20 +81,17 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
       {accountMessage && <p role={accountMessage.startsWith('已选择') ? 'status' : 'alert'} className={`rounded-md px-3 py-2 text-xs leading-5 ${accountMessage.startsWith('已选择') ? 'bg-accent text-accent-foreground' : 'bg-destructive/10 text-destructive'}`}>{accountMessage}</p>}
     </section>
     <div className="settings-group border-t border-border" hidden={method !== 'account'}>
-        <section data-setting-id="parser-account" tabIndex={-1} className="grid gap-3">
-          <h3 className="text-sm font-semibold">NeuInk 账号解析</h3>
-          <p className="text-xs leading-5 text-muted-foreground">连接服务器并登录后，论文将上传到账号解析队列。解析状态显示在任务区。</p>
+        <SettingsServiceSection id="parser-account" title="NeuInk 账号解析"
+          description="连接服务器并登录后，论文将上传到账号解析队列。解析状态显示在任务区。"
+          status={activeMethod === 'account' ? '当前使用' : '可选'}>
           <p className="text-xs text-muted-foreground">{props.customParserEndpoint === 'neuink-account' ? '已选择账号解析；状态和排队进度显示在任务区。' : '开启上方账号解析服务后使用。'}</p>
-        </section>
+        </SettingsServiceSection>
     </div>
     <div className="settings-group border-t border-border" hidden={method !== 'service'}>
-        <section data-setting-id="parser-service" tabIndex={-1} className="grid gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">连接自己的 MinerU 服务</h3>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              配置服务 URL 和可选 API Key，上传 PDF 后由服务完成解析。API Key 会通过 <code>X-API-Key</code> 请求头发送。
-            </p>
-          </div>
+        <SettingsServiceSection id="parser-service" title="连接自己的 MinerU 服务"
+          description="配置服务 URL 和可选 API Key，上传 PDF 后由服务完成解析。"
+          status={activeMethod === 'service' ? '当前使用' : '可选'}>
+          <div className="grid gap-3">
           <div className="grid gap-2">
             <Label htmlFor="parser-endpoint">MinerU URL</Label>
             <Input id="parser-endpoint" placeholder="http://127.0.0.1:18000"
@@ -112,12 +108,11 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
               value={props.customParserApiKey} onChange={event => props.onParserApiKeyChange(event.target.value)} />
           </div>
           <p className="text-xs leading-5 text-muted-foreground">服务可返回 MinerU 兼容 JSON，或包含 content_list JSON 及正文图片的 ZIP。</p>
-        </section>
+          </div>
+        </SettingsServiceSection>
     </div>
     <div className="settings-group border-t border-border" hidden={method !== 'oxr'}>
-      <section data-setting-id="parser-oxr" tabIndex={-1} className="grid gap-3">
-        <h3 className="text-sm font-semibold">OXR / SoMark</h3>
-        <p className="text-xs leading-5 text-muted-foreground">使用 SoMark 官方 API。选用此提供商后，待解析的 PDF 会上传到 SoMark。</p>
+      <SettingsServiceSection id="parser-oxr" title="OXR / SoMark" description="使用 SoMark 官方 API。选用此提供商后，待解析的 PDF 会上传到 SoMark。" status={oxrKeyStatus === 'saved' ? '已保存' : activeMethod === 'oxr' ? '当前使用' : '可选'}>
         <div className="grid gap-2">
           <Label htmlFor="oxr-api-key">SoMark API Key</Label>
           <div className="flex gap-2">
@@ -137,7 +132,7 @@ export function ParserSettingsSection({ props, navigationTarget, children }: {
           {oxrKeyStatus === 'saved' && <p role="status" className="text-xs text-muted-foreground">已保存 SoMark 密钥设置。</p>}
           {oxrKeyStatus === 'error' && <p role="alert" className="text-xs text-destructive">未能保存 SoMark 密钥，请重试。</p>}
         </div>
-      </section>
+      </SettingsServiceSection>
     </div>
     {children && <section className="settings-group border-t border-border"><h3 className="text-sm font-semibold">导入来源</h3>{children}</section>}
         <section data-setting-id="parser-zip" tabIndex={-1} className="settings-group grid gap-3 border-t border-border">

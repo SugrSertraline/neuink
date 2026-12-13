@@ -1,3 +1,4 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Layers, FilePlus2, FileText, FileType, LayoutDashboard, Link2, Loader2, PanelRightOpen, Plus, ScrollText, StickyNote, Trash2 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -7,14 +8,6 @@ import { createPortal } from 'react-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/shared/hooks/useToast';
@@ -480,36 +473,10 @@ export function EntryContentSidebar({
         </ViewportContextMenu>
       ) : null}
 
-      <Dialog
-        open={Boolean(notePendingDelete)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setNotePendingDelete(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除笔记</DialogTitle>
-            <DialogDescription>
-              删除后会将这篇笔记、来源链接和资源移入当前条目的回收站。
-            </DialogDescription>
-          </DialogHeader>
-          {notePendingDelete ? (
-            <div className="rounded-md border bg-muted/35 px-3 py-2 text-sm font-medium">
-              {notePendingDelete.title}
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setNotePendingDelete(null)}>
-              取消
-            </Button>
-            <Button type="button" variant="destructive" onClick={() => void deletePendingNote()}>
-              移到回收站
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={Boolean(notePendingDelete)} title="删除笔记"
+        description="删除后会将这篇笔记、来源链接和资源移入当前条目的回收站。"
+        subject={notePendingDelete?.title} confirmLabel="移到回收站"
+        onCancel={() => setNotePendingDelete(null)} onConfirm={deletePendingNote} />
     </>
   );
 }

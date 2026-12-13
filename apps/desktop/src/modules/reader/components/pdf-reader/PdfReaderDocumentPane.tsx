@@ -5,7 +5,7 @@ import type {
   RefObject,
   ReactNode
 } from 'react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useMemo, useEffect, useLayoutEffect, useState } from 'react';
 import type { AssistantContextAddOptions } from '@/shared/types/assistant';
 
 import type {
@@ -20,13 +20,17 @@ import { Button } from '@/components/ui/button';
 
 import type { LibraryEntry } from '../../../library/components/LibrarySidebar';
 import type { SourceBacklink, SourceBacklinksBySegmentUid } from '../../types';
+import { useReadingViewSession } from '../navigation/readingViewContext';
+import { readerRuntimeBudget } from '@/shared/lib/runtimeBudget';
+import { logicalSegmentUid } from './readerUtils';
+import { metric } from '@/shared/lib/performanceLog';
 import { PdfSourcePage } from './PdfSourcePage';
 import { ReaderMessage } from './ReaderMessage';
 import type { PdfLoadState } from './usePdfDocument';
 import type { RetryablePdfBytesLoadState } from './usePdfBytes';
 import type { PageSegments } from './types';
 import { useVisiblePdfPages } from './useVisiblePdfPages';
-import { PDF_SPREAD_GAP } from './readerConstants';
+import { PDF_SPREAD_GAP, pdfRecordInset, PDF_VIEWPORT_PADDING } from './readerConstants';
 import { centeredPdfScrollLeft } from './pdfViewportLayout';
 import { usePdfBookNavigation } from './usePdfBookNavigation';
 import { hasBookOpening } from '../book/bookOpeningSession';
@@ -40,9 +44,12 @@ import { usePdfPan } from './usePdfPan';
 import type { ApplyTextSelectionAnnotation } from './textSelectionAnnotation';
 import type { PdfWheelZoomRequest } from './pdfWheelZoom';
 
+const EMPTY_SELECTIONS: Annotation[] = [];
+
 export function PdfReaderDocumentPane({
   noteOverlay,
-  noteMargin = 0, noteSide = 'left',
+  recordWidth = 0,
+  recordSide = 'left',
   openedPanel, openedPanelSegmentUid,
   activeAnnotationId,
   autoTranslateTextSelection = false,
@@ -108,8 +115,8 @@ export function PdfReaderDocumentPane({
   altClickOpensNote = false
 }: {
   noteOverlay?: ReactNode;
-  noteMargin?: number;
-  noteSide?: 'left' | 'right';
+  recordWidth?: number;
+  recordSide?: 'left' | 'right';
   openedPanel?: 'segment' | 'annotation';
   openedPanelSegmentUid?: string;
   activeAnnotationId?: string | null;
@@ -175,6 +182,32 @@ export function PdfReaderDocumentPane({
   onVisiblePageIndexesChange?: (pageIndexes: number[]) => void;
   altClickOpensNote?: boolean;
 }) {
+  const active = useReadingViewSession()?.active ?? true;
+  const pageKeys = useMemo(() => new Map(rows.flat().map(page => {
+    const keys = new Set<string>();
+    for (const region of page.regions) {
+      keys.add(region.segment.uid);
+      keys.add(region.sourceSegment.uid);
+      keys.add(logicalSegmentUid(region.segment));
+      if (region.hoverGroupUid) keys.add(region.hoverGroupUid);
+    }
+    return [page.pageIdx, keys] as const;
+  })), [rows]);
+  const selections = useMemo(() => {
+    const start = performance.now();
+    const pages = new Map<number, Annotation[]>();
+    for (const group of annotationsBySegmentUid.values()) {
+      for (const annotation of group) {
+        const index = annotation.text_selection?.page_idx;
+        if (index == null) continue;
+        const items = pages.get(index) ?? [];
+        items.push(annotation);
+        pages.set(index, items);
+      }
+    }
+    metric('annotation.index', performance.now() - start, pages.size);
+    return pages;
+  }, [annotationsBySegmentUid]);
   const { appearance } = useAppearance();
   const modelEnabled = bookMode && appearance === 'atelier';
   const [coverOpen, setCoverOpen] = useState(() => hasBookOpening(entry.id));
@@ -192,7 +225,15 @@ export function PdfReaderDocumentPane({
     continuousPages: continuous.visiblePageIndexes, pageWidth, zoom, leftInset, onReveal: () => { setCoverOpen(true); return modelEnabled && !coverOpen; } });
   const spreadLength = rows[book.rowIndex]?.length ?? 1;
   const bookWidth = (book.pageWidth + 2) * spreadLength + (spreadLength - 1) * 2;
+  const continuousSpreadLength = rows.some(row => row.length > 1) ? 2 : 1;
+  // The page has already been fitted to the remaining width.
+  const recordInset = bookMode ? 0 : pdfRecordInset(recordWidth);
+  const continuousWidth = pageWidth * continuousSpreadLength + PDF_SPREAD_GAP * (continuousSpreadLength - 1) + PDF_VIEWPORT_PADDING + recordInset;
   const renderPageIndexes = bookMode ? book.render : continuous.renderPageIndexes;
+  // At most two visible panes. Reserve a stable allowance for the typical
+  // viewport plus overscan so scrolling by one page rarely changes resolution.
+  const panePixels = readerRuntimeBudget().retainedHiddenReaders === 1 ? 12_000_000 : 32_000_000;
+  const pixelLimit = Math.floor(panePixels / Math.max(4, renderPageIndexes.size));
   const visiblePageIndexes = bookMode ? book.visible : continuous.visiblePageIndexes;
   useEffect(() => {
     onVisiblePageIndexesChange?.([...visiblePageIndexes].sort((left, right) => left - right));
@@ -217,6 +258,10 @@ export function PdfReaderDocumentPane({
     element.addEventListener('wheel', handleWheel, { passive: false });
     return () => element.removeEventListener('wheel', handleWheel);
   }, [onCtrlWheelZoom, pdfScrollRef, pdfState.status]);
+  useLayoutEffect(() => {
+    const viewport = pdfScrollRef.current;
+    if (recordInset && viewport) viewport.scrollLeft = recordSide === 'left' ? 0 : Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+  }, [recordInset, recordSide, openedPanelSegmentUid, pdfScrollRef]);
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (hasActiveTextSelection()) {
       return;
@@ -241,7 +286,7 @@ export function PdfReaderDocumentPane({
       data-book-mode={bookMode || undefined}
       tabIndex={0}
       aria-label={bookMode ? '书页阅读区，PageUp 和 PageDown 翻页，按住空格拖动' : 'PDF 阅读区，按住空格拖动'}
-      className="pdf-document-scroll h-full w-full min-h-0 min-w-0 max-w-full overflow-auto px-3 py-2"
+      className={`pdf-document-scroll h-full w-full min-h-0 min-w-0 max-w-full overflow-auto py-2 ${bookMode ? "px-3" : ""}`}
       onPointerEnter={pan.onPointerEnter}
       onPointerLeave={pan.onPointerLeave}
       onPointerDownCapture={pan.onPointerDownCapture}
@@ -260,13 +305,11 @@ export function PdfReaderDocumentPane({
           className={bookMode ? 'pdf-book-stage' : undefined}
           style={{
             position: 'relative',
-            paddingLeft: noteSide === 'left' ? noteMargin : 36,
-            paddingRight: noteSide === 'right' ? noteMargin : 36,
+            paddingLeft: bookMode ? 18 : PDF_VIEWPORT_PADDING / 2 + (recordSide === 'left' ? recordInset : 0),
+            paddingRight: bookMode ? 18 : PDF_VIEWPORT_PADDING / 2 + (recordSide === 'right' ? recordInset : 0),
             marginLeft: leftInset,
-              // Let the stage grow with the paper so both outer paddings remain
-              // scrollable when crossing from fitted width into overflow.
-              width: bookMode ? `max(calc(100% - ${leftInset}px), ${bookWidth + 88}px)` : 'max-content',
-              minWidth: bookMode ? undefined : `calc(100% - ${leftInset}px)`
+            // Use paper geometry rather than caption and overlay intrinsic widths.
+            width: `max(calc(100% - ${leftInset}px), ${bookMode ? bookWidth + 88 : continuousWidth}px)`,
           }}
         >
           {noteOverlay}
@@ -277,22 +320,28 @@ export function PdfReaderDocumentPane({
               key={row[0].pageIdx}
               data-book-spread={bookMode && rowIndex === book.rowIndex ? true : undefined}
               className="flex w-max min-w-full justify-center"
-              style={{ gap: bookMode ? 2 : PDF_SPREAD_GAP, display: bookMode && rowIndex !== book.rowIndex ? 'none' : undefined }}
+              style={{ justifyContent: recordInset ? (recordSide === 'left' ? 'flex-start' : 'flex-end') : undefined,
+                gap: bookMode ? 2 : PDF_SPREAD_GAP, display: bookMode && rowIndex !== book.rowIndex ? 'none' : undefined }}
             >
               {row.map((page) => {
-                const renderEnabled = renderPageIndexes.has(page.pageIdx);
-                const visible = visiblePageIndexes.has(page.pageIdx);
+                const keys = pageKeys.get(page.pageIdx);
+                const panelHere = openedPanelSegmentUid && keys?.has(openedPanelSegmentUid);
+                const highlights = selections.get(page.pageIdx) ?? EMPTY_SELECTIONS;
+                const renderEnabled = active && renderPageIndexes.has(page.pageIdx);
+                const visible = active && visiblePageIndexes.has(page.pageIdx);
                 return (
                   <PdfSourcePage
-                    openedPanel={openedPanel} openedPanelSegmentUid={openedPanelSegmentUid}
-                    activeAnnotationId={activeAnnotationId}
+                    openedPanel={panelHere ? openedPanel : undefined}
+                    openedPanelSegmentUid={panelHere ? openedPanelSegmentUid : undefined}
+                    indexedSelections={highlights}
+                    activeAnnotationId={activeAnnotationId && highlights.some(item => item.annotation_id === activeAnnotationId) ? activeAnnotationId : null}
                     searchActive={activeSearchPageIdx === page.pageIdx}
                     searchMatchCount={searchMatchCountsByPage?.get(page.pageIdx) ?? 0}
                     searchQuery={searchQuery}
                     autoTranslateTextSelection={autoTranslateTextSelection}
                     annotationsBySegmentUid={annotationsBySegmentUid}
-                    flashSegmentUid={flashSegmentUid}
-                    hoveredSegmentUid={hoveredSegmentUid}
+                    flashSegmentUid={flashSegmentUid && keys?.has(flashSegmentUid) ? flashSegmentUid : null}
+                    hoveredSegmentUid={hoveredSegmentUid && keys?.has(hoveredSegmentUid) ? hoveredSegmentUid : null}
                     hoverPreviewEnabled={hoverPreviewEnabled}
                     hoverPreviewFontSize={hoverPreviewFontSize}
                     hoverPreviewSize={hoverPreviewSize}
@@ -310,6 +359,7 @@ export function PdfReaderDocumentPane({
                     pageWidth={book.pageWidth}
                     pdfDocument={pdfState.document}
                     renderPriority={visible ? 'visible' : 'preload'}
+                    pixelLimit={pixelLimit}
                     renderEnabled={renderEnabled}
                     showRegions={showRegions}
                     sourceEntryId={entry.id}

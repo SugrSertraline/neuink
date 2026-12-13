@@ -1,5 +1,11 @@
 # NeuInk UI 设计与交互规范
 
+### 搜索、删除确认与批注控件（2026-12-12）
+
+- 列表和侧栏筛选复用 `components/ui/search-input.tsx` 的 `SearchInput`。页面持有查询、筛选条件及结果列表的滚动位置。清空仅重置搜索词并把焦点送回输入框。需要键盘导航的选择器通过 `inputRef`、组合框属性和 `onKeyDown` 保留候选项定位。
+- 单步删除或移除使用 `shared/components/DestructiveActionDialog.tsx`，明确说明是否能恢复。调用方持有目标和开关状态，返回执行中的 Promise，成功后由调用方关闭。提交时禁用重复确认、取消、右上角关闭、遮罩和 Escape。长内容在正文内滚动，操作区保留在底部。需要清单预览、输入校验或多步确认的流程继续使用共享 Dialog 组合专用内容。
+- 批注类型、重要性和星级统一使用 `modules/annotations/components/AnnotationIndicators.tsx`。批注编辑器持有草稿，悬停仅预览，点击或使用 Enter、空格确认星级。选区工具栏用紧凑模式，浮窗移动和缩放仍由原工具栏负责。
+
 ### 助手图片发送（2026-11-30 更新）
 
 助手输入区底部工具栏在“选择元素”右侧紧挨着放置纯图标曲别针按钮（`Paperclip`，无按钮文字，复用共享 `Button` 与 `Tooltip`，`aria-label="添加图片"`），同时支持剪贴板 `Ctrl+V` 粘贴图片与本地图片拖放（与 PDF 片段拖拽及窗口级 PDF 导入分流）。待发送图片列表（单条最多 10 张、单图 20 MB）由 `AssistantPanel` 通过 `useAssistantComposerImages` 持有，排队草稿冻结携带待发图片，切换资料库或新建对话时清空并释放对象 URL。添加图片后立即允许点击发送，不因图片后台解析/转码或异步目录索引而禁用发送按钮，乐观消息立即展示本地缩略图。

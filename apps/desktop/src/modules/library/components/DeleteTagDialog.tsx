@@ -24,7 +24,7 @@ export function DeleteTagDialog({ busy, target, onConfirm, onOpenChange }: Delet
 
   return (
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!busy) onOpenChange(open); }}>
-      <DialogContent showCloseButton={!busy}>
+      <DialogContent closeDisabled={busy}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle size={16} aria-hidden="true" />

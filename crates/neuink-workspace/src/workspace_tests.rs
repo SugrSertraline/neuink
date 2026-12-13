@@ -1668,7 +1668,10 @@ fn legacy_segment_note_and_missing_bookmark_source_are_handled() {
     workspace
         .set_segment_note_bookmark(&entry.id, uid.clone(), true)
         .unwrap();
-    workspace.write_segments(&entry.id, &[]).unwrap();
+    workspace.clear_segments(&entry.id).unwrap();
+    let saved = workspace.read_segment_notes(&entry.id).unwrap();
+    assert_eq!(saved[0].segment_uid, uid);
+    assert_eq!(saved[0].source_snapshot.as_ref().unwrap().text, "Source");
     assert!(
         !workspace
             .set_segment_note_bookmark(&entry.id, uid.clone(), false)

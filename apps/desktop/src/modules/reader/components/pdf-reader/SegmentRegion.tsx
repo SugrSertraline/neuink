@@ -1,11 +1,11 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { Link2, MessageCircle, StickyNote } from 'lucide-react';
+import { Link2, StickyNote } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { annotationPaperProps } from '@/modules/annotations/annotationPaper';
 import { PointerPreview, placePointerPreview } from '@/components/ui/pointer-preview';
-import { useReaderPreviewVisible } from '@/components/ui/hover-interactions';
+import { READER_BLOCK_PREVIEW_DELAY_MS, useReaderPreviewVisible } from '@/components/ui/hover-interactions';
 import { cn } from '@/lib/utils';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
 import type { TranslatedSegment, TranslationStatus } from '@/shared/ipc/workspaceApi';
@@ -67,7 +67,7 @@ function SegmentRegionImpl({
   onPreviewPointerEnter,
   onPreviewPointerLeave,
   onToggleSegment,
-  onOpenNote, onOpenAnnotation, openedPanel, openedAnnotationId
+  onOpenNote, recordActionVisible = hovered, openedPanel
 }: {
   flashed: boolean;
   hasAnnotation: boolean;
@@ -113,19 +113,11 @@ function SegmentRegionImpl({
   onPreviewPointerLeave?: () => void;
   onToggleSegment: (segment: SourceSegment) => void;
   onOpenNote?: (segment: SourceSegment) => void;
-  onOpenAnnotation?: (segment: SourceSegment, annotationId?: string) => void;
-  openedAnnotationId?: string;
+  recordActionVisible?: boolean;
   openedPanel?: 'segment' | 'annotation';
-  annotationCount?: number;
 }) {
-  const [hoveredAnnotationButton, setHoveredAnnotationButton] = useState<Annotation | null>(null);
-  const [noteActionHeld, setNoteActionHeld] = useState(false);
-  const [noteActionVisible, setNoteActionVisible] = useState(hovered || active);
-  useEffect(() => {
-    if (hovered || active || noteActionHeld) { setNoteActionVisible(true); return; }
-    const timer = window.setTimeout(() => setNoteActionVisible(false), 450);
-    return () => window.clearTimeout(timer);
-  }, [hovered, active, noteActionHeld]);
+  const regionRef = useRef<HTMLDivElement>(null);
+  const previewOpen = !interactionSuppressed && active && previewPosition !== null;
   const [hoveredListItemBbox, setHoveredListItemBbox] = useState<ListItemRegion['bbox'] | null>(null);
   const [x0, y0, x1, y1] = regionBbox;
   const color = segmentColor(segment.segment_type);
@@ -186,6 +178,7 @@ function SegmentRegionImpl({
         'pointer-events-none',
         flashed && 'segment-navigation-highlight z-[3]'
       )}
+      ref={regionRef}
       data-segment-uid={segment.uid}
       data-source-segment-uid={sourceSegmentUid ?? segment.uid}
       id={isContinuation ? `segment-${regionId}` : `segment-${segment.uid}`}
@@ -246,46 +239,15 @@ function SegmentRegionImpl({
         />
       ) : null}
 
-      {noteActionVisible && openedPanel !== 'segment' && onOpenNote && !interactionSuppressed ? (
-        <button type="button" data-block-action="note"
-          className="absolute top-0 z-[8] inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm"
-          style={{ right: 'calc(100% + 6px)', transform: 'translateY(-100%)', pointerEvents: 'auto' }}
-          aria-label={hasNote ? '打开块笔记' : '添加块笔记'} title={hasNote ? '打开这个块的笔记' : '为这个块添加笔记'}
-          onPointerEnter={() => setNoteActionHeld(true)} onPointerLeave={() => setNoteActionHeld(false)}
-          onFocus={() => setNoteActionHeld(true)} onBlur={() => setNoteActionHeld(false)}
+      {recordActionVisible && !openedPanel && onOpenNote && !interactionSuppressed ? (
+        <button type="button" data-block-action="records"
+          className="absolute top-0 z-[8] inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm after:absolute after:inset-y-0 after:left-full after:w-1.5"
+          style={{ right: 'calc(100% + 6px)', pointerEvents: 'auto' }}
+          aria-label="打开片段记录" title="查看片段笔记、批注和译文"
           onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); onOpenNote(segment); }}><StickyNote size={12}/><span>笔记</span></button>
-      ) : null}
-      {noteActionVisible && onOpenAnnotation && !interactionSuppressed ? (
-        <div className="absolute top-0 z-[8] flex max-h-40 flex-col gap-1 overflow-y-auto" data-block-action="annotation"
-          style={{ ...( (x0 + x1) / 2 <= 500 ? { right: 'calc(100% + 6px)' } : { left: 'calc(100% + 6px)' }), top: 4, pointerEvents: 'auto' }}
-          onPointerEnter={() => setNoteActionHeld(true)} onPointerLeave={() => { setNoteActionHeld(false); setHoveredAnnotationButton(null); }}>
-          {previewAnnotations.map((annotation, index) => openedPanel === 'annotation' && openedAnnotationId === annotation.annotation_id ? null : (
-            <button key={annotation.annotation_id} type="button"
-              className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm"
-              aria-label={`打开批注 ${index + 1}`} title={annotation.text_selection?.text || segment.text}
-              onPointerEnter={() => setHoveredAnnotationButton(annotation)} onPointerLeave={() => setHoveredAnnotationButton(null)}
-              onFocus={() => { setNoteActionHeld(true); setHoveredAnnotationButton(annotation); }} onBlur={() => { setNoteActionHeld(false); setHoveredAnnotationButton(null); }}
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => { event.stopPropagation(); setHoveredAnnotationButton(null); onOpenAnnotation(segment, annotation.annotation_id); }}>
-              <MessageCircle size={12}/><span>批注 {index + 1}</span>
-            </button>
-          ))}
-          {previewAnnotations.length === 0 && openedPanel !== 'annotation' && <button type="button" className="h-6 shrink-0 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-muted-foreground"
-            aria-label="添加块批注" title="添加一条批注"
-            onPointerDown={event => event.stopPropagation()}
-            onClick={event => { event.stopPropagation(); onOpenAnnotation(segment); }}>＋批注</button>}
-        </div>
-      ) : null}
-      {hoveredAnnotationButton && !interactionSuppressed ? (
-        <div className="pointer-events-none absolute inset-0 z-[6]" aria-hidden="true" data-annotation-anchor-preview>
-          {(hoveredAnnotationButton.text_selection?.rects.length ? hoveredAnnotationButton.text_selection.rects : [regionBbox]).map((rect, index) => (
-            <span key={index} className="absolute rounded-sm bg-primary/10 ring-2 ring-primary/70" style={{
-              left: `${(rect[0] - x0) / Math.max(1, x1 - x0) * 100}%`, top: `${(rect[1] - y0) / Math.max(1, y1 - y0) * 100}%`,
-              width: `${(rect[2] - rect[0]) / Math.max(1, x1 - x0) * 100}%`, height: `${(rect[3] - rect[1]) / Math.max(1, y1 - y0) * 100}%`
-            }}/>
-          ))}
-        </div>
+          onClick={event => { event.stopPropagation(); onOpenNote(segment); }}>
+          <StickyNote size={12} aria-hidden /><span>记录</span>
+        </button>
       ) : null}
 
       {sourceBacklinkCount > 0 ? (
@@ -302,12 +264,13 @@ function SegmentRegionImpl({
       ) : null}
 
 
-      {!interactionSuppressed && active && previewPosition ? (
+      {previewOpen && previewPosition ? (
         <SegmentPreview
           actions={previewActions}
           isContinuation={isContinuation}
           listItemRegions={listItemRegions}
           pageIdx={pageIdx}
+          open={previewOpen}
           position={previewPosition}
           notice={[previewNotice, translatedSegment?.error ? `本段翻译提示：${translatedSegment.error}` : null].filter(Boolean).join('；') || null}
           previewFontSize={previewFontSize}
@@ -328,6 +291,7 @@ function SegmentRegionImpl({
           sourceEntryId={sourceEntryId}
           sourceLinkHint={sourceLinkHint}
           workspaceRoot={workspaceRoot}
+          getScrollFallback={() => regionRef.current?.closest<HTMLElement>('[data-reader-scroll]') ?? null}
           onListItemHover={setHoveredListItemBbox}
           onPointerEnter={onPreviewPointerEnter}
           onPointerLeave={onPreviewPointerLeave}
@@ -448,7 +412,15 @@ function shouldMaskInTranslationMode(segment: SourceSegment) {
   return !preservesOriginalContent(segment.segment_type);
 }
 
+const PREVIEW_EXIT_MS = 120;
+
+function animatePreviewExit() {
+  return typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: no-preference)')?.matches);
+}
+
 function SegmentPreview({
+  open,
   actions,
   position,
   notice,
@@ -474,9 +446,11 @@ function SegmentPreview({
   sourceLinkHint,
   workspaceRoot,
   onListItemHover,
+  getScrollFallback,
   onPointerEnter,
   onPointerLeave
 }: {
+  open: boolean;
   position: { x: number; segmentRight?: number; segmentTop: number; segmentBottom: number };
   notice?: string | null;
   actions?: ReactNode;
@@ -502,11 +476,22 @@ function SegmentPreview({
   sourceLinkHint?: string;
   workspaceRoot: string | null;
   onListItemHover: (bbox: ListItemRegion['bbox'] | null) => void;
+  getScrollFallback: () => HTMLElement | null;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
-  const visible = useReaderPreviewVisible(segment.uid);
-  if (!visible || typeof document === 'undefined') {
+  const visible = useReaderPreviewVisible(open ? segment.uid : null, READER_BLOCK_PREVIEW_DELAY_MS);
+  const [retained, setRetained] = useState(false);
+  useEffect(() => {
+    if (visible) {
+      setRetained(animatePreviewExit());
+      return;
+    }
+    if (!retained) return;
+    const timer = window.setTimeout(() => setRetained(false), PREVIEW_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [visible, retained]);
+  if ((!visible && !retained) || typeof document === 'undefined') {
     return null;
   }
 
@@ -560,8 +545,11 @@ function SegmentPreview({
       anchor={{ x: position.x, right: position.segmentRight, top: position.segmentTop, bottom: position.segmentBottom }}
       width={previewLayout.width}
       maxHeight={previewLayout.maxHeight}
-      interactive
-      className="pdf-segment-preview font-sans"
+      interactive={visible}
+      aria-hidden={!visible || undefined}
+      inert={!visible}
+      getScrollFallback={getScrollFallback}
+      className={cn("pdf-segment-preview select-text font-sans", visible ? "reader-hover-enter" : "reader-hover-exit")}
       role="region"
       aria-label="片段悬停预览"
       tabIndex={0}

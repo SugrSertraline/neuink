@@ -49,7 +49,7 @@ export function PaperExportIssuePreviewDialog({
   }, [key, workspaceRoot, entryId, kind, options, report.fingerprint, issue.segment_uid]);
 
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-    <DialogContent layout="bounded" className="gap-3 max-w-[54rem] sm:max-w-[54rem]" showCloseButton={false}
+    <DialogContent layout="bounded" className="gap-3 max-w-[54rem] sm:max-w-[54rem]"
       onCloseAutoFocus={(event) => { event.preventDefault(); onReturnFocus(); }}>
       <DialogHeader>
         <DialogTitle>检查内容预览</DialogTitle>

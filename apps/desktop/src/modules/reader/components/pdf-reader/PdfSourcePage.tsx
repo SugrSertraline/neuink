@@ -71,12 +71,14 @@ function PdfSourcePageImpl({
   hoverPreviewShowTranslation,
   sentenceHoverShowOriginal = false,
   sentenceHoverShowTranslation = false,
+  indexedSelections,
   annotationsBySegmentUid,
   notesBySegmentUid,
   page: sourcePage,
   pageWidth,
   pdfDocument,
   renderPriority,
+  pixelLimit,
   renderEnabled,
   searchActive = false,
   searchMatchCount = 0,
@@ -126,12 +128,14 @@ function PdfSourcePageImpl({
   hoverPreviewShowTranslation: boolean;
   sentenceHoverShowOriginal?: boolean;
   sentenceHoverShowTranslation?: boolean;
+  indexedSelections?: Annotation[];
   annotationsBySegmentUid: Map<string, Annotation[]>;
   notesBySegmentUid: Map<string, SegmentBlockNote>;
   page: PageSegments;
   pageWidth: number;
   pdfDocument: PDFDocumentProxy;
   renderPriority: "preload" | "visible";
+  pixelLimit?: number;
   renderEnabled: boolean;
   searchActive?: boolean;
   searchMatchCount?: number;
@@ -194,6 +198,7 @@ function PdfSourcePageImpl({
     segmentTop: number;
     segmentBottom: number;
   } | null>(null);
+  const [recordRegionId, setRecordRegionId] = useState<string | null>(null);
   const [previewRegionId, setPreviewRegionId] = useState<string | null>(null);
   const [hoveredAnnotation, setHoveredAnnotation] = useState<{
     annotation: Annotation;
@@ -239,12 +244,12 @@ function PdfSourcePageImpl({
 
   const pageTextSelectionAnnotations = useMemo(
     () =>
-      Array.from(annotationsBySegmentUid.values())
+      indexedSelections ?? Array.from(annotationsBySegmentUid.values())
         .flat()
         .filter(
           (annotation) => annotation.text_selection?.page_idx === page.pageIdx,
         ),
-    [annotationsBySegmentUid, page.pageIdx],
+    [indexedSelections, annotationsBySegmentUid, page.pageIdx],
   );
   const pageTextSelectionHighlights = useMemo<PdfTextSelectionHighlight[]>(
     () =>
@@ -405,6 +410,7 @@ function PdfSourcePageImpl({
   };
 
   const clearHoveredRegion = () => {
+    setRecordRegionId(null);
     if (hoveredGroupUidRef.current !== null) {
       hoveredGroupUidRef.current = null;
       setLocalHoveredGroupUid(null);
@@ -449,7 +455,7 @@ function PdfSourcePageImpl({
   };
 
   useHoverDismiss((event) => {
-    if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('[data-sentence-select]')) return;
+    if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('[data-sentence-select], [data-block-action]')) return;
     cancelListPreviewClear();
     previewPointerInsideRef.current = false;
     if (hoverAnimationFrameRef.current !== null) {
@@ -485,6 +491,7 @@ function PdfSourcePageImpl({
       ? findPdfAnnotationAtPoint(pageTextSelectionAnnotations, hitLayerRect, clientX, clientY)
       : null;
     if (annotationHit) {
+      setRecordRegionId(null);
       cancelListPreviewClear();
       hoveredGroupUidRef.current = null;
       previewRegionIdRef.current = null;
@@ -517,6 +524,7 @@ function PdfSourcePageImpl({
       hitLayerRect,
     );
 
+    setRecordRegionId(buttons === 0 ? region?.id ?? null : null);
     const nextGroupUid = region?.hoverGroupUid ?? null;
     const sentenceRects = sentenceHoverEnabled && region && buttons === 0
       ? sentencesForRegion(element, region, hitLayerRect) : null;
@@ -574,7 +582,7 @@ function PdfSourcePageImpl({
   };
 
   const updateHoveredSegment = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select]')) return;
+    if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select], [data-block-action]')) return;
     blockDrag.trackModifier(event);
     updateHoveredSegmentAtPoint(
       event.currentTarget,
@@ -792,7 +800,8 @@ function PdfSourcePageImpl({
 
   return (
     <section
-      className="grid gap-1.5"
+      className="grid min-w-0 shrink-0 gap-1.5"
+      style={{ width: pageWidth }}
       data-pdf-page-index={page.pageIdx}
       id={`pdf-page-${page.pageIdx}`}
     >
@@ -852,6 +861,7 @@ function PdfSourcePageImpl({
         }}
         onPointerEnter={updateHoveredSegment}
         onPointerLeave={() => {
+          setRecordRegionId(null);
           if (hoverAnimationFrameRef.current !== null) {
             window.cancelAnimationFrame(hoverAnimationFrameRef.current);
             hoverAnimationFrameRef.current = null;
@@ -870,7 +880,7 @@ function PdfSourcePageImpl({
             event.stopPropagation();
             return;
           }
-          if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select]')) return;
+          if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select], [data-block-action]')) return;
           if ((event.target as Element).closest('[data-paper-reference]')) { clearHoveredRegion(); return; }
           blockDrag.trackModifier(event);
           const pointerDown = pointerDownRef.current;
@@ -894,7 +904,7 @@ function PdfSourcePageImpl({
             event.stopPropagation();
             return;
           }
-          if ((event.target as Element).closest('[data-paper-reference], [data-hover-surface], [data-sentence-select]')) return;
+          if ((event.target as Element).closest('[data-paper-reference], [data-hover-surface], [data-sentence-select], [data-block-action]')) return;
           if (event.button !== 0) {
             return;
           }
@@ -913,6 +923,7 @@ function PdfSourcePageImpl({
           pdfDocument={pdfDocument}
           pageIdx={page.pageIdx}
           renderPriority={renderPriority}
+          pixelLimit={pixelLimit}
           renderEnabled={renderEnabled}
           originalContentWindows={originalContentWindows}
           searchActive={searchActive}
@@ -1076,9 +1087,7 @@ function PdfSourcePageImpl({
                   translationVisible={translationVisible}
                   workspaceRoot={workspaceRoot}
                   onOpenNote={onOpenSegmentNote}
-                  onOpenAnnotation={onOpenSegmentAnnotation}
-                  openedAnnotationId={activeAnnotationId ?? undefined}
-                  annotationCount={(annotationsBySegmentUid.get(region.segment.uid) ?? []).length}
+                  recordActionVisible={recordRegionId === region.id}
                   openedPanel={openedPanelSegmentUid === region.segment.uid || openedPanelSegmentUid === region.sourceSegment.uid || openedPanelSegmentUid === logicalSegmentUid(region.segment) ? openedPanel : undefined}
                   onAddSourceLink={
                     onAddSourceLink
@@ -1096,7 +1105,7 @@ function PdfSourcePageImpl({
                   }}
                   onPreviewPointerLeave={() => {
                     previewPointerInsideRef.current = false;
-                    clearListPreviewAfterPointerExit();
+                    clearHoveredRegion();
                   }}
                   onToggleSegment={() => {
                     if (requiresListItemChoice(region.segment)) {
@@ -1111,6 +1120,7 @@ function PdfSourcePageImpl({
         ) : null}
         {actionMenu ? (
 	            <SegmentActionMenu
+              unifiedRecords
 	            canAddSourceLink={Boolean(onAddSourceLink)}
 	            canCopyContent={Boolean(onCopyContent)}
 	            canCopySourceLink={Boolean(onCopySourceLink)}

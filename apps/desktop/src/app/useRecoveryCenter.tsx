@@ -132,7 +132,7 @@ export function useRecoveryCenter(root: string | null, renderEditor: (draft: Edi
   const button = drafts.length || state?.error || state?.unreadable ? <Button variant="ghost" size="sm" onClick={show}>
     本地草稿 {drafts.length || ''}</Button> : null;
   const dialog = <Dialog open={open} onOpenChange={value => { if (value) setOpen(true); else void close(); }}>
-    <DialogContent layout="bounded" className={editing ? "h-[calc(100%-2rem)] max-w-[72rem] sm:max-w-[72rem]" : "h-auto max-h-[calc(100%-2rem)]"} showCloseButton={!busy} onInteractOutside={event => event.preventDefault()}>
+    <DialogContent layout="bounded" className={editing ? "h-[calc(100%-2rem)] max-w-[72rem] sm:max-w-[72rem]" : "h-auto max-h-[calc(100%-2rem)]"} closeDisabled={busy} onInteractOutside={event => event.preventDefault()}>
       <DialogHeader><DialogTitle>本地恢复草稿</DialogTitle><DialogDescription>在此查看、编辑并保存恢复草稿，无需切换页面。确认保存前不会覆盖正式内容，关闭窗口会保留本地备份。</DialogDescription></DialogHeader>
       <DialogBody className={editing ? "flex flex-col overflow-hidden" : "max-h-[28rem]"}>
         {error ? <p role="alert" className="mb-2 shrink-0 text-destructive">{error}</p> : null}

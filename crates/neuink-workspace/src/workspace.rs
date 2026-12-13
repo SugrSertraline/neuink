@@ -493,6 +493,20 @@ impl Workspace {
         reading_snapshot::invalidate(self, entry_id)?;
         let path = self.layout.entry_segments_file(entry_id);
         if path.exists() {
+            let mut notes = self.read_segment_notes(entry_id)?;
+            if notes.iter().any(|note| note.source_snapshot.is_none()) {
+                let segments = self.read_segments(entry_id)?;
+                let mut changed = false;
+                for note in notes.iter_mut().filter(|note| note.source_snapshot.is_none()) {
+                    if let Some(segment) = neuink_domain::find_source_segment(&segments, &note.segment_uid) {
+                        note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
+                        changed = true;
+                    }
+                }
+                if changed {
+                    atomic_write_json(self.layout.entry_segment_notes_file(entry_id), &notes)?;
+                }
+            }
             fs::remove_file(path)?;
         }
         Ok(())
@@ -866,7 +880,8 @@ impl Workspace {
     ) -> Result<Vec<SegmentBlockNote>, WorkspaceError> {
         let _guard = self.begin_tag_safe_mutation()?;
         validate_segment_note_text(&text)?;
-        let segment_uid = self.resolve_source_segment(entry_id, &segment_uid)?.uid;
+        let segment = self.resolve_source_segment(entry_id, &segment_uid)?;
+        let segment_uid = segment.uid.clone();
         let mut notes = self.read_segment_notes(entry_id)?;
         let current = notes
             .iter()
@@ -881,8 +896,11 @@ impl Workspace {
             .find(|note| note.segment_uid == segment_uid)
         {
             note.update_text(text);
+            note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
         } else {
-            notes.push(SegmentBlockNote::new(segment_uid, text));
+            let mut note = SegmentBlockNote::new(segment_uid, text);
+            note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
+            notes.push(note);
         }
         atomic_write_json(self.layout.entry_segment_notes_file(entry_id), &notes)?;
         Ok(notes)

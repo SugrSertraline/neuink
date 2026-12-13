@@ -1,5 +1,5 @@
 import { FloatingBlockNoteConnector } from './FloatingBlockNoteConnector';
-import { RotateCcw, X } from "lucide-react";
+import { GripVertical, RotateCcw, X } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-const EDGE_GAP = 8;
+import { RECORD_EDGE_GAP as EDGE_GAP } from './readerConstants';
 const SNAP_DISTANCE = 20;
 const PANEL_LAYOUT_VERSION = 2;
 const DEFAULT_FRAME = { width: 640, height: 680 };
@@ -35,7 +35,7 @@ export function FloatingSegmentPanel({
   open,
   storageKey,
   sourceSegmentUid,
-  compact = false, preferredSide, layoutVersion,
+  compact = false, compactWidth = 280, preferredSide, onSideChange, onResetSide, layoutVersion,
   label = "片段笔记与批注面板",
 }: {
   children: ReactNode;
@@ -44,10 +44,14 @@ export function FloatingSegmentPanel({
   storageKey: string;
   sourceSegmentUid?: string;
   compact?: boolean;
+  compactWidth?: number;
   preferredSide?: 'left' | 'right';
+  onSideChange?: (side: 'left' | 'right') => void;
+  onResetSide?: () => void;
   layoutVersion?: number;
   label?: string;
 }) {
+  const anchor = useRef<{ uid: string; top: number } | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<Frame | null>(null);
   const interactionCleanupRef = useRef<(() => void) | null>(null);
@@ -94,7 +98,7 @@ export function FloatingSegmentPanel({
       const current = frameRef.current;
       const nextFrame = current
         ? clampFrame(current, nextBounds)
-        : compact ? clampFrame({ left: nextBounds.width - 292, top: 8, width: 280, height: 460 }, nextBounds) : frameFromStorage(storageKey, nextBounds);
+        : compact ? clampFrame({ left: preferredSide === 'left' ? EDGE_GAP : nextBounds.width - compactWidth - 12, top: 8, width: compactWidth, height: 460 }, nextBounds) : frameFromStorage(storageKey, nextBounds);
       updateFrame(nextFrame);
     };
 
@@ -102,7 +106,16 @@ export function FloatingSegmentPanel({
     const observer = new ResizeObserver(syncBounds);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [storageKey, compact, updateFrame]);
+  }, [storageKey, compact, compactWidth, preferredSide, updateFrame]);
+
+  // Book mode keeps free movement after choosing the starting edge.
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const host = panelRef.current?.parentElement;
+    if (compact || !frame || !host || !preferredSide) return;
+    const left = preferredSide === 'left' ? EDGE_GAP : Math.max(EDGE_GAP, host.clientWidth - frame.width - EDGE_GAP);
+    updateFrame({ ...frame, left });
+  }, [compact, preferredSide, sourceSegmentUid, updateFrame]);
 
   useLayoutEffect(
     () => () => {
@@ -129,25 +142,31 @@ export function FloatingSegmentPanel({
       const page = paper?.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       placed = true;
-      updateFrame(clampFrame({ ...frameRef.current, width: 280,
-        left: page ? ((preferredSide ? preferredSide === 'left' : (rect.left + rect.right) / 2 < (page.left + page.right) / 2)
-          ? page.left - origin.left - 292 : page.right - origin.left + 12) : host.clientWidth - 292,
-        top: rect.top - origin.top }, { width: host.clientWidth, height: host.clientHeight }));
+      const previous = anchor.current;
+      const offset = onSideChange && previous?.uid === sourceSegmentUid ? frameRef.current.top - previous.top : 0;
+      anchor.current = { uid: sourceSegmentUid, top: rect.top - origin.top };
+      updateFrame(clampFrame({ ...frameRef.current, width: compactWidth,
+        left: preferredSide === 'left' ? EDGE_GAP : page ? ((!preferredSide && (rect.left + rect.right) / 2 < (page.left + page.right) / 2)
+          ? page.left - origin.left - compactWidth - 12 : page.right - origin.left + 12) : host.clientWidth - compactWidth - 12,
+        top: rect.top - origin.top + offset }, { width: host.clientWidth, height: host.clientHeight }));
     };
     place();
+    if (placed) return;
     const observer = new MutationObserver(place);
     observer.observe(host, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [compact, sourceSegmentUid, open, updateFrame, preferredSide, layoutVersion]);
+  }, [compact, compactWidth, sourceSegmentUid, open, updateFrame, preferredSide, layoutVersion, onSideChange]);
 
   const resetFrame = useCallback(() => {
     if (!bounds) {
       return;
     }
-    const next = compact ? clampFrame({ width: 280, height: 460, left: bounds.width - 292, top: frameRef.current?.top ?? 8 }, bounds) : defaultFrame(bounds);
+    onResetSide?.();
+    const next = compact ? clampFrame({ width: compactWidth, height: 460, left: preferredSide === 'left' ? EDGE_GAP : bounds.width - compactWidth - 12, top: anchor.current?.top ?? frameRef.current?.top ?? 8 }, bounds) : defaultFrame(bounds);
+    if (!compact && preferredSide === 'left') next.left = EDGE_GAP;
     updateFrame(next);
     persistFrame(next);
-  }, [bounds, compact, persistFrame, updateFrame]);
+  }, [bounds, compact, compactWidth, preferredSide, persistFrame, updateFrame, onResetSide]);
 
   const startMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -162,6 +181,9 @@ export function FloatingSegmentPanel({
       const startY = event.clientY;
       const pointerId = event.pointerId;
       const handle = event.currentTarget;
+      const host = panelRef.current?.parentElement;
+      const midpoint = (host?.getBoundingClientRect().left ?? 0) + bounds.width / 2;
+      let side = preferredSide;
       const previousCursor = document.body.style.cursor;
       const previousUserSelect = document.body.style.userSelect;
       let active = false;
@@ -179,11 +201,19 @@ export function FloatingSegmentPanel({
           document.body.style.userSelect = "none";
         }
         pointerEvent.preventDefault();
+        if (onSideChange) {
+          const nextSide = pointerEvent.clientX < midpoint ? 'left' : 'right';
+          if (nextSide !== side) {
+            side = nextSide;
+            onSideChange(side);
+          }
+        }
         updateFrame(
           clampFrame(
             {
               ...origin,
-              left: origin.left + pointerEvent.clientX - startX,
+              left: onSideChange ? (side === 'left' ? EDGE_GAP : bounds.width - origin.width - EDGE_GAP)
+                : origin.left + pointerEvent.clientX - startX,
               top: origin.top + pointerEvent.clientY - startY,
             },
             bounds,
@@ -214,10 +244,11 @@ export function FloatingSegmentPanel({
         interactionCleanupRef.current = null;
         cleanup();
         if (!active || !commit) {
+          if (onSideChange && preferredSide) onSideChange(preferredSide);
           updateFrame(origin);
           return;
         }
-        const next = snapFrame(frameRef.current ?? origin, bounds);
+        const next = onSideChange ? frameRef.current ?? origin : snapFrame(frameRef.current ?? origin, bounds);
         updateFrame(next);
         persistFrame(next);
       };
@@ -242,7 +273,7 @@ export function FloatingSegmentPanel({
         updateFrame(origin);
       };
     },
-    [bounds, persistFrame, updateFrame],
+    [bounds, persistFrame, updateFrame, onSideChange, preferredSide],
   );
 
   const startResize = useCallback(
@@ -361,17 +392,25 @@ export function FloatingSegmentPanel({
 
   return (
     <>
-    <FloatingBlockNoteConnector panelRef={panelRef} segmentUid={sourceSegmentUid} open={open} layoutKey={`${frame.left}:${frame.top}:${frame.width}:${frame.height}`} />
     <div
       aria-hidden={!open}
       data-block-note-compact={compact || undefined}
+      data-record-actions-below={frame.top < 34 || undefined}
       aria-label={label}
       className={cn("app-floating-segment-panel", !open && "is-hidden")}
       ref={panelRef}
       role="dialog"
+      onKeyDown={event => {
+        if (!compact || event.key !== 'Escape' || event.defaultPrevented || interactionCleanupRef.current) return;
+        event.stopPropagation();
+        onClose();
+      }}
       style={{
         height: frame.height,
-        left: frame.left,
+        maxHeight: frame.height,
+        left: onSideChange && bounds
+          ? (preferredSide === 'right' ? bounds.width - frame.width - EDGE_GAP : EDGE_GAP)
+          : frame.left,
         top: frame.top,
         width: frame.width,
       }}
@@ -383,11 +422,16 @@ export function FloatingSegmentPanel({
           const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
           if (!delta) return;
           event.preventDefault(); event.stopPropagation();
+          if (onSideChange && delta[0]) {
+            onSideChange(delta[0] < 0 ? 'left' : 'right');
+            return;
+          }
           const step = event.shiftKey ? 20 : 4;
           const next = clampFrame({ ...frameRef.current, left: frameRef.current.left + delta[0] * step,
             top: frameRef.current.top + delta[1] * step }, bounds);
           updateFrame(next); persistFrame(next);
         }}>
+        {onSideChange && <GripVertical aria-hidden="true" size={14} className="record-grip text-muted-foreground" />}
         <Button
           className="app-floating-segment-panel-reset"
           size="icon-xs"
@@ -415,6 +459,7 @@ export function FloatingSegmentPanel({
         </Button>
       </div>
       <div className="app-floating-segment-panel-content">{children}</div>
+      {!onSideChange && <>
       <span
         aria-label="调整面板大小"
         className="app-floating-segment-panel-resize-handle app-floating-segment-panel-resize-handle-left"
@@ -431,7 +476,10 @@ export function FloatingSegmentPanel({
       >
         <span aria-hidden="true" />
       </span>
+      </>}
     </div>
+    {/* The connector measures the preceding card ref in its first layout effect. */}
+    <FloatingBlockNoteConnector panelRef={panelRef} segmentUid={sourceSegmentUid} open={open} layoutKey={`${preferredSide}:${bounds?.width}:${frame.left}:${frame.top}:${frame.width}:${frame.height}`} />
     </>
   );
 }

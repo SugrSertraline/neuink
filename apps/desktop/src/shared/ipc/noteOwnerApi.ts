@@ -1,5 +1,5 @@
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { NoteDocument, NoteOwner, NoteTarget, SourceLink } from '@/shared/types/domain';
 import { createNote, createNoteSourceLink, importNoteAsset, openNoteFile, readNote, revealNoteFile, saveNoteAssetBytes, updateNote } from './workspaceApi';
 import type { ReadingExportCatalog, ReadingExportFormat } from './readingExportApi';

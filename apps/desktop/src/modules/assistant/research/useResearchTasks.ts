@@ -11,6 +11,7 @@ export function useResearchTasks(root: string | null) {
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
   const current = useRef({ root, selected, alive: true, busy: false, generation: 0 }); current.current.root = root; current.current.selected = selected;
+  const idleUntil = useRef(0);
   const refresh = useCallback(async () => {
     if (!root) { setLoading(false); return; }
     const token = current.current.generation;
@@ -18,7 +19,10 @@ export function useResearchTasks(root: string | null) {
     try {
       const [nextStatus, nextTasks] = await Promise.all([deepResearchCommand<ResearchStatus>(root, { kind: 'status' }), deepResearchCommand<ResearchTaskSummary[]>(root, { kind: 'list' })]);
       if (!valid()) return;
-      setStatus(nextStatus); setTasks(nextTasks); setReadError(null);
+      idleUntil.current = nextStatus.active || nextStatus.pending_save ? 0 : Date.now() + 30_000;
+      setStatus(prev => JSON.stringify(prev) === JSON.stringify(nextStatus) ? prev : nextStatus);
+      setTasks(prev => JSON.stringify(prev) === JSON.stringify(nextTasks) ? prev : nextTasks);
+      setReadError(null);
       const id = current.current.selected;
       if (id) {
         const next = await deepResearchCommand<ResearchTask>(root, { kind: 'get', id });
@@ -33,8 +37,9 @@ export function useResearchTasks(root: string | null) {
   }, [root]);
   useEffect(() => {
     current.current.generation++; current.current.alive = true; current.current.busy = false; setBusy(false); setStatus(null); setTasks([]); setSelected(null); setTask(null); setThread([]); setError(null); setReadError(null); setLoading(true);
+    idleUntil.current = 0;
     let polling = false;
-    const poll = async () => { if (polling) return; polling = true; try { await refresh(); } finally { polling = false; } };
+    const poll = async () => { if (polling || (!current.current.busy && Date.now() < idleUntil.current)) return; polling = true; try { await refresh(); } finally { polling = false; } };
     void poll(); const timer = window.setInterval(() => void poll(), 3000);
     return () => { current.current.alive = false; current.current.generation++; clearInterval(timer); };
   }, [refresh]);
@@ -43,7 +48,7 @@ export function useResearchTasks(root: string | null) {
     if (!root || current.current.busy) return null;
     const token = current.current.generation;
     const valid = () => current.current.alive && current.current.root === root && current.current.generation === token;
-    current.current.busy = true; setBusy(true); setError(null);
+    idleUntil.current = 0; current.current.busy = true; setBusy(true); setError(null);
     try { const value = await deepResearchCommand<T>(root, action); if (!valid()) return null; await refresh(); return value; }
     catch (caught) { if (valid()) setError(String(caught)); return null; }
     finally { if (valid()) { current.current.busy = false; setBusy(false); } }

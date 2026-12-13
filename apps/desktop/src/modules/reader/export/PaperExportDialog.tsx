@@ -106,7 +106,7 @@ export function PaperExportDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!busyRef.current) onOpenChange(nextOpen); }}>
-      <DialogContent layout="bounded" className="gap-3" showCloseButton={!busy}>
+      <DialogContent layout="bounded" className="gap-3" closeDisabled={busy}>
         <DialogHeader className="pr-6">
           <DialogTitle>导出论文内容</DialogTitle>
           <DialogDescription className="space-y-1" asChild><div>

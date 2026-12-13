@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { EntryMeta } from '../types/domain';
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
 import type { PdfDuplicate } from './workspaceApi';

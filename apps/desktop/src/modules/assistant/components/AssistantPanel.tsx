@@ -1,3 +1,4 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
 import { warmAssistantRouter } from '@/shared/ipc/assistantRoutingApi';
 import { createApplicationActions } from '../runtime/applicationActions';
@@ -1454,34 +1455,10 @@ export function AssistantPanel({
         </div>
       </div>
 
-      <Dialog
-        open={Boolean(conversationPendingDelete)}
-        onOpenChange={(open) => {
-          if (!open && !busy) setConversationPendingDelete(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>永久删除对话</DialogTitle>
-            <DialogDescription>
-              将删除“{conversationPendingDelete?.title}”及其关联的执行记录。对话记录暂不支持回收站恢复。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button disabled={busy} type="button" variant="outline" onClick={() => setConversationPendingDelete(null)}>
-              取消
-            </Button>
-            <Button
-              disabled={busy || !conversationPendingDelete}
-              type="button"
-              variant="destructive"
-              onClick={() => conversationPendingDelete && void deleteConversationHistory(conversationPendingDelete)}
-            >
-              永久删除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={Boolean(conversationPendingDelete)} title="永久删除对话"
+        description={<>将删除“{conversationPendingDelete?.title}”及其关联的执行记录。对话记录暂不支持回收站恢复。</>}
+        confirmLabel="永久删除" busy={busy} onCancel={() => setConversationPendingDelete(null)}
+        onConfirm={() => conversationPendingDelete && deleteConversationHistory(conversationPendingDelete)} />
 
       <Dialog
         open={Boolean(conversationPendingRename)}

@@ -1,3 +1,4 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { runLocalBackgroundJob } from '@/shared/lib/localBackgroundJobs';
 import { Plus } from 'lucide-react';
 import { PaperCardGroups } from './PaperCardGroups';
@@ -127,7 +128,10 @@ function PaperCards({ entryId, parsed }: { entryId: string; parsed: boolean }) {
       onDelete={card => { setMutationError(''); setDeleting(card); }} />
     {mutationError && !editor && !deleting && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}
     {editor && <PaperCardEditor key={editor.card.id} card={editor.card} isNew={editor.isNew} busy={mutating} error={mutationError} onSave={card => void changeCard(card, false)} onClose={() => setEditor(null)} />}
-    <Dialog open={Boolean(deleting)} onOpenChange={open => { if (!open && !mutating) setDeleting(null); }}><DialogContent><DialogHeader><DialogTitle>删除这张卡片？</DialogTitle><DialogDescription>将删除“{deleting?.title}”。{context.collection?.placements.filter(node => node.card_id === deleting?.id).length || 0} 个画布节点及其连线也会移除。论文和其他卡片保留。</DialogDescription></DialogHeader>{mutationError && <p role="alert" className="text-xs text-destructive">{mutationError}</p>}<DialogFooter><Button variant="outline" disabled={mutating} onClick={() => setDeleting(null)}>取消</Button><Button variant="destructive" disabled={mutating} onClick={() => deleting && void changeCard(deleting, true)}>{mutating ? '删除中…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog>
+    <DestructiveActionDialog open={Boolean(deleting)} title="删除这张卡片？"
+      description={<>将删除“{deleting?.title}”。{context.collection?.placements.filter(node => node.card_id === deleting?.id).length || 0} 个画布节点及其连线也会移除。论文和其他卡片保留。</>}
+      error={mutationError} busy={mutating} confirmLabel="确认删除"
+      onCancel={() => setDeleting(null)} onConfirm={() => deleting && changeCard(deleting, true)} />
     <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent layout="bounded"><DialogHeader><DialogTitle>{selected?.title ?? '论文卡片'}</DialogTitle><DialogDescription>此论文的卡片内容与来源摘录；模型归纳需要核对。</DialogDescription></DialogHeader><DialogBody className="space-y-3">{selected && <><SourceSnapshotPreview markdown={selected.body} normalization="none" />{selected.sources?.map(source => <div key={source.segment_uid} className="border-t pt-2 text-xs"><p className="font-medium">来源 · 第 {source.page_idx + 1} 页</p><p className="whitespace-pre-wrap text-muted-foreground">{source.quote}</p></div>)}</>}</DialogBody><DialogFooter>{selected && !confirmedIds.has(selected.id) && <Button disabled={mutating || busy || backgroundBusy} onClick={() => void confirmCard(selected)}>{mutating ? '保存中…' : '确认已核对'}</Button>}</DialogFooter></DialogContent></Dialog>
   </section>;
 }

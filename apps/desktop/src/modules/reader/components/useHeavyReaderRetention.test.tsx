@@ -53,6 +53,6 @@ it('bounds hidden readers on a two-core device while protecting active and unsav
   const { result } = renderHook(() => useHeavyReaderRetention({ ...layout, left: tabs[3], leftTabs: tabs }));
   expect(result.current.has('pdf:a')).toBe(false);
   expect(result.current.has('pdf:d')).toBe(false);
-  expect(result.current.size).toBe(1);
+  expect(result.current.size).toBe(2); // neither hidden clean tab has been visited
 });
 

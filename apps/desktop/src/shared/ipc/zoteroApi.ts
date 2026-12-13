@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import { listen } from '@tauri-apps/api/event';
 import type { TagMeta } from '@/shared/types/domain';
 import type { PdfDuplicate } from '@/shared/ipc/workspaceApi';
