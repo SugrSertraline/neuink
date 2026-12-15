@@ -167,8 +167,10 @@ export type ConversationRole = 'user' | 'assistant';
 export type AssistantToolTraceEvent = {
   arxivGate?: import('@/shared/lib/arxivGateStatus').ArxivGateStatus;
   researchCacheSource?: import('./researchApi').PaperCacheSource;
-  /** A rejected read was subsequently satisfied; the original failure remains in the trace. */
+  /** A rejected read or invalid-argument call was subsequently corrected; the original failure remains in the trace. */
   recovered?: boolean;
+  /** Host classification for a non-executed invalid-argument call; used to recognize a corrected retry. */
+  failureCode?: 'TOOL_INVALID_ARGUMENTS';
   diagram?: import('@/modules/assistant/sdk/diagramArtifact').AssistantDiagramArtifact;
   researchPapers?: import('./researchApi').ResearchPaper[];
   durationMs?: number;

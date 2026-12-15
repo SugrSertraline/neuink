@@ -1,4 +1,5 @@
-import { createAgentToolFailure, isAgentToolFailure, type AgentToolFailure, type AgentToolNotExecutedCode } from './toolFailure';
+import { createAgentToolFailure, isAgentToolFailure, MAX_ARGUMENT_ERRORS, MAX_ARGUMENT_ERROR_CHARS,
+  type AgentToolFailure, type AgentToolNotExecutedCode } from './toolFailure';
 import { MAX_PARALLEL_TOOLS, ToolScheduler } from './toolScheduler';
 
 /** Provider-independent agent loop. Business writes remain in tools. */
@@ -9,7 +10,9 @@ export class AgentLocalLimitError extends AgentStoppedError {
 }
 /** Only host guards BEFORE an effect may use this error; never infer it from remote text. */
 export class AgentToolNotExecutedError extends Error {
-  constructor(message?: string, readonly code: AgentToolNotExecutedCode = 'TOOL_NOT_EXECUTED') { super(message); }
+  constructor(message?: string, readonly code: AgentToolNotExecutedCode = 'TOOL_NOT_EXECUTED',
+    /** Only host schema validation may attach these safe, argument-value-free diagnostics. */
+    readonly argumentErrors?: readonly string[]) { super(message); }
 }
 
 export class RunBudget {
@@ -245,6 +248,11 @@ export class Agent<M> {
       const failure = createAgentToolFailure(unknownWrite ? 'TOOL_OUTCOME_UNKNOWN'
         : error instanceof AgentToolNotExecutedError ? error.code : invoked ? 'TOOL_EXECUTION_FAILED' : failureCode,
       o.budget.writesBlocked);
+      if (error instanceof AgentToolNotExecutedError && failure.code === 'TOOL_INVALID_ARGUMENTS' && error.argumentErrors?.length) {
+        failure.argumentErrors = error.argumentErrors.slice(0, MAX_ARGUMENT_ERRORS)
+          .map(value => value.slice(0, MAX_ARGUMENT_ERROR_CHARS)).filter(Boolean);
+        if (failure.argumentErrors.length === 0) delete failure.argumentErrors;
+      }
       try {
         const diagnostic = o.toolErrorDiagnostic?.(error);
         if (typeof diagnostic === 'string' && diagnostic.trim()) failure.diagnostic = diagnostic.trim().slice(0, 512);

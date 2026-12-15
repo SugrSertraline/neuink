@@ -867,7 +867,7 @@ export async function createAssistantTools({
           planned_tasks: {
             type: 'array',
             maxItems: MAX_RETRIEVAL_TASKS,
-            description: 'Optional decomposed retrieval sub-tasks executed in one batch (preferred over nested planning for multi-aspect, cross-paper, or global questions). For several papers in one turn, put each paper in its own item via target_entry_ids instead of issuing separate search_library calls.',
+            description: 'Optional decomposed retrieval sub-tasks executed in one batch (preferred over nested planning for multi-aspect, cross-paper, or global questions). For several papers in one turn, put each paper in its own item via target_entry_ids instead of issuing separate search_library calls. Each item accepts only id, question, english_query, constraints and target_entry_ids; do not put top_k inside an item.',
             items: {
               type: 'object',
               additionalProperties: false,
@@ -881,9 +881,9 @@ export async function createAssistantTools({
               }
             }
           },
-          top_k: { type: 'integer', minimum: 1, description: 'Optional maximum segment hits per sub-question (default 8, automatically clamped to at most 12).' },
+          top_k: { type: 'integer', minimum: 1, description: 'Optional maximum segment hits for each sub-question; set it only at this top level, never inside planned_tasks. Default 8, automatically clamped to at most 12.' },
           english_query: { type: 'string', description: 'Optional English academic query for the original question, for a Chinese question about English papers.' },
-          sub_queries: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Optional additional focused queries, at most three, applied to every sub-question.' },
+          sub_queries: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Optional additional focused queries, at most three (more than three rejects the whole call), applied to every sub-question.' },
           section_filter: { type: 'string', description: 'Optional section id or section path fragment.' },
           segment_types: { type: 'array', items: { type: 'string' }, description: 'Optional segment types such as paragraph, table, figure, math, or heading.' }
         }

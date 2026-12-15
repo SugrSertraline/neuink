@@ -57,6 +57,7 @@ import { SourceLedger } from '../runtime/sourceLedger';
 import { assistantContextCharBudget } from './contextBudget';
 import { createAssistantTools, type ToolRuntimeState } from './tools';
 import { mcpModelToolName } from './toolSchema';
+import { recoverCorrectedInvalidArgumentRetries } from './toolRecovery';
 import { Agent, RunBudget, AgentLoopGuard, AgentLoopGuardError, createAgentLoopState } from '../agent-core';
 import { canParallelAssistantTool } from '../runtime/executionPolicy';
 import { answerLightweightChat } from './lightweightChat';
@@ -337,6 +338,9 @@ export async function answerWithGroundedAgent({
     onToolError: (call, error, failure) => {
       const event: AssistantToolTraceEvent = { id: call.id, toolName: call.name, input: call.input, status: 'error',
         summary: failure.message, error: assistantErrorDiagnostic(error) };
+      if (failure.code === 'TOOL_INVALID_ARGUMENTS' && failure.outcome === 'not_executed' && failure.recovery.retryable) {
+        event.failureCode = 'TOOL_INVALID_ARGUMENTS';
+      }
       const index = runtime.events.findIndex(value => value.id === call.id);
       if (index < 0) runtime.events.push(event);
       else runtime.events[index] = { ...runtime.events[index], ...event };
@@ -384,6 +388,10 @@ export async function answerWithGroundedAgent({
     );
   }
 
+  // Invalid-argument calls never executed. Once the same tool later succeeds, keep the
+  // rejected attempt in the trace as corrected instead of leaving the run looking unfinished.
+  runtime.events.splice(0, runtime.events.length, ...recoverCorrectedInvalidArgumentRetries(runtime.events));
+
   const citedAnswer = normalizeCitedSources(answer.trim(), runtime.sourceByMarker, runtime.events);
   await recording.finish(citedAnswer.sources);
   const projection = driver.projectionState();
@@ -405,7 +413,7 @@ export async function answerWithGroundedAgent({
     ? 'awaiting_approval'
     : 'completed';
   const grounded = {
-    hadRecoverableFailures: availabilityNotes.length > 0 || runtime.events.some(event => event.status === 'error'),
+    hadRecoverableFailures: availabilityNotes.length > 0 || runtime.events.some(event => event.status === 'error' && !event.recovered),
     agentLoopState,
     ...citedAnswer,
     externalCitationUrls: matchedExternalCitationUrls(answer, returnedExternalCitationUrls(citationObservations()), records),

@@ -23,6 +23,7 @@ import { arxivGateStatus, arxivGateMessage } from '@/shared/lib/arxivGateStatus'
 import { toolPaperSelections } from '../research/researchPaperSelection';
 import { isPotentialRawModelToolCall, isRawModelToolCall } from './modelToolCallMarkup';
 import { prepareTurnControl } from '../context/request';
+import { safeArgumentErrors } from './argumentFeedback';
 
 /** AI SDK is a single-turn provider adapter, never the owner of our agent loop. */
 export function createAgentDriver(options: {
@@ -192,16 +193,20 @@ export function createAgentDriver(options: {
 
 function modelToolFailure(name: string, output: unknown): string {
   const failure = isAgentToolFailure(output) ? output : createAgentToolFailure('TOOL_EXECUTION_FAILED');
+  const argumentHints = failure.argumentErrors?.length
+    ? `\n参数校验提示：\n${failure.argumentErrors.map(item => `- ${item}`).join('\n')}`
+    : '';
   // The core's fixed envelope also carries host-bounded partial imports or child evidence.
   const gate=arxivGateStatus(failure.arxivGate);
   if(gate) return JSON.stringify(failure)+'\n'+arxivGateMessage(gate)+'\n'+
-    'Explain this arXiv failure and the approximate retry delay in your final answer. Do not retry arXiv with another query or tool during cooldown. Use already retrieved results and disclose partial coverage.';
-  const detail = failure.diagnostic ? `${failure.message}\n诊断分类：${failure.diagnostic}` : failure.message;
+    'Explain this arXiv failure and the approximate retry delay in your final answer. Do not retry arXiv with another query or tool during cooldown. Use already retrieved results and disclose partial coverage.'+argumentHints;
+  const detail = `${failure.diagnostic ? `${failure.message}\n诊断分类：${failure.diagnostic}` : failure.message}${argumentHints}`;
   return `${JSON.stringify(failure)}\n${researchFailureMessage(name, detail)}`;
 }
 
 export function agentExecutors(tools: ToolSet, requestApproval?: RequestToolApproval): Record<string, AgentTool> {
-  const options = { strict: false, allErrors: false, logger: false as const, validateFormats: false };
+  // allErrors lets safeArgumentErrors report every schema violation in one model-visible response.
+  const options = { strict: false, allErrors: true, logger: false as const, validateFormats: false };
   const draft7 = new Ajv(options);
   const draft2020 = new Ajv2020(options);
   return Object.fromEntries(Object.entries(tools).map(([name, definition]) => {
@@ -212,7 +217,8 @@ export function agentExecutors(tools: ToolSet, requestApproval?: RequestToolAppr
       if (!validator.validate(schema, input)) {
         // Only schema diagnostics, never raw argument values (which may contain private content).
         const fields = Object.keys(schema.properties ?? {}).join(', ');
-        throw new AgentToolNotExecutedError(`工具参数不符合声明（INVALID_TOOL_INPUT / Invalid arguments for ${name}）: ${validator.errorsText()}. Allowed fields: ${fields}. Use the declared types; no action was executed.`, 'TOOL_INVALID_ARGUMENTS');
+        throw new AgentToolNotExecutedError(`工具参数不符合声明（INVALID_TOOL_INPUT / Invalid arguments for ${name}）: ${validator.errorsText()}. Allowed fields: ${fields}. Use the declared types; no action was executed.`,
+          'TOOL_INVALID_ARGUMENTS', safeArgumentErrors(validator.errors));
       }
     };
     // Keep direct executor calls fail-closed too: only prepare returns the effectful closure.

@@ -1094,6 +1094,11 @@ function noteProposalActionLabel(proposal: AssistantNoteProposal) {
   return '± 替换内容';
 }
 
+function recoveredTraceText(event: AssistantToolTraceEvent) {
+  if (event.toolName.endsWith('read_pdf_pages')) return '读取请求已调整，后续调用已覆盖原请求页码。';
+  return event.summary ?? '后续调用已成功。';
+}
+
 function ToolTrace({ events, errorNotice }: { events: AssistantToolTraceEvent[]; errorNotice: string }) {
   const debug = useAssistantDebug();
   return (
@@ -1112,7 +1117,7 @@ function ToolTrace({ events, errorNotice }: { events: AssistantToolTraceEvent[];
           </div>
           {event.status === 'error' || event.error || event.summary ? (
             <div className="mt-0.5 min-w-0 break-words">
-              {event.recovered ? '读取请求已调整，后续调用已覆盖原请求页码。' : event.status === 'error' || event.error
+              {event.recovered ? recoveredTraceText(event) : event.status === 'error' || event.error
                 ? formatAssistantError(event.error ?? event.summary, { debug, fallback: errorNotice })
                 : formatAssistantToolSummary(event.summary, debug)}
             </div>

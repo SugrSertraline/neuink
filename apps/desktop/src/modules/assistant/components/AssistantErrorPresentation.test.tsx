@@ -43,6 +43,21 @@ it('preserves recovered reads after serialization and does not claim the operati
   expect(ui.getByText('读取请求已调整，后续调用已覆盖原请求页码。')).toBeTruthy();
 });
 
+it('does not report a corrected invalid-argument retry as partially unfinished', () => {
+  const parts = buildAssistantMessageParts({ content: '根据检索结果回答。', sourceLinks: [], toolEvents: [
+    { id: 'rejected', toolName: 'search_library', status: 'error', recovered: true, failureCode: 'TOOL_INVALID_ARGUMENTS',
+      summary: '调用参数已纠正，后续调用已成功。', error: '输入或结果校验未通过' },
+    { id: 'succeeded', toolName: 'search_library', status: 'done', summary: '已取得证据。' }
+  ] });
+  const ui = render(<ChatMessage message={{ message_id: 'corrected-retry', role: 'assistant', created_at: '', content: '根据检索结果回答。', source_links: [],
+    parts: JSON.parse(JSON.stringify(parts)) }} streaming={false} onOpenSource={vi.fn()} />);
+  expect(ui.getByRole('status').textContent).toBe('已完成 · 已纠正调用');
+  expect(ui.container.textContent).not.toContain('部分操作未完成');
+  fireEvent.click(ui.getByRole('button', { name: '展开执行详情' }));
+  expect(ui.getByText('已纠正')).toBeTruthy();
+  expect(ui.getByText('调用参数已纠正，后续调用已成功。')).toBeTruthy();
+});
+
 it('protects historical error parts and failed-node tooltips, including when debug changes while mounted', () => {
   const original = message();
   const ui = render(<ChatMessage message={original} streaming={false} onOpenSource={vi.fn()} />);
