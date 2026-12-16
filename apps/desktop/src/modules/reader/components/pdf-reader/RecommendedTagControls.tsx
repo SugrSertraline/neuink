@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -6,12 +6,12 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import type { TagRecommendation } from '@/shared/ipc/assistantApi';
 import { pendingTagRecommendations } from './entryTagSuggestionStore';
 
-export function RecommendedTagControls({ error, appliedPaths, busy, open, recommendedTags,
+export function RecommendedTagControls({ inline, error, appliedPaths, busy, open, recommendedTags,
   selectedRecommendedTagPaths, onApply, onDismiss, onOpenChange, onToggleTag,
   onGenerate, disabledReason, generatedAt, phase }: {
-  error?: string | null; appliedPaths: string[]; busy: boolean; open: boolean;
+  inline?: boolean; error?: string | null; appliedPaths: string[]; busy: boolean; open: boolean;
   recommendedTags: TagRecommendation[]; selectedRecommendedTagPaths: string[];
-  onApply: () => void; onDismiss: () => void; onOpenChange: (open: boolean) => void;
+  onApply: () => void | Promise<boolean | void>; onDismiss: () => void; onOpenChange: (open: boolean) => void;
   onToggleTag: (tag: TagRecommendation) => void; onGenerate?: () => void;
   disabledReason?: string | null; generatedAt?: string | null; phase?: 'idle' | 'generating' | 'applying';
 }) {
@@ -21,6 +21,31 @@ export function RecommendedTagControls({ error, appliedPaths, busy, open, recomm
   const generating = phase === 'generating';
   const trigger = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLElement | null>(null);
+  const content = <>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium">推荐标签</p>
+        {onGenerate && (inline || !generatedAt) ? <Button size="xs" variant="outline" disabled={busy || Boolean(disabledReason)}
+          title={disabledReason ?? undefined} onClick={onGenerate}>
+          {generating ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={12} aria-hidden="true" />}
+          {generating ? '正在生成…' : generatedAt ? '重新生成标签' : error ? '重试生成' : '生成推荐标签'}
+        </Button> : null}
+      </div>
+      <div className={`grid min-h-0 min-w-0 gap-2 [overflow-wrap:anywhere] ${inline ? '' : 'overflow-y-auto pr-1 [scrollbar-gutter:stable]'}`}>
+        {pending.map(tag => <Button key={tag.path} className="h-auto min-w-0 gap-2 whitespace-normal px-3 py-2 text-left aria-pressed:border-primary/50 aria-pressed:bg-accent"
+          size="sm" type="button" variant="outline" disabled={busy}
+          aria-label={tag.path} aria-pressed={selected.has(tag.path)} onClick={() => onToggleTag(tag)}>
+          <Check aria-hidden="true" className={selected.has(tag.path) ? 'text-primary' : 'invisible'} />
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span>{tag.path}</span><span className="text-[11px] text-muted-foreground">{tag.dimension} · {tag.reason}</span>
+          </span>
+          <Badge variant="outline" className="shrink-0">{Math.round(tag.confidence * 100)}%</Badge>
+        </Button>)}
+        {!pending.length ? <p className="text-xs text-muted-foreground">{generating ? '正在分析论文，生成推荐标签…' : generatedAt ? '暂无新的推荐标签。' : '配置模型并完成解析后，将自动生成推荐标签。'}</p> : null}
+        {disabledReason ? <p className="text-xs text-muted-foreground">{disabledReason}</p> : null}
+        {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+      </div>
+  </>;
+  if (inline) return <section className="grid gap-2 border-b pb-3">{content}</section>;
   return <Popover open={open} onOpenChange={onOpenChange}>
     <PopoverTrigger asChild>
       <Button ref={trigger} onFocus={event => { toolbar.current = event.currentTarget.closest('[data-guide="pdf-tools"]'); }} aria-label={generating ? '推荐标签，正在生成' : `推荐标签 ${pending.length} 项`} size="sm"
@@ -39,27 +64,7 @@ export function RecommendedTagControls({ error, appliedPaths, busy, open, recomm
         }
       }}
       className="flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-96 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-hidden p-4">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium">推荐标签</p>
-        {onGenerate && !generatedAt ? <Button size="xs" variant="outline" disabled={busy || Boolean(disabledReason)}
-          title={disabledReason ?? undefined} onClick={onGenerate}>
-          {generating ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={12} aria-hidden="true" />}
-          {generating ? '正在生成…' : error ? '重试生成' : '生成推荐标签'}
-        </Button> : null}
-      </div>
-      <div className="grid min-h-0 min-w-0 gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable] [overflow-wrap:anywhere]">
-        {pending.map(tag => <Button key={tag.path} className="h-auto min-w-0 justify-between gap-2 whitespace-normal px-3 py-2 text-left"
-          size="sm" type="button" variant={selected.has(tag.path) ? 'secondary' : 'outline'} disabled={busy}
-          aria-label={tag.path} aria-pressed={selected.has(tag.path)} onClick={() => onToggleTag(tag)}>
-          <span className="grid min-w-0 gap-0.5">
-            <span>{tag.path}</span><span className="text-[11px] text-muted-foreground">{tag.dimension} · {tag.reason}</span>
-          </span>
-          <Badge variant="outline" className="shrink-0">{Math.round(tag.confidence * 100)}%</Badge>
-        </Button>)}
-        {!pending.length ? <p className="text-xs text-muted-foreground">{generating ? '正在分析论文，生成推荐标签…' : generatedAt ? '暂无新的推荐标签。' : '配置模型并完成解析后，将自动生成推荐标签。'}</p> : null}
-        {disabledReason ? <p className="text-xs text-muted-foreground">{disabledReason}</p> : null}
-        {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-      </div>
+      {content}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-2">
         <Button disabled={busy} size="xs" type="button" variant="ghost" onClick={onDismiss}>不接受</Button>
         {pending.length > 0 ? <div className="flex flex-wrap items-center gap-2">

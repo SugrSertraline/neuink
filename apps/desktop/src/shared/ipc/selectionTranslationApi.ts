@@ -1,6 +1,6 @@
 import { measuredInvoke as invoke } from '../lib/performanceLog';
 
-export type SelectionTranslationProvider = 'reading_model' | 'azure' | 'deepl' | 'qwen_mt' | 'niutrans';
+export type SelectionTranslationProvider = 'reading_model' | 'azure' | 'deepl' | 'qwen_mt' | 'niutrans' | 'niutrans_neu';
 export type SelectionTranslationSettings = {
   provider: SelectionTranslationProvider; endpoint: string; model: string; region: string; has_key: boolean;
 };
@@ -27,7 +27,7 @@ export async function translateSelectionService(text: string, provider?: Transla
   } catch (error) {
     if (signal?.aborted) throw abortError();
     const detail = String(error);
-    const message = /小牛翻译：/.test(detail) ? detail
+    const message = /小牛翻译(?:（东北大学）)?：/.test(detail) ? detail
       : /HTTP (401|403)/.test(detail) ? '翻译服务认证失败，请检查 API Key、区域和账号额度。'
       : /HTTP (429|456)/.test(detail) ? '翻译服务额度不足或请求过于频繁，请检查额度或稍后重试。'
       : /HTTP 404/.test(detail) ? '选区翻译请求地址不存在，请在设置中检查完整请求地址。'

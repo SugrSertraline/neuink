@@ -114,7 +114,6 @@
   :root[data-appearance="liquid-glass"] :is([data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="hover-card-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="menubar-content"], [data-slot="menubar-sub-content"], [data-slot="select-content"])::after { display: none; }
 }
 :root[data-appearance="liquid-glass"] [data-slot="dialog-content"] [data-slot="command"] { background: transparent; }
-:root[data-appearance="liquid-glass"] [data-slot="tooltip-content"] { background: var(--foreground); color: var(--card); }
 :root[data-appearance="liquid-glass"] :is(.workspace-pane, .entry-overview, .entry-library-table-shell, .markdown-note-scroll) { background: var(--card); }
 :root[data-appearance="liquid-glass"] .assistant-chat-message { background: var(--glass-input); box-shadow: none; }
 :root[data-appearance="liquid-glass"] .assistant-chat-message[data-message-role="user"] { background: var(--secondary); }
@@ -146,9 +145,7 @@
   scroll-padding-top: calc(var(--reader-toolbar-height, 96px) + 24px);
 }
 :root[data-appearance="liquid-glass"] .pdf-reader-surface [data-reader-rail] { top: calc(var(--reader-toolbar-height, 96px) + 24px); }
-:root[data-appearance="liquid-glass"] .pdf-reader-surface :is([data-reader-aux], .app-note-pane-resizer) { margin-top: calc(var(--reader-toolbar-height, 96px) + 24px); }
-:root[data-appearance="liquid-glass"] .pdf-reader-surface .app-note-pane-resizer { height: auto; }
-:root[data-appearance="liquid-glass"] .pdf-reader-surface .app-note-pane-resize-preview { top: calc(var(--reader-toolbar-height, 96px) + 24px); }
+:root[data-appearance="liquid-glass"] .pdf-reader-surface [data-reader-aux] { margin-top: calc(var(--reader-toolbar-height, 96px) + 24px); }
 :root[data-appearance="liquid-glass"] [data-reader-scrolled="true"] > .reader-surface-toolbar {
   background-color: var(--glass-reader-scrolled); box-shadow: var(--glass-popup-shadow);
 }

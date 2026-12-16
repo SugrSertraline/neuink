@@ -113,13 +113,83 @@ fn invalid(message: &str) -> ParserError {
     ParserError::InvalidResponse(format!("OXR: {message}"))
 }
 
-pub(crate) async fn request(
+pub struct OxrProvider {
+    client: reqwest::Client,
+    endpoint: String,
+    api_key: String,
+}
+
+impl OxrProvider {
+    pub fn new(endpoint: &str, api_key: Option<String>) -> Result<Self, ParserError> {
+        let endpoint = endpoint.trim().trim_end_matches('/');
+        if !endpoint.ends_with("/parse/async") {
+            return Err(invalid("unsupported endpoint"));
+        }
+        let api_key = api_key
+            .filter(|key| !key.trim().is_empty())
+            .ok_or_else(|| invalid("API key is required"))?;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(900))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            client,
+            endpoint: endpoint.to_owned(),
+            api_key,
+        })
+    }
+
+    pub async fn submit(&self, bytes: Vec<u8>) -> Result<crate::ParseTask, ParserError> {
+        use reqwest::multipart::{Form, Part};
+        let form = Form::new()
+            .part(
+                "file",
+                Part::bytes(bytes)
+                    .file_name("paper.pdf")
+                    .mime_str("application/pdf")?,
+            )
+            .text("output_formats", "json")
+            .text(
+                "feature_config",
+                r#"{"enable_title_level_recognition":true,"keep_header_footer":true}"#,
+            );
+        task(&request(&self.client, &self.endpoint, &self.api_key, form).await?)
+    }
+
+    pub async fn poll(
+        &self,
+        id: &str,
+    ) -> Result<(crate::ParseTask, Option<crate::ParsedPdf>), ParserError> {
+        let form = reqwest::multipart::Form::new().text("task_id", id.to_owned());
+        let response = request(
+            &self.client,
+            &format!("{}_check", self.endpoint),
+            &self.api_key,
+            form,
+        )
+        .await?;
+        let task = task(&response)?;
+        if task.task_id != id {
+            return Err(invalid("task ID mismatch"));
+        }
+        let output = if task.state == crate::ParseTaskState::Succeeded {
+            Some(crate::ParsedPdf {
+                document: crate::normalizer::normalize_parser_response(&response)?,
+                zip_bytes: None,
+            })
+        } else {
+            None
+        };
+        Ok((task, output))
+    }
+}
+
+async fn request(
     client: &reqwest::Client,
     endpoint: &str,
-    api_key: Option<&str>,
+    api_key: &str,
     form: reqwest::multipart::Form,
 ) -> Result<Value, ParserError> {
-    let api_key = api_key.ok_or_else(|| invalid("API key is required"))?;
     let value: Value = client
         .post(endpoint)
         .multipart(form.text("api_key", api_key.to_owned()))

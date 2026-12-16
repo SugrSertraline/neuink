@@ -112,15 +112,7 @@ function prepareResources({ source = DEFAULT_SOURCE, vendoredRoot = DEFAULT_SOUR
     }
     fs.writeFileSync(path.join(staging, MANIFEST), `${JSON.stringify(expectedManifest(), null, 2)}\n`, { flag: 'wx' });
     verifyResources(staging);
-    // Windows may deny renaming a populated directory. Claim a new destination exclusively,
-    // then publish the manifest last; an interrupted copy always fails packaging verification.
-    fs.mkdirSync(target);
-    for (const [name] of FILES) {
-      fs.mkdirSync(path.dirname(path.join(target, name)), { recursive: true });
-      fs.copyFileSync(path.join(staging, name), path.join(target, name), fs.constants.COPYFILE_EXCL);
-    }
-    fs.copyFileSync(path.join(staging, MANIFEST), path.join(target, MANIFEST), fs.constants.COPYFILE_EXCL);
-    return verifyResources(target);
+    return copyResources(staging, target);
   } finally {
     // Only this operation's freshly allocated sibling staging directory can be removed.
     if (path.dirname(staging) === path.dirname(target) && path.basename(staging).startsWith('.reader-licenses-')) {
@@ -137,7 +129,15 @@ function resourcePaths({ source = DEFAULT_SOURCE } = {}) {
 function copyResources(source, destination) {
   verifyResources(source);
   if (fs.existsSync(destination)) throw new Error(`拒绝覆盖已存在的许可目录：${destination}`);
-  fs.cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
+  // Claim an empty destination, copy only verified files, and publish the
+  // manifest last. Avoid recursive cpSync on Windows across volumes.
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.mkdirSync(destination);
+  for (const [name] of FILES) {
+    fs.mkdirSync(path.dirname(path.join(destination, name)), { recursive: true });
+    fs.copyFileSync(path.join(source, name), path.join(destination, name), fs.constants.COPYFILE_EXCL);
+  }
+  fs.copyFileSync(path.join(source, MANIFEST), path.join(destination, MANIFEST), fs.constants.COPYFILE_EXCL);
   return verifyResources(destination);
 }
 

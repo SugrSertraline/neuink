@@ -18,7 +18,7 @@ export function usePdfReaderData({
   reloadKey = 0
 }: {
   entry: LibraryEntry;
-  onReadPdfReader: (entryId: string) => Promise<PdfReaderResponse>;
+  onReadPdfReader: (entryId: string, recordsOnly?: boolean) => Promise<PdfReaderResponse>;
   recordReloadKey?: number;
   reloadKey?: number;
 }) {
@@ -37,9 +37,10 @@ export function usePdfReaderData({
     let cancelled = false;
     setLoadState({ status: 'loading', data: null, error: null });
 
-    void onReadPdfReader(entry.id)
+    // Effect replay or a same-tick tab change can invalidate the request before IPC.
+    void Promise.resolve().then(() => cancelled ? undefined : onReadPdfReader(entry.id))
       .then((data) => {
-        if (!cancelled) {
+        if (data && !cancelled) {
           setLoadState({ status: 'ready', data, error: null });
           setSegmentNotes(data.segment_notes);
           setAnnotations(data.annotations);
@@ -69,7 +70,7 @@ export function usePdfReaderData({
     previousRecordReloadKeyRef.current = recordReloadKey;
 
     let cancelled = false;
-    void onReadPdfReader(entry.id)
+    void onReadPdfReader(entry.id, true)
       .then((data) => {
         if (!cancelled) {
           setSegmentNotes(data.segment_notes);

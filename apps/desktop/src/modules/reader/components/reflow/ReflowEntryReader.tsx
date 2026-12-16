@@ -1,4 +1,5 @@
-import { foldSourceLanguage } from '../../folding/foldTranslations';
+import { Button } from '@/components/ui/button';
+import { reflowPreviewOf } from '@/shared/lib/readerPreferences';
 import { workspaceStorageIdentity } from '@/shared/lib/workspaceStorageIdentity';
 import { findSourceSegment } from '@/shared/lib/listItemSegments';
 import type { ComponentProps } from 'react';
@@ -7,11 +8,13 @@ import { translateTextSelection } from '../../translation/entryTranslation';
 import { ReadingNavigationScope, segmentTarget, useReadingNavigation } from '../navigation/ReadingNavigation';
 import { ReadingNavigationControls } from '../navigation/ReadingNavigationControls';
 import { buildSegmentNoteLookup } from '../pdf-reader/segmentNoteLookup';
+import { useReflowControls } from './useReflowControls';
+import { visualComponentKey } from './buildReflowBlocks';
 import { useReadingSession } from '../../parallel-reading/ReadingSessionContext';
-import { ListRestart, Loader2 } from 'lucide-react';
+import { ListRestart } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
+import { ReaderTaskActions } from '../ReaderTaskActions';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { translateEntrySegment, type PdfReaderResponse } from '@/shared/ipc/workspaceApi';
 import { useToast } from '@/shared/hooks/useToast';
@@ -36,11 +39,12 @@ import {
   buildTranslationExportTitle
 } from '../../translation/translationExport';
 import { ReaderMessage } from '../pdf-reader/ReaderMessage';
+import { ReaderLoading } from '../ReaderLoading';
 import { SegmentAnnotationEditor } from '../../../annotations/components/SegmentAnnotationEditor';
-import { hasNoteText, logicalSegmentUid } from '../pdf-reader/readerUtils';
-import { SegmentNoteEditor } from '../pdf-reader/SegmentNoteEditor';
-import { FloatingSegmentPanel } from '../pdf-reader/FloatingSegmentPanel';
-import { HoverPreviewControls } from '../pdf-reader/ReaderToolbar';
+import { logicalSegmentUid } from '../pdf-reader/readerUtils';
+import { useRecordMemory } from '../useRecordMemory';
+import { BlockNotePanel } from '../pdf-reader/BlockNotePanel';
+import { ReadingModeControls } from '../ReadingModeControls';
 import { ReflowToolbar } from './ReflowToolbar';
 import { ReflowLanguageControls } from './ReflowLanguageControls';
 import { usePdfBytes } from '../pdf-reader/usePdfBytes';
@@ -49,7 +53,7 @@ import { usePdfReaderData } from '../pdf-reader/usePdfReaderData';
 import { useSegmentNoteDraft } from '../pdf-reader/useSegmentNoteDraft';
 import { ReflowReader } from './ReflowReader';
 import { ReflowAppearanceControls } from './ReflowAppearanceControls';
-import { ReflowComponentControls } from './ReflowComponentControls';
+import { ReflowComponentMenu } from './ReflowComponentControls';
 import { useGuardedSegmentAction } from '../useGuardedSegmentAction';
 import { useFoldReader } from '../../folding/useFoldReader';
 import { FoldReaderProvider } from '../../folding/FoldReaderContext';
@@ -87,7 +91,8 @@ function ReflowEntryReaderBody({
   onReadPdfReader,
   onSaveSegmentNote,
   onOpenSegmentNotesSurface,
-  onOpenAnnotationsSurface,
+  sharedSegmentNoteDrafts,
+  onSharedSegmentNoteDraftChange,
   syncSegmentUid: externalSyncSegmentUid,
   syncRequestKey: externalSyncRequestKey,
   syncSentenceIndex,
@@ -120,7 +125,8 @@ function ReflowEntryReaderBody({
   onReadPdfReader: (entryId: string) => Promise<PdfReaderResponse>;
   onSaveSegmentNote: (entryId: string, segmentUid: string, text: string) => Promise<SegmentBlockNote[]>;
   onOpenSegmentNotesSurface: (segmentUid: string) => void;
-  onOpenAnnotationsSurface: (segmentUid: string) => void;
+  sharedSegmentNoteDrafts?: Record<string, string>;
+  onSharedSegmentNoteDraftChange?: (segmentUid: string, text: string | null) => void;
   syncSegmentUid?: string | null;
   syncRequestKey?: number;
   syncSentenceIndex?: number;
@@ -141,11 +147,26 @@ function ReflowEntryReaderBody({
   });
   const [selectedSegmentUid, setSelectedSegmentUid] = useState<string | null>(null);
   const [flashSegmentUid, setFlashSegmentUid] = useState<string | null>(null);
-  const [notePopoverSegmentUid, setNotePopoverSegmentUid] = useState<string | null>(null);
   const [segmentOverlayOpen, setSegmentOverlayOpen] = useState(false);
+  const revealRecord = useRef<string | null>(null);
+  const onRecordMount = useCallback((node: HTMLDivElement | null) => {
+    if (!node || node.dataset.reflowRecord !== revealRecord.current) return;
+    revealRecord.current = null;
+    // Only reveal a record opened here, never a restored record or a PDF selection.
+    requestAnimationFrame(() => {
+      const scroll = node.closest<HTMLElement>('.reflow-document-scroll');
+      if (!scroll?.offsetHeight || node.hasAttribute('data-record-closing')) return;
+      const bounds = scroll.getBoundingClientRect();
+      const scale = bounds.height / scroll.offsetHeight || 1;
+      const rect = node.getBoundingClientRect();
+      const overflow = (rect.top - bounds.bottom) / scale + Math.min(node.offsetHeight, 144) + 12;
+      if (overflow > 0) scroll.scrollTop += overflow;
+    });
+  }, []);
   const [confirmSegmentCloseOpen, setConfirmSegmentCloseOpen] = useState(false);
   const [segmentCloseBusy, setSegmentCloseBusy] = useState(false);
-  const [segmentOverlayMode, setSegmentOverlayMode] = useState<'segment' | 'annotation'>('segment');
+  // Undefined closes the dialog. Null creates an annotation, an id edits one.
+  const [editingAnnotation, setEditingAnnotation] = useState<string | null | undefined>();
   const [translationTaskOpen, setTranslationTaskOpen] = useState(false);
   const [foldTaskOpen, setFoldTaskOpen] = useState(false);
   const [sourceLinkBusySegmentUid, setSourceLinkBusySegmentUid] = useState<string | null>(null);
@@ -200,13 +221,6 @@ function ReflowEntryReaderBody({
   const pdfBytesState = usePdfBytes(pdfDocumentRequested ? pdfPath : null, entry.pdfContentHash);
   const pdfState = usePdfDocument(pdfBytesState.status === 'ready' ? pdfBytesState.bytes : null);
   const notesBySegmentUid = useMemo(() => buildSegmentNoteLookup(segmentNotes, segments), [segmentNotes, segments]);
-  const annotationCountBySegmentUid = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const annotation of annotations) {
-      counts.set(annotation.segment_uid, (counts.get(annotation.segment_uid) ?? 0) + 1);
-    }
-    return counts;
-  }, [annotations]);
   const annotationsBySegmentUid = useMemo(() => {
     const grouped = new Map<string, Annotation[]>();
     for (const annotation of annotations) {
@@ -233,9 +247,6 @@ function ReflowEntryReaderBody({
       ),
     [translation]
   );
-  const overlaySegment = notePopoverSegmentUid
-    ? findSourceSegment(segments, notePopoverSegmentUid) ?? null
-    : null;
   const hiddenSegments = useMemo(
     () => segments.filter((segment) => hiddenSegmentUids.has(segment.uid)),
     [hiddenSegmentUids, segments]
@@ -246,6 +257,7 @@ function ReflowEntryReaderBody({
   const {
     noteBusy,
     noteDirty,
+    discardNote,
     noteText,
     saveNote,
     selectedSegment,
@@ -258,10 +270,36 @@ function ReflowEntryReaderBody({
     entryId: entry.id,
     notesBySegmentUid,
     onSegmentNotesSaved: setSegmentNotes,
+    onSharedDraftChange: onSharedSegmentNoteDraftChange,
+    sharedDrafts: sharedSegmentNoteDrafts,
     onSaveSegmentNote
   });
+  const recordMemory = useRecordMemory({
+    workspaceRoot, entryId: entry.id, documentId: entry.pdfContentHash || entry.pdfFileName,
+    surface: 'reflow', ready: loadState.status === 'ready' && segments.length > 0,
+    findSegment: uid => hiddenSegmentUids.has(uid) ? null : findSourceSegment(segments, uid),
+    allowRestore: !readingJump && !syncSegmentUid && !suppressClickOverlay && !selectedSegment,
+    openUid: segmentOverlayOpen ? selectedSegment?.uid ?? null : null,
+    canClose: () => {
+      if (!hasUnsavedSegmentEditors(editorScopeKey)) return true;
+      setConfirmSegmentCloseOpen(true);
+      return false;
+    },
+    onSharedClose: () => closeSegmentOverlayNow(),
+    restore: segment => {
+      if (!selectSegment(segment)) return;
+      setSelectedSegmentUid(segment.uid);
+      setSegmentOverlayOpen(true);
+    },
+  });
 
-  const closeSegmentOverlayNow = () => setSegmentOverlayOpen(false);
+  const controls = useReflowControls(entry.id, workspaceRoot, entry.pdfContentHash || entry.pdfFileName,
+    translationBySegmentUid, Boolean(readingSession));
+
+  const closeSegmentOverlayNow = () => {
+    setEditingAnnotation(undefined);
+    setSegmentOverlayOpen(false);
+  };
   const requestCloseSegmentOverlay = () => {
     if (hasUnsavedSegmentEditors(editorScopeKey)) {
       setConfirmSegmentCloseOpen(true);
@@ -364,6 +402,11 @@ function ReflowEntryReaderBody({
     }
     if (!selectSegment(segment)) return false;
     setSelectedSegmentUid(segment.uid);
+    // Inline records already identify their paragraph. Reserve the outline for navigation.
+    if (!suppressClickOverlay) {
+      setFlashSegmentUid(null);
+      return true;
+    }
     setFlashSegmentUid(segment.uid);
     window.setTimeout(() => {
       setFlashSegmentUid((current) => (current === segment.uid ? null : current));
@@ -378,7 +421,7 @@ function ReflowEntryReaderBody({
       }
       return new Set([...current, segment.uid]);
     });
-    if (notePopoverSegmentUid === segment.uid) {
+    if (selectedSegment?.uid === segment.uid) {
       requestCloseSegmentOverlay();
     }
   };
@@ -445,14 +488,25 @@ function ReflowEntryReaderBody({
     catch (error) { notify({ tone: 'danger', title: '继续翻译失败', description: String(error) }); }
   };
 
+  const preview = reflowPreviewOf(readerPreferences);
   const displayOptions = { ...storedDisplayOptions, original: effectiveFoldOriginal(fold.level, storedDisplayOptions.original) };
   const activateSegmentFromClick = useGuardedSegmentAction((segment) => {
+    const existing = recordMemory.panels.find(card => !card.active && !card.closing && card.segment.uid === segment.uid);
+    if (existing && !suppressClickOverlay && readerPreferences.closeSegmentOverlayOnSameSegmentClick) {
+      recordMemory.closeOther(segment.uid);
+      return;
+    }
+    if (segmentOverlayOpen && !suppressClickOverlay && readerPreferences.closeSegmentOverlayOnSameSegmentClick &&
+        selectedSegment?.uid === segment.uid) {
+      requestCloseSegmentOverlay();
+      return;
+    }
     if (!activateSegment(segment)) return;
     readingNavigation?.linkTarget(segmentTarget(segment));
     onSegmentClick?.(segment);
-    if (readerPreferences.segmentNoteOpenGesture === 'single' && !suppressClickOverlay) {
-      setSegmentOverlayMode('segment');
-      setNotePopoverSegmentUid(segment.uid);
+    if (!suppressClickOverlay) {
+      if (!recordMemory.panelUids.includes(segment.uid)) revealRecord.current = segment.uid;
+      setEditingAnnotation(undefined);
       setSegmentOverlayOpen(true);
     }
   });
@@ -570,13 +624,16 @@ function ReflowEntryReaderBody({
     }
   };
 
+  const changeDisplay = (next: ReaderPreferences) => {
+    const original = reflowDisplayOptions(next).original;
+    if (original !== storedDisplayOptions.original) fold.setLevel(foldLevelAfterOriginalChange(fold.level, original));
+    onReaderPreferencesChange(next);
+  };
+  const editComponents = (next: ReaderPreferences) => changeDisplay({ ...next, reflowLayoutName: undefined });
+
   if (loadState.status === 'loading' || loadState.status === 'idle') {
     return (
-      <div data-guide="reflow-reader" className="size-full"><ReaderMessage
-        icon={<Loader2 className="animate-spin" size={22} aria-hidden="true" />}
-        title="正在加载重排版"
-        description="正在加载已解析的 MinerU 原文片段和片段笔记。"
-      /></div>
+      <div data-guide="reflow-reader" className="size-full"><ReaderLoading reflow /></div>
     );
   }
 
@@ -590,83 +647,106 @@ function ReflowEntryReaderBody({
     );
   }
 
+  const cards = recordMemory.panels.map(({ segment, active, closing }) => {
+    const activate = () => {
+      if (active) return true;
+      if (!activateSegment(segment)) return false;
+      setEditingAnnotation(undefined);
+      setSegmentOverlayOpen(true);
+      return true;
+    };
+    const close = () => {
+      if (active) requestCloseSegmentOverlay();
+      else recordMemory.closeOther(segment.uid);
+    };
+    const panel = <div key={segment.uid} ref={onRecordMount} data-reflow-record={segment.uid} data-record-closing={closing || undefined}
+      className={`mx-2 my-2 min-w-0 rounded-md border bg-card text-card-foreground motion-safe:duration-100 ${closing
+        ? 'pointer-events-none motion-safe:animate-out motion-safe:fade-out motion-safe:slide-out-to-top-1'
+        : 'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1'}`}>
+      <BlockNotePanel segment={segment} sourceEntryId={entry.id} workspaceRoot={workspaceRoot}
+        onCollapse={close}
+        recordsOnly={visualComponentKey(segment) === 'figure'}
+        initialView={recordMemory.preference(segment.uid).view} onViewChange={active ? recordMemory.changeView : view => recordMemory.changeOtherView(segment.uid, view)}
+        onActivate={activate}
+        busy={active && noteBusy} dirty={active && noteDirty}
+        noteText={active ? noteText : notesBySegmentUid.get(logicalSegmentUid(segment))?.text ?? ''} onNoteTextChange={updateNoteText}
+        onDiscardNote={discardNote} onSave={() => saveNote().then(Boolean)}
+        annotations={annotationsBySegmentUid.get(logicalSegmentUid(segment))
+          ?? annotationsBySegmentUid.get(segment.uid) ?? []}
+        translatedText={translationBySegmentUid.get(segment.uid)?.translated_text
+          ?? translationBySegmentUid.get(logicalSegmentUid(segment))?.translated_text}
+        onOpenAnnotation={id => { if (activate()) setEditingAnnotation(id ?? null); }} />
+      {active && editingAnnotation !== undefined && <SegmentAnnotationEditor compact dialogMode
+        annotations={annotations} busy={false} draftScopeKey={editorScopeKey}
+        pdfDocument={pdfState.status === 'ready' ? pdfState.document : null}
+        selectedAnnotationId={editingAnnotation} showCloseButton={false} showModeSwitch={false}
+        segment={segment} segments={segments} sourceEntryId={entry.id} workspaceRoot={workspaceRoot}
+        relatedSegmentUids={segments.filter(item => logicalSegmentUid(item) === logicalSegmentUid(segment)).map(item => item.uid)}
+        onClose={() => setEditingAnnotation(undefined)}
+        onDelete={id => void onDeleteAnnotation(entry.id, id).then(setAnnotations)}
+        onModeChange={() => setEditingAnnotation(undefined)}
+        onSave={annotation => onSaveAnnotation(entry.id, annotation).then(next => {
+          setAnnotations(next);
+          return next;
+        })} />}
+    </div>;
+    return { uid: segment.uid, panel };
+  });
+
   return (
     <div ref={foldSurfaceRef} data-guide="reflow-reader" className="relative grid size-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-muted/30">
-      <ReflowToolbar navigation={<ReadingNavigationControls segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} />} compact={Boolean(readingSession)} busy={translationBusy} entryTitle={entry.title}
-        primaryTools={segments.length > 0 ? <FoldControls fold={fold} onLevelChange={fold.setLevel} onShowProgress={() => setFoldTaskOpen(true)} /> : null}
-        appearance={<ReflowAppearanceControls
-          compact={Boolean(readingSession)}
-          preferences={readerPreferences}
-          onChange={onReaderPreferencesChange}
-        />}
-        translationMode={segments.length > 0 ? <ReflowLanguageControls original={displayOptions.original} translation={displayOptions.translation}
-          translationLabel={foldSourceLanguage(segments.find(segment => segment.segment_type === 'paragraph')?.text ?? '') === 'zh' ? '译文' : '中文译文'}
-          onOriginalChange={value => {
-            fold.setLevel(foldLevelAfterOriginalChange(fold.level, value));
-            onReaderPreferencesChange(withReflowDisplayOptions(readerPreferences, value, displayOptions.translation));
-          }}
-          onTranslationChange={checked => onReaderPreferencesChange(withReflowDisplayOptions(readerPreferences,
-            fold.level !== 'off' ? storedDisplayOptions.original : displayOptions.original, checked))} /> : null}
+      <ReflowToolbar zoom={controls.zoomControls} search={controls.search}
+        navigation={<><ReadingNavigationControls segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} />{controls.pageControls}</>} compact={Boolean(readingSession)} busy={translationBusy} entryTitle={entry.title} segmentCount={segments.length}
+        primaryTools={segments.length > 0 ? <FoldControls fold={fold} onLevelChange={level => {
+          fold.setLevel(level);
+          if (storedDisplayOptions.original === 'sentences') {
+            onReaderPreferencesChange(withReflowDisplayOptions(readerPreferences, 'original', storedDisplayOptions.translation));
+          }
+        }} onShowProgress={() => setFoldTaskOpen(true)} /> : null}
+        componentSettings={<>
+          <ReflowComponentMenu preferences={readerPreferences} onChange={editComponents} />
+          <ReadingModeControls mode="reflow" preferences={readerPreferences} onChange={onReaderPreferencesChange} />
+        </>}
+        appearance={<ReflowAppearanceControls compact={Boolean(readingSession)} preferences={readerPreferences} onChange={editComponents} />}
+        translationMode={segments.length > 0 ? <ReflowLanguageControls preferences={readerPreferences} onPreferencesChange={changeDisplay}
+          original={displayOptions.original} translation={displayOptions.translation}
+          onChange={(original, translation) => {
+            fold.setLevel(foldLevelAfterOriginalChange(fold.level, original));
+            onReaderPreferencesChange(withReflowDisplayOptions(readerPreferences, original, translation));
+          }} /> : null}
+        actions={<ReaderTaskActions translationBusy={translationBusy} translationPaused={translationPaused}
+          translationStopPending={Boolean(translationStopPending)} onPauseTranslation={() => void pauseTranslation()}
+          onResumeTranslation={() => void resumeTranslation()} onCancelTranslation={() => void cancelTranslation()}
+          onExportPaper={segments.length ? () => setPaperExportOpen(true) : undefined}
+          onOpenTranslationTask={entry.status === 'Parsed' ? () => setTranslationTaskOpen(true) : undefined} />}
       >
-        {fold.level !== 'off' && storedDisplayOptions.original === 'sentences' ? <span className="text-xs text-muted-foreground">折叠期间暂停逐句对照</span> : null}
-        <ReflowComponentControls
-          getReadingBoundary={() => foldSurfaceRef.current}
-          preferences={readerPreferences}
-          onChange={onReaderPreferencesChange}
-          onTranslationViewChange={view => fold.setLevel(foldLevelAfterOriginalChange(fold.level, view === 'sentences' ? 'sentences' : 'original'))}
-        />
-
-        <HoverPreviewControls
-          mode="reflow"
-          preferences={readerPreferences}
-          onChange={onReaderPreferencesChange}
-        />
-
-        {translationBusy ? (
-          <Button disabled={Boolean(translationStopPending)} size="sm" type="button" variant="outline" onClick={() => void pauseTranslation()}>
-            暂停
-          </Button>
-        ) : null}
-
-        {translationPaused ? <Button disabled={Boolean(translationStopPending)} size="sm" onClick={() => void resumeTranslation()}>继续翻译</Button> : null}
-        {translationBusy || translationPaused ? <Button disabled={Boolean(translationStopPending)} size="sm" type="button" variant="outline" onClick={() => void cancelTranslation()}>取消翻译</Button> : null}
-
-        {segments.length > 0 ? (
-          <Button aria-label="导出论文内容" size="sm" type="button" variant="outline" onClick={() => setPaperExportOpen(true)}>
-            导出
-          </Button>
-        ) : null}
-
-        {entry.status === 'Parsed' ? (
-          <Button
-            size="sm"
-            type="button"
-            variant={translationBusy ? 'secondary' : 'outline'}
-            onClick={() => setTranslationTaskOpen(true)}
-          >
-            {translationBusy ? '翻译任务进行中' : '翻译任务'}
-          </Button>
-        ) : null}
-
-        <HiddenReflowSegmentsMenu
+        {hiddenSegments.length > 0 && <HiddenReflowSegmentsMenu
           hiddenSegments={hiddenSegments}
           onRestoreAll={restoreAllSegments}
           onRestoreSegment={restoreSegment}
-        />
+        />}
       </ReflowToolbar>
 
-      <div className="relative size-full min-h-0 min-w-0 overflow-hidden">
+      <div className="relative isolate size-full min-h-0 min-w-0 overflow-hidden"
+        onClick={event => {
+          if (!segmentOverlayOpen || !readerPreferences.closeSegmentOverlayOnBlankClick || event.defaultPrevented ||
+              !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+              event.target.closest('[id^="reflow-segment-"], [data-reflow-record], button, a, input, textarea, [role="dialog"], [role="menu"]')) return;
+          if (window.getSelection()?.isCollapsed !== false) requestCloseSegmentOverlay();
+        }}>
         <FoldReaderProvider value={fold}><ReflowReader
+          entryTitle={entry.title}
+          controls={controls} recordCards={cards} recordUids={recordMemory.panelUids}
           activeSegmentUid={selectedSegment?.uid ?? selectedSegmentUid}
           annotationsBySegmentUid={annotationsBySegmentUid}
           entryId={entry.id}
-          flashSegmentUid={flashSegmentUid}
+          flashSegmentUid={controls.matchUid ?? flashSegmentUid}
           hoverPreviewEnabled={readerPreferences.reflowHoverSourceEnabled && !readingSession?.resizing}
-          hoverPreviewShowOriginal={readerPreferences.hoverPreviewShowOriginal}
-          hoverPreviewShowTranslation={readerPreferences.hoverPreviewShowTranslation}
-          hoverPreviewShowNote={readerPreferences.hoverPreviewShowNote}
-          hoverPreviewShowAnnotation={readerPreferences.hoverPreviewShowAnnotation}
-          paperReferenceHoverEnabled={readerPreferences.paperReferenceHoverEnabled && !readingSession?.resizing}
+          hoverPreviewShowOriginal={preview.hoverPreviewShowOriginal}
+          hoverPreviewShowTranslation={preview.hoverPreviewShowTranslation}
+          hoverPreviewShowNote={preview.hoverPreviewShowNote}
+          hoverPreviewShowAnnotation={preview.hoverPreviewShowAnnotation}
+          paperReferenceHoverEnabled={preview.paperReferenceHoverEnabled && !readingSession?.resizing}
           notesBySegmentUid={notesBySegmentUid}
           pdfDocument={pdfState.status === 'ready' ? pdfState.document : null}
           reflowBackgroundColor={readerPreferences.reflowBackgroundColor}
@@ -686,22 +766,20 @@ function ReflowEntryReaderBody({
           workspaceRoot={workspaceRoot}
           onActivateSegment={activateSegmentFromClick}
           altClickOpensNote={
-            readerPreferences.segmentNoteOpenGesture === 'modifier' && !suppressClickOverlay
+            false
           }
-          onOpenSegmentAnnotation={(segment) => {
-            setPdfDocumentRequested(true);
+          onOpenSegmentAnnotation={segment => {
             if (!activateSegment(segment)) return;
-            setSegmentOverlayMode('annotation');
-            setNotePopoverSegmentUid(segment.uid);
+            setEditingAnnotation(null);
             setSegmentOverlayOpen(true);
           }}
-          onOpenSegmentNote={(segment) => {
-            setPdfDocumentRequested(true);
+          onOpenSegmentNote={segment => {
             if (!activateSegment(segment)) return;
-            setSegmentOverlayMode('segment');
-            setNotePopoverSegmentUid(segment.uid);
+            if (!recordMemory.panelUids.includes(segment.uid)) revealRecord.current = segment.uid;
+            setEditingAnnotation(undefined);
             setSegmentOverlayOpen(true);
           }}
+          onOpenSegmentWorkspace={segment => onOpenSegmentNotesSurface(logicalSegmentUid(segment))}
           onRequirePdfDocument={requirePdfDocument}
           pdfPreviewError={pdfBytesState.error ?? pdfState.error ?? (!pdfPath ? "原 PDF 不可用" : null)}
           onRetryPdfPreview={pdfBytesState.retry}
@@ -715,62 +793,7 @@ function ReflowEntryReaderBody({
           onTranslateTextSelection={({ segment, text }) => translateTextSelection({ root: workspaceRoot, entryId: entry.id, entryTitle: entry.title, text, context: segment.markdown ?? segment.text })}
           onTranslateSegment={!translationBusy ? translateSingleSegment : undefined}
         /></FoldReaderProvider>
-        {overlaySegment ? (
-          <>
-            {segmentOverlayOpen && readerPreferences.closeSegmentOverlayOnBlankClick ? (
-              <button
-                aria-label="关闭片段面板"
-                className="absolute inset-0 z-30 cursor-default"
-                type="button"
-                onClick={requestCloseSegmentOverlay}
-              />
-            ) : null}
-            <FloatingSegmentPanel
-              onClose={requestCloseSegmentOverlay}
-              open={segmentOverlayOpen}
-              storageKey="neuink.reader.segmentPanel.reflow"
-            >
-              {segmentOverlayMode === 'annotation' ? (
-                <SegmentAnnotationEditor
-                  annotations={annotations}
-                  busy={false}
-                  draftScopeKey={editorScopeKey}
-                  pdfDocument={pdfState.status === 'ready' ? pdfState.document : null}
-                  showCloseButton={false}
-                  segment={overlaySegment}
-                  segments={segments}
-                  sourceEntryId={entry.id}
-                  workspaceRoot={workspaceRoot}
-                  onClose={requestCloseSegmentOverlay}
-                  onDelete={(annotationId) => void onDeleteAnnotation(entry.id, annotationId).then(setAnnotations)}
-                  onModeChange={setSegmentOverlayMode}
-                  onSave={(annotation) => onSaveAnnotation(entry.id, annotation).then((next) => {
-                    setAnnotations(next);
-                    return next;
-                  })}
-                />
-              ) : (
-                <SegmentNoteEditor
-                  annotationCount={annotationCountBySegmentUid.get(overlaySegment.uid) ?? 0}
-                  busy={noteBusy}
-                  className="h-full border-0"
-                  dirty={noteDirty}
-                  noteText={noteText}
-                  pdfDocument={pdfState.status === 'ready' ? pdfState.document : null}
-                  segment={overlaySegment}
-                  showCloseButton={false}
-                  sourceEntryId={entry.id}
-                  translatedText={translationBySegmentUid.get(overlaySegment.uid)?.translated_text ?? null}
-                  workspaceRoot={workspaceRoot}
-                  onClose={requestCloseSegmentOverlay}
-                  onModeChange={setSegmentOverlayMode}
-                  onNoteTextChange={updateNoteText}
-                  onSave={() => saveNote().then(Boolean)}
-                />
-              )}
-            </FloatingSegmentPanel>
-          </>
-        ) : null}
+
       </div>
       <UnsavedSegmentChangesDialog
         busy={segmentCloseBusy}
@@ -787,7 +810,7 @@ function ReflowEntryReaderBody({
         onOpenChange={setPaperExportOpen}
         onCreateTranslationNote={!translationBusy && hasExportableTranslation ? exportTranslation : undefined}
       />
-      <FoldTaskDialog open={foldTaskOpen} onOpenChange={setFoldTaskOpen} fold={fold} />
+      {foldTaskOpen && <FoldTaskDialog open onOpenChange={setFoldTaskOpen} fold={fold} />}
       <TranslationTaskDialog
         stopPending={translationStopPending}
         onPause={translationBusy ? () => void pauseTranslation() : undefined}
@@ -827,54 +850,46 @@ function HiddenReflowSegmentsMenu({
     <Popover>
       <PopoverTrigger asChild>
         <Button
-          className="shrink-0"
-          disabled={hiddenSegments.length === 0}
+          className="reflow-hidden-segments shrink-0"
           size="sm"
           title="查看已隐藏的重排版元素"
           type="button"
-          variant={hiddenSegments.length > 0 ? 'secondary' : 'outline'}
+          variant="secondary"
         >
           <ListRestart size={14} aria-hidden="true" />
-          隐藏列表{hiddenSegments.length > 0 ? ` ${hiddenSegments.length}` : ''}
+          隐藏列表 {hiddenSegments.length}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-96 p-0" side="bottom" sideOffset={8}>
+      <PopoverContent align="end" viewportAligned collisionPadding={8}
+        className="w-96 max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] gap-0 overflow-y-auto p-0" side="bottom" sideOffset={8}>
         <div className="border-b px-3 py-2">
           <div className="text-sm font-semibold">隐藏的重排版元素</div>
           <div className="text-xs text-muted-foreground">点击恢复可重新显示对应元素。</div>
         </div>
-        {hiddenSegments.length === 0 ? (
-          <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-            当前没有隐藏元素。
-          </div>
-        ) : (
-          <div className="max-h-80 overflow-y-auto p-1.5">
-            {hiddenSegments.map((segment) => (
-              <button
-                className="grid w-full min-w-0 gap-1 rounded-md px-2 py-2 text-left hover:bg-muted"
-                key={segment.uid}
-                type="button"
-                onClick={() => onRestoreSegment(segment.uid)}
-              >
-                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">第 {segment.page_idx + 1} 页</span>
-                  <span>{segment.segment_type}</span>
-                  <span className="ml-auto shrink-0 text-primary">恢复</span>
-                </div>
-                <div className="line-clamp-2 text-sm text-foreground">
-                  {segmentPreviewText(segment)}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-        {hiddenSegments.length > 0 ? (
-          <div className="border-t p-2">
-            <Button className="w-full" size="sm" type="button" variant="outline" onClick={onRestoreAll}>
-              全部恢复
-            </Button>
-          </div>
-        ) : null}
+        <div className="max-h-80 overflow-y-auto p-1.5">
+          {hiddenSegments.map((segment) => (
+            <button
+              className="grid w-full min-w-0 gap-1 rounded-md px-2 py-2 text-left hover:bg-muted"
+              key={segment.uid}
+              type="button"
+              onClick={() => onRestoreSegment(segment.uid)}
+            >
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">第 {segment.page_idx + 1} 页</span>
+                <span>{segment.segment_type}</span>
+                <span className="ml-auto shrink-0 text-primary">恢复</span>
+              </div>
+              <div className="line-clamp-2 text-sm text-foreground">
+                {segmentPreviewText(segment)}
+              </div>
+            </button>
+          ))}
+        </div>
+        <div className="border-t p-2">
+          <Button className="w-full" size="sm" type="button" variant="outline" onClick={onRestoreAll}>
+            全部恢复
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );

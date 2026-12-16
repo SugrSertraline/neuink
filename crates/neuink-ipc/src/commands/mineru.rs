@@ -1,3 +1,4 @@
+pub(crate) mod official;
 mod source_catalog;
 
 use std::{
@@ -28,6 +29,9 @@ use source_catalog::{scan_root_interruptible, scan_root_with_limit, MineruItem};
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum MineruRequest {
     Settings,
+    OfficialConfigured,
+    VerifyOfficial { token: String },
+    ForgetOfficial,
     SetEnabled { enabled: bool },
     SaveSettings {
         results_directory: Option<PathBuf>,
@@ -90,6 +94,9 @@ pub async fn mineru<R: Runtime>(
     app: AppHandle<R>,
     request: MineruRequest,
 ) -> Result<Value, String> {
+    if let MineruRequest::VerifyOfficial { token } = request {
+        return official::verify_and_save(token).await;
+    }
     if let MineruRequest::CancelSearch { search_id } = &request {
         search_flag(search_id, true)?;
         return Ok(json!({}));
@@ -101,6 +108,9 @@ pub async fn mineru<R: Runtime>(
 
 fn execute<R: Runtime>(app: &AppHandle<R>, request: MineruRequest) -> Result<Value, String> {
     match request {
+        MineruRequest::OfficialConfigured => official::configured(),
+        MineruRequest::ForgetOfficial => official::forget(),
+        MineruRequest::VerifyOfficial { .. } => unreachable!("verification is async"),
         MineruRequest::Settings => {
             let mut settings = read_settings(app)?.mineru;
             settings.results_directory = settings

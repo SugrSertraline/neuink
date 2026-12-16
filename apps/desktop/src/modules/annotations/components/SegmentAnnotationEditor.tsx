@@ -654,7 +654,7 @@ function AnnotationCard({
         {annotation.content}
       </div>
       {annotation.text_selection?.text ? (
-        <div className="line-clamp-3 rounded border-l-2 border-amber-300 bg-amber-50/70 px-2 py-1 text-xs leading-5 text-muted-foreground">
+        <div className="line-clamp-3 rounded border-l-2 border-warning-border bg-warning-surface px-2 py-1 text-xs leading-5 text-muted-foreground">
           “{annotation.text_selection.text}”
         </div>
       ) : null}

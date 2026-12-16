@@ -11,7 +11,6 @@ import {
   FileText,
   ImageOff,
   Loader2,
-  Library,
   Maximize2,
   Route,
   Search,
@@ -53,7 +52,6 @@ import {
   isSciverseConversationSource
 } from '@/shared/ipc/assistantApi';
 import type {
-  AssistantContextItem,
   AssistantComposerMention,
   AssistantEntryMetaProposal,
   AssistantImageAttachment,

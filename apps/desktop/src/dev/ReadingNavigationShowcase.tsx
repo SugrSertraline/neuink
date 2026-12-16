@@ -27,12 +27,13 @@ const twoColumnReferences = new URLSearchParams(window.location.search).has('two
 const translatedReferences = twoColumnReferences && new URLSearchParams(window.location.search).has('translatedReferences');
 const denseRail = new URLSearchParams(window.location.search).has('denseRail');
 const longNotes = new URLSearchParams(window.location.search).has('longNotes');
-const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences);
+const study = new URLSearchParams(window.location.search).has('study');
+const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences, study);
 // Real reader components and PDF.js; all persistence stays in this page's memory.
 mockIPC(async command => {
   if (command === 'read_pdf_bytes') return Array.from(bytes);
   if (command === 'list_jobs') return [];
-  if (command === 'read_paragraph_translations') return {};
+  if (command === 'read_paragraph_translations' || command === 'read_entry_folds') return {};
   if (command === 'read_entry_translation') return { translation: duplicateViews || translatedReferences ? referenceTranslation : null };
   return null;
 }, { shouldMockEvents: true });
@@ -58,6 +59,12 @@ const segments: SourceSegment[] = [
       { text: '[1] Left-column paper. Smith 2024.', page_idx: 3, bbox: [80, 214, 480, 235] }
     ]) } } : paragraph('reference', '[1] NeuInk reading study. Comparing research evidence. 2026.', 3, [80, 214, 920, 235])
 ];
+if (study) {
+  segments[1] = { ...segments[1], bbox: [80, 216, 920, 365] };
+  segments.splice(2, 0,
+    { ...paragraph('model-table', 'Table 1. Model comparison', 0, [76, 390, 920, 575]), segment_type: 'table' },
+    { ...paragraph('model-chart', 'Figure 1. Research evidence grouped by source.', 0, [76, 636, 920, 796]), segment_type: 'figure' });
+}
 const referenceTranslation: EntryTranslation = {
   created_at: '', updated_at: '', entry_id: entry.id, error: null, model: 'fixture', paper_context: null,
   progress: { failed: 0, skipped: 0, total: 1, translated: 1 }, schema_version: 1,
@@ -136,12 +143,11 @@ function Showcase() {
       </div>
       <div className="workspace-split min-h-0 flex-1 overflow-hidden" style={{ gridTemplateColumns: mode === 'split' ? 'minmax(0,1fr) 8px minmax(0,1fr)' : 'minmax(0,1fr)', width: narrow ? 320 : '100%', maxHeight: short ? 320 : undefined }}>
         <WorkspaceSurfaceDeck layout={layout} onFocus={noop} renderSurface={(surface, _sibling, _pane, active) => <ReadingStateRetention><ReadingViewSession surface={surface} workspaceRoot={common.workspaceRoot} active={active}><SnapshotProbe kind={surface.kind} report={setMessage} />{active || !releaseInactive ? surface.kind === 'pdf' ? <SegmentBookmarksProvider save={saveBookmark}><MineruPdfReader {...common} editorScopeKey="fixture-pdf"
-          markdownNoteRefreshById={{}} jumpRequest={null} reloadKey={0} sharedSegmentNoteDrafts={{}} pendingSourceLinkInsertion={null} pendingNoteImageInsertion={null}
-          sidePane={{ pinned: false, requestKey: 0, target: null }} sidePaneEntry={null} onApplyEntryTagPaths={noop}
-          onImportMarkdownNoteSegmentAsset={unavailable} onReadMarkdownNote={unavailable} onRetryPdfParse={noop} onStartPdfParse={noop} onCloseSidePane={noop}
-          onOpenSourceLink={noop} onConsumePendingSourceLinkInsertion={noop} onConsumePendingNoteImageInsertion={noop} onSharedSegmentNoteDraftChange={noop}
-          onQueuePendingNoteImageInsertion={noop} onToggleSidePanePinned={noop} onSaveMarkdownNote={unavailable} /></SegmentBookmarksProvider>
-          : <SegmentBookmarksProvider save={saveBookmark}><ReflowEntryReader {...common} editorScopeKey="fixture-reflow" /></SegmentBookmarksProvider> : null}</ReadingViewSession></ReadingStateRetention>} />
+          jumpRequest={null} reloadKey={0} sharedSegmentNoteDrafts={{}} onApplyEntryTagPaths={noop}
+          onImportMarkdownNoteSegmentAsset={unavailable} onRetryPdfParse={noop} onStartPdfParse={noop}
+          onSharedSegmentNoteDraftChange={noop} onQueuePendingNoteImageInsertion={noop} /></SegmentBookmarksProvider>
+          : <SegmentBookmarksProvider save={saveBookmark}><ReflowEntryReader {...common} editorScopeKey="fixture-reflow"
+            onAddAssistantContext={study ? (_, options) => setMessage(options?.draftQuestion ?? '已选择阅读上下文') : undefined} /></SegmentBookmarksProvider> : null}</ReadingViewSession></ReadingStateRetention>} />
       </div>
     </main>
   </ToastContext.Provider>;

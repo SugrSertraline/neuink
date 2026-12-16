@@ -22,6 +22,7 @@ use crate::{
 };
 use neuink_sync_protocol::{Binding, Mutation};
 use neuink_workspace::{sync_journal::WorkspaceSyncBinding, Workspace};
+#[cfg(test)]
 use observe::observe;
 use std::collections::BTreeMap;
 

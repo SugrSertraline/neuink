@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { SearchInput } from '@/components/ui/search-input';
 import {
   Select,
@@ -336,7 +336,7 @@ export function AnnotationLibraryView({
                       {selectedRecord.annotation.text_selection?.text ? (
                         <div className="mt-3 grid gap-1">
                           <span className="text-xs font-medium text-muted-foreground">选中文字</span>
-                          <div className="rounded-md border-l-2 border-amber-300 bg-amber-50/70 px-3 py-2 text-sm leading-6 text-foreground">
+                          <div className="rounded-md border-l-2 border-warning-border bg-warning-surface px-3 py-2 text-sm leading-6 text-foreground">
                             {selectedRecord.annotation.text_selection.text}
                           </div>
                         </div>

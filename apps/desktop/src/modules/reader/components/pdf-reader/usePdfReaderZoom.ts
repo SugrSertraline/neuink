@@ -17,6 +17,7 @@ type UsePdfReaderZoomOptions = {
   onInteractionStart: () => void;
   viewportWidth: number;
   fitRecord?: boolean;
+  recordSpace?: number;
   pageDisplayMode: 'single' | 'dual';
 };
 
@@ -25,9 +26,23 @@ export function usePdfReaderZoom({
   onInteractionStart,
   viewportWidth,
   fitRecord = false,
+  recordSpace = 0,
   pageDisplayMode,
 }: UsePdfReaderZoomOptions) {
-  const [zoom, setZoom] = useState(() => readStoredPdfZoom(entryId));
+  // Card lanes change the displayed scale, never the canvas or PDF text layer width.
+  const fullWidth = resolvePdfPageWidth({ pageDisplayMode, viewportWidth, zoom: 1 });
+  const fitZoom = fitRecord
+    ? Math.min(1, Math.max(PDF_MIN_ZOOM, Math.max(240, viewportWidth - PDF_RAIL_WIDTH - PDF_VIEWPORT_PADDING - recordSpace) /
+        (fullWidth * (pageDisplayMode === 'dual' ? 2 : 1) + (pageDisplayMode === 'dual' ? PDF_SPREAD_GAP : 0))))
+    : 1;
+  const [view, setView] = useState(() => ({
+    entryId, fitRecord, fitZoom, renderZoom: readStoredPdfZoom(entryId), cardZoom: fitZoom,
+  }));
+  if (view.entryId !== entryId || view.fitRecord !== fitRecord || view.fitZoom !== fitZoom) {
+    setView({ entryId, fitRecord, fitZoom, cardZoom: fitZoom,
+      renderZoom: view.entryId === entryId ? view.renderZoom : readStoredPdfZoom(entryId) });
+  }
+  const zoom = fitRecord ? view.cardZoom : view.renderZoom;
   const [zoomSuppressRegions, setZoomSuppressRegions] = useState(false);
   const suppressTimerRef = useRef<number | null>(null);
   const entryIdRef = useRef(entryId);
@@ -47,11 +62,8 @@ export function usePdfReaderZoom({
   useLayoutEffect(() => {
     entryIdRef.current = entryId;
     cancelWheel();
-    // Opening a record temporarily fits the remaining space. Restore the
-    // paper's independent zoom when the card closes.
-    zoomRef.current = fitRecord ? 1 : readStoredPdfZoom(entryId);
-    setZoom(zoomRef.current);
-  }, [entryId, fitRecord, cancelWheel]);
+    zoomRef.current = zoom;
+  }, [entryId, fitRecord, fitZoom, cancelWheel]);
 
   useEffect(
     () => () => {
@@ -85,7 +97,7 @@ export function usePdfReaderZoom({
     zoomRef.current = nextZoom;
     beginZoomInteraction();
     if (!fitRecord) writeStoredPdfZoom(entryIdRef.current, nextZoom);
-    setZoom(nextZoom);
+    setView(previous => fitRecord ? { ...previous, cardZoom: nextZoom } : { ...previous, renderZoom: nextZoom });
   }, [beginZoomInteraction, fitRecord]);
 
   const updateZoom = useCallback(
@@ -117,8 +129,13 @@ export function usePdfReaderZoom({
   );
 
   return {
+    resetCardZoom: () => {
+      cancelWheel();
+      setView(current => ({ ...current, cardZoom: current.fitZoom }));
+    },
     handleCtrlWheelZoom,
     pageWidth,
+    renderWidth: fullWidth * view.renderZoom,
     updateZoom,
     zoom,
     zoomSuppressRegions,

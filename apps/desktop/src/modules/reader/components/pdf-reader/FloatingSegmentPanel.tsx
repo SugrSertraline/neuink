@@ -1,3 +1,4 @@
+import { trackCard, recordSource } from './recordStack';
 import { FloatingBlockNoteConnector } from './FloatingBlockNoteConnector';
 import { GripVertical, RotateCcw, X } from "lucide-react";
 import {
@@ -13,14 +14,14 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { RECORD_EDGE_GAP as EDGE_GAP } from './readerConstants';
-const SNAP_DISTANCE = 20;
+import { recordGuides, visibleRecordRects, type RecordGuides, type RecordRect as Frame } from './recordAlignment';
+
 const PANEL_LAYOUT_VERSION = 2;
 const DEFAULT_FRAME = { width: 640, height: 680 };
 const MAX_FRAME = { width: 960, height: 900 };
 const MIN_FRAME = { width: 260, height: 220 };
 
 type Bounds = { width: number; height: number };
-type Frame = { left: number; top: number; width: number; height: number };
 type StoredFrame = {
   height: number;
   leftRatio: number;
@@ -29,20 +30,33 @@ type StoredFrame = {
   width: number;
 };
 
+function moveOrigin(stage: HTMLElement, frame: Frame, floating: boolean, stackTop: number | null) {
+  const rect = stage.getBoundingClientRect();
+  const sx = rect.width ? stage.clientWidth / rect.width : 1;
+  const sy = rect.height ? stage.clientHeight / rect.height : 1;
+
+  return { rect, sx, sy, origin: { ...frame, top: floating ? frame.top : stackTop ?? frame.top } };
+}
+
 export function FloatingSegmentPanel({
   children,
+  closing = false,
+  previewOrigin,
   onClose,
   open,
   storageKey,
   sourceSegmentUid,
-  compact = false, compactWidth = 280, preferredSide, onSideChange, onResetSide, layoutVersion,
+  resetVersion = 0, compact = false, compactWidth = 280, preferredSide, onSideChange, onResetSide, layoutVersion,
   label = "片段笔记与批注面板",
 }: {
+  closing?: boolean;
+  previewOrigin?: { x: number; y: number };
   children: ReactNode;
   onClose: () => void;
   open: boolean;
   storageKey: string;
   sourceSegmentUid?: string;
+  resetVersion?: number;
   compact?: boolean;
   compactWidth?: number;
   preferredSide?: 'left' | 'right';
@@ -51,12 +65,51 @@ export function FloatingSegmentPanel({
   layoutVersion?: number;
   label?: string;
 }) {
-  const anchor = useRef<{ uid: string; top: number } | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const frameRef = useRef<Frame | null>(null);
+  const [stackTop, setStackTop] = useState<number | null>(null);
+  const [floating, setFloating] = useState(false);
+  const [guides, setGuides] = useState<RecordGuides | null>(null);
   const interactionCleanupRef = useRef<(() => void) | null>(null);
-  const [bounds, setBounds] = useState<Bounds | null>(null);
+  const previousReset = useRef(resetVersion);
+  useLayoutEffect(() => {
+    if (closing || !open || previousReset.current !== resetVersion) interactionCleanupRef.current?.();
+    if (previousReset.current === resetVersion) return;
+    previousReset.current = resetVersion;
+    anchor.current = null;
+    setFloating(false);
+    panelRef.current?.removeAttribute('data-record-front');
+  }, [resetVersion, closing, open]);
+  const [target, setTarget] = useState<{ top: number; center: number } | null>(null);
+  const followSource = useCallback((top: number, center: number) => {
+    setTarget(last => last && Math.abs(last.top - top) < 0.25 && Math.abs(last.center - center) < 0.25
+      ? last : { top, center });
+  }, []);
+  const anchor = useRef<{ uid: string; top: number } | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // A staged card can cover its own source in a narrow pane. Keep the second click on the PDF.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!previewOrigin || !panel || !open) return;
+    panel.inert = true;
+    const enable = () => {
+      panel.inert = false;
+      window.removeEventListener('pointermove', onMove, true);
+    };
+    const onMove = (event: PointerEvent) => {
+      if (Math.hypot(event.clientX - previewOrigin.x, event.clientY - previewOrigin.y) > 8) enable();
+    };
+    window.addEventListener('pointermove', onMove, true);
+    return enable;
+  }, [previewOrigin, open, Boolean(frame)]);
+  const frameRef = useRef<Frame | null>(null);
+  const [bounds, setBounds] = useState<Bounds | null>(null);
+  // A card may overlap text freely. Share the side only after it clears the center,
+  // keeping pixel coordinates local to this view's paper width and scale.
+  const rememberSide = useCallback((next: Frame) => {
+    if (!compact || !bounds || !onSideChange) return;
+    if (next.left >= bounds.width / 2 && preferredSide !== 'right') onSideChange('right');
+    if (next.left + next.width <= bounds.width / 2 && preferredSide !== 'left') onSideChange('left');
+  }, [bounds, compact, preferredSide, onSideChange]);
 
   const updateFrame = useCallback((next: Frame) => {
     frameRef.current = next;
@@ -84,21 +137,24 @@ export function FloatingSegmentPanel({
   );
 
   useLayoutEffect(() => {
-    const container = panelRef.current?.parentElement;
+    const panel = panelRef.current;
+    const container = panel?.parentElement;
     if (!container) {
       return;
     }
 
     const syncBounds = () => {
+      if (!container.clientWidth || !container.clientHeight) return;
       const nextBounds = {
         height: container.clientHeight,
         width: container.clientWidth,
       };
       setBounds(nextBounds);
       const current = frameRef.current;
+      const width = compactWidth;
       const nextFrame = current
-        ? clampFrame(current, nextBounds)
-        : compact ? clampFrame({ left: preferredSide === 'left' ? EDGE_GAP : nextBounds.width - compactWidth - 12, top: 8, width: compactWidth, height: 460 }, nextBounds) : frameFromStorage(storageKey, nextBounds);
+        ? clampFrame(compact ? { ...current, width } : current, nextBounds, compact ? panel.offsetHeight : undefined)
+        : compact ? clampFrame({ left: preferredSide === 'left' ? EDGE_GAP : nextBounds.width - width - EDGE_GAP, top: 8, width, height: 460 }, nextBounds, 0) : frameFromStorage(storageKey, nextBounds);
       updateFrame(nextFrame);
     };
 
@@ -126,67 +182,98 @@ export function FloatingSegmentPanel({
   );
 
 
+  useLayoutEffect(() => {
+    const element = panelRef.current;
+    const host = element?.parentElement;
+    if (floating || !element || !host || !frame || !sourceSegmentUid || !open) return;
+    return trackCard(host, { element, side: preferredSide ?? 'right', top: target?.top ?? frame.top,
+      center: target?.center, place: setStackTop });
+  }, [floating, frame?.top, preferredSide, sourceSegmentUid, open, target, bounds?.height]);
+
   // The panel lives in document coordinates, so scrolling moves paper and note together.
   useLayoutEffect(() => {
-    if (!compact || !sourceSegmentUid || !open) return;
+    if (floating || !compact || !sourceSegmentUid || !open) return;
     const host = panelRef.current?.parentElement;
     if (!host) return;
     let placed = false;
     const place = () => {
       if (placed) return;
-      const source = Array.from(host.querySelectorAll<HTMLElement>('[data-segment-uid], [data-source-segment-uid]'))
-        .find(el => el.dataset.segmentUid === sourceSegmentUid || el.dataset.sourceSegmentUid === sourceSegmentUid);
+      const source = recordSource(host, sourceSegmentUid);
       if (!source || !frameRef.current) return;
-      const paper = source.closest('[data-pdf-page-index]');
       const origin = host.getBoundingClientRect(), rect = source.getBoundingClientRect();
-      const page = paper?.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!rect.width || !rect.height || !origin.width || !origin.height) return;
+      const top = (rect.top - origin.top) * host.clientHeight / origin.height;
+      let left = preferredSide === 'left' ? EDGE_GAP : host.clientWidth - compactWidth - EDGE_GAP;
+      if (preferredSide) {
+        // Capture final paper coordinates before PdfLayoutAnchor starts its transform.
+        followSource(top, top + rect.height * host.clientHeight / origin.height / 2);
+      } else {
+        const page = source.closest('[data-pdf-page-index]')?.getBoundingClientRect();
+        if (page) {
+          const sx = host.clientWidth / origin.width;
+          left = rect.left + rect.right < page.left + page.right
+            ? (page.left - origin.left) * sx - compactWidth - 12 : (page.right - origin.left) * sx + 12;
+        }
+      }
       placed = true;
-      const previous = anchor.current;
-      const offset = onSideChange && previous?.uid === sourceSegmentUid ? frameRef.current.top - previous.top : 0;
-      anchor.current = { uid: sourceSegmentUid, top: rect.top - origin.top };
-      updateFrame(clampFrame({ ...frameRef.current, width: compactWidth,
-        left: preferredSide === 'left' ? EDGE_GAP : page ? ((!preferredSide && (rect.left + rect.right) / 2 < (page.left + page.right) / 2)
-          ? page.left - origin.left - compactWidth - 12 : page.right - origin.left + 12) : host.clientWidth - compactWidth - 12,
-        top: rect.top - origin.top + offset }, { width: host.clientWidth, height: host.clientHeight }));
+      anchor.current = { uid: sourceSegmentUid, top };
+      updateFrame(clampFrame({ ...frameRef.current, width: compactWidth, left, top },
+        { width: host.clientWidth, height: host.clientHeight }, panelRef.current?.offsetHeight));
     };
     place();
-    if (placed) return;
-    const observer = new MutationObserver(place);
-    observer.observe(host, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [compact, compactWidth, sourceSegmentUid, open, updateFrame, preferredSide, layoutVersion, onSideChange]);
+    // The shared connector observer handles late mounting and resize for docked cards.
+    if (preferredSide) return;
+    const observer = placed ? null : new MutationObserver(place);
+    observer?.observe(host, { childList: true, subtree: true });
+    const settle = () => {
+      placed = false;
+      place();
+    };
+    host.addEventListener('record-layout-end', settle);
+    return () => { observer?.disconnect(); host.removeEventListener('record-layout-end', settle); };
+  }, [floating, compact, compactWidth, sourceSegmentUid, open, updateFrame, preferredSide, layoutVersion, resetVersion, followSource]);
 
   const resetFrame = useCallback(() => {
     if (!bounds) {
       return;
     }
+    setFloating(false);
     onResetSide?.();
-    const next = compact ? clampFrame({ width: compactWidth, height: 460, left: preferredSide === 'left' ? EDGE_GAP : bounds.width - compactWidth - 12, top: anchor.current?.top ?? frameRef.current?.top ?? 8 }, bounds) : defaultFrame(bounds);
+    const next = compact ? clampFrame({ width: compactWidth, height: 460, left: preferredSide === 'left' ? EDGE_GAP : bounds.width - compactWidth - EDGE_GAP, top: anchor.current?.top ?? frameRef.current?.top ?? 8 }, bounds, panelRef.current?.offsetHeight ?? 0) : defaultFrame(bounds);
+    if (floating) anchor.current = null;
     if (!compact && preferredSide === 'left') next.left = EDGE_GAP;
     updateFrame(next);
-    persistFrame(next);
-  }, [bounds, compact, compactWidth, preferredSide, persistFrame, updateFrame, onResetSide]);
+    if (!compact) persistFrame(next);
+  }, [bounds, compact, compactWidth, preferredSide, persistFrame, updateFrame, onResetSide, floating]);
 
   const startMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
-      if (event.button !== 0 || !bounds || !frameRef.current) {
+      const panel = panelRef.current;
+      const host = panel?.parentElement;
+      if (event.button !== 0 || !bounds || !frameRef.current || !panel || !host || closing || !open) {
         return;
       }
 
       event.preventDefault();
       interactionCleanupRef.current?.();
-      const origin = frameRef.current;
+      const initial = frameRef.current;
+      const { rect, sx, sy, origin } = moveOrigin(host, initial, floating, stackTop);
+      const peers = Array.from(host.querySelectorAll<HTMLElement>(':scope > .app-floating-segment-panel'))
+        .filter(other => other !== panel);
+      const viewport = host.closest('[data-reader-scroll]') ?? host;
+      let targets: Frame[] | null = null;
+      const invalidate = () => { targets = null; };
+      const sizes = new ResizeObserver(invalidate);
+      let alignment: RecordGuides = {};
       const startX = event.clientX;
       const startY = event.clientY;
       const pointerId = event.pointerId;
       const handle = event.currentTarget;
-      const host = panelRef.current?.parentElement;
-      const midpoint = (host?.getBoundingClientRect().left ?? 0) + bounds.width / 2;
-      let side = preferredSide;
       const previousCursor = document.body.style.cursor;
       const previousUserSelect = document.body.style.userSelect;
       let active = false;
+      let frameId: number | null = null;
+      let pending: PointerEvent | null = null;
       const handleMove = (pointerEvent: PointerEvent) => {
         if (pointerEvent.pointerId !== pointerId) {
           return;
@@ -196,31 +283,44 @@ export function FloatingSegmentPanel({
             return;
           }
           active = true;
+          if (!floating) {
+            updateFrame(origin);
+            setFloating(true);
+          }
+          peers.forEach(peer => sizes.observe(peer));
+          viewport.addEventListener('scroll', invalidate, true);
+          host.addEventListener('animationend', invalidate);
           document.body.classList.add("is-segment-panel-interacting");
           document.body.style.cursor = "move";
           document.body.style.userSelect = "none";
         }
         pointerEvent.preventDefault();
-        if (onSideChange) {
-          const nextSide = pointerEvent.clientX < midpoint ? 'left' : 'right';
-          if (nextSide !== side) {
-            side = nextSide;
-            onSideChange(side);
-          }
-        }
-        updateFrame(
-          clampFrame(
-            {
-              ...origin,
-              left: onSideChange ? (side === 'left' ? EDGE_GAP : bounds.width - origin.width - EDGE_GAP)
-                : origin.left + pointerEvent.clientX - startX,
-              top: origin.top + pointerEvent.clientY - startY,
-            },
-            bounds,
-          ),
-        );
+        pending = pointerEvent;
+        if (frameId === null) frameId = requestAnimationFrame(flushMove);
+      };
+      const flushMove = () => {
+        frameId = null;
+        const pointerEvent = pending;
+        pending = null;
+        if (!pointerEvent) return;
+        const stage = host.getBoundingClientRect();
+        const height = panel.getBoundingClientRect().height * sy || panel.offsetHeight || origin.height;
+        const next = clampFrame({
+          ...origin,
+          left: origin.left + (pointerEvent.clientX - startX + rect.left - stage.left) * sx,
+          top: origin.top + (pointerEvent.clientY - startY + rect.top - stage.top) * sy,
+        }, bounds, height);
+        targets ??= visibleRecordRects(peers, stage, viewport === host ? stage : viewport.getBoundingClientRect(), sx, sy);
+        alignment = recordGuides({ ...next, height }, targets, bounds, sx, sy);
+        setGuides(alignment);
+        updateFrame(next);
       };
       const cleanup = () => {
+        sizes.disconnect();
+        viewport.removeEventListener('scroll', invalidate, true);
+        host.removeEventListener('animationend', invalidate);
+        if (frameId !== null) cancelAnimationFrame(frameId);
+        frameId = null;
         window.removeEventListener("pointermove", handleMove);
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerCancel);
@@ -243,14 +343,21 @@ export function FloatingSegmentPanel({
         }
         interactionCleanupRef.current = null;
         cleanup();
-        if (!active || !commit) {
-          if (onSideChange && preferredSide) onSideChange(preferredSide);
-          updateFrame(origin);
+        if (!active) return;
+        if (!commit) {
+          setGuides(null);
+          setFloating(floating);
+          updateFrame(initial);
           return;
         }
-        const next = onSideChange ? frameRef.current ?? origin : snapFrame(frameRef.current ?? origin, bounds);
+        // Pointer-up can precede the next paint. Keep the final sample on commit only.
+        if (pending) flushMove();
+        const current = frameRef.current ?? origin;
+        const next = { ...current, left: alignment.x?.offset ?? current.left, top: alignment.y?.offset ?? current.top };
+        setGuides(null);
         updateFrame(next);
-        persistFrame(next);
+        rememberSide(next);
+        if (!compact) persistFrame(next);
       };
       const handlePointerUp = (pointerEvent: PointerEvent) => finish(true, pointerEvent.pointerId);
       const handlePointerCancel = (pointerEvent: PointerEvent) => finish(false, pointerEvent.pointerId);
@@ -268,12 +375,9 @@ export function FloatingSegmentPanel({
       window.addEventListener("pointercancel", handlePointerCancel);
       window.addEventListener("keydown", handleKeyDown);
       window.addEventListener("blur", handleWindowBlur);
-      interactionCleanupRef.current = () => {
-        cleanup();
-        updateFrame(origin);
-      };
+      interactionCleanupRef.current = () => finish(false);
     },
-    [bounds, persistFrame, updateFrame, onSideChange, preferredSide],
+    [bounds, persistFrame, updateFrame, compact, floating, stackTop, closing, open, rememberSide],
   );
 
   const startResize = useCallback(
@@ -390,12 +494,32 @@ export function FloatingSegmentPanel({
     return <div aria-hidden="true" className="app-floating-segment-panel is-initializing" ref={panelRef} />;
   }
 
+  // Let the browser dock against the live edge. ResizeObserver's previous width
+  // can place a right card over its source for one frame during a wheel zoom.
+  const docked = !floating && onSideChange && bounds;
+  const horizontal = docked ? { [preferredSide ?? 'left']: EDGE_GAP } : { left: frame.left };
   return (
     <>
     <div
-      aria-hidden={!open}
+      aria-hidden={!open || closing}
+      onPointerDownCapture={event => {
+        const card = event.currentTarget;
+        const host = card.parentElement;
+        if (!compact || !host) return;
+        host.querySelector('[data-record-front]')?.removeAttribute('data-record-front');
+        card.dataset.recordFront = '';
+      }}
+      data-record-side={preferredSide ?? 'right'}
+      data-record-floating={floating || undefined}
+      data-record-moving={guides ? '' : undefined}
+      onPointerDown={event => {
+        const target = event.target;
+        if (!(target instanceof Element) || !target.closest('[data-record-drag]') || target.closest('button, a, input, textarea, [contenteditable]')) return;
+        startMove(event);
+      }}
+      data-record-closing={closing || undefined}
       data-block-note-compact={compact || undefined}
-      data-record-actions-below={frame.top < 34 || undefined}
+      data-record-actions-below={(floating ? frame.top : stackTop ?? frame.top) < (frame.width < 215 ? 58 : 34) || undefined}
       aria-label={label}
       className={cn("app-floating-segment-panel", !open && "is-hidden")}
       ref={panelRef}
@@ -408,30 +532,32 @@ export function FloatingSegmentPanel({
       style={{
         height: frame.height,
         maxHeight: frame.height,
-        left: onSideChange && bounds
-          ? (preferredSide === 'right' ? bounds.width - frame.width - EDGE_GAP : EDGE_GAP)
-          : frame.left,
-        top: frame.top,
+        ...horizontal,
+        top: floating ? frame.top : stackTop ?? frame.top,
         width: frame.width,
       }}
     >
       <div className="app-floating-segment-panel-controls" onPointerDown={startMove}
         tabIndex={0} aria-label="移动笔记面板，方向键调整位置"
         onKeyDown={event => {
-          if (event.target !== event.currentTarget || !bounds || !frameRef.current) return;
+          if (event.target !== event.currentTarget || !bounds || !frameRef.current || interactionCleanupRef.current) return;
           const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
           if (!delta) return;
           event.preventDefault(); event.stopPropagation();
-          if (onSideChange && delta[0]) {
-            onSideChange(delta[0] < 0 ? 'left' : 'right');
-            return;
-          }
+          const panel = panelRef.current;
+          const stage = panel?.parentElement;
+          if (!panel || !stage) return;
+
           const step = event.shiftKey ? 20 : 4;
-          const next = clampFrame({ ...frameRef.current, left: frameRef.current.left + delta[0] * step,
-            top: frameRef.current.top + delta[1] * step }, bounds);
-          updateFrame(next); persistFrame(next);
+          const { origin: start } = moveOrigin(stage, frameRef.current, floating, stackTop);
+          const next = clampFrame({ ...start, left: start.left + delta[0] * step, top: start.top + delta[1] * step },
+            bounds, panel.offsetHeight);
+          setFloating(true);
+          rememberSide(next);
+          if (!compact) persistFrame(next);
+          updateFrame(next);
         }}>
-        {onSideChange && <GripVertical aria-hidden="true" size={14} className="record-grip text-muted-foreground" />}
+        <GripVertical aria-hidden="true" size={14} className="record-grip text-muted-foreground" />
         <Button
           className="app-floating-segment-panel-reset"
           size="icon-xs"
@@ -478,8 +604,12 @@ export function FloatingSegmentPanel({
       </span>
       </>}
     </div>
+    {guides?.x && <span aria-hidden="true" data-record-guide="x"
+      style={{ left: guides.x.position, top: guides.x.start, height: guides.x.length }} />}
+    {guides?.y && <span aria-hidden="true" data-record-guide="y"
+      style={{ left: guides.y.start, top: guides.y.position, width: guides.y.length }} />}
     {/* The connector measures the preceding card ref in its first layout effect. */}
-    <FloatingBlockNoteConnector panelRef={panelRef} segmentUid={sourceSegmentUid} open={open} layoutKey={`${preferredSide}:${bounds?.width}:${frame.left}:${frame.top}:${frame.width}:${frame.height}`} />
+    <FloatingBlockNoteConnector onAnchor={compact && preferredSide && !floating ? followSource : undefined} panelRef={panelRef} segmentUid={sourceSegmentUid} open={open} closing={closing} layoutKey={`${layoutVersion}:${resetVersion}:${stackTop}:${preferredSide}:${bounds?.width}:${frame.left}:${frame.top}:${frame.width}:${frame.height}`} />
     </>
   );
 }
@@ -507,15 +637,16 @@ function resizeFrameFromBottomRight(
   };
 }
 
-function clampFrame(frame: Frame, bounds: Bounds): Frame {
+function clampFrame(frame: Frame, bounds: Bounds, renderedHeight?: number): Frame {
   const maxWidth = Math.max(1, Math.min(MAX_FRAME.width, bounds.width - EDGE_GAP * 2));
   const maxHeight = Math.max(1, Math.min(MAX_FRAME.height, bounds.height - EDGE_GAP * 2));
-  const width = clamp(frame.width, Math.min(MIN_FRAME.width, maxWidth), maxWidth);
+  // Compact cards take their width from the reader.
+  const width = clamp(frame.width, renderedHeight === undefined ? Math.min(MIN_FRAME.width, maxWidth) : 1, maxWidth);
   const height = clamp(frame.height, Math.min(MIN_FRAME.height, maxHeight), maxHeight);
   return {
     height,
     left: clamp(frame.left, EDGE_GAP, Math.max(EDGE_GAP, bounds.width - width - EDGE_GAP)),
-    top: clamp(frame.top, EDGE_GAP, Math.max(EDGE_GAP, bounds.height - height - EDGE_GAP)),
+    top: clamp(frame.top, EDGE_GAP, Math.max(EDGE_GAP, bounds.height - (renderedHeight || height) - EDGE_GAP)),
     width,
   };
 }
@@ -591,17 +722,6 @@ function frameFromStorage(storageKey: string, bounds: Bounds): Frame {
   } catch {
     return defaultFrame(bounds);
   }
-}
-
-function snapFrame(frame: Frame, bounds: Bounds): Frame {
-  const next = clampFrame(frame, bounds);
-  const right = bounds.width - next.width - EDGE_GAP;
-  const bottom = bounds.height - next.height - EDGE_GAP;
-  return {
-    ...next,
-    left: Math.abs(next.left - EDGE_GAP) <= SNAP_DISTANCE ? EDGE_GAP : Math.abs(next.left - right) <= SNAP_DISTANCE ? right : next.left,
-    top: Math.abs(next.top - EDGE_GAP) <= SNAP_DISTANCE ? EDGE_GAP : Math.abs(next.top - bottom) <= SNAP_DISTANCE ? bottom : next.top,
-  };
 }
 
 function clamp(value: number, min: number, max: number) {

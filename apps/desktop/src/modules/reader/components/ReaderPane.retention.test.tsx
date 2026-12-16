@@ -21,7 +21,7 @@ it('delivers source navigation to exactly one retained reader copy', async () =>
   const reflow = { kind: 'reflow' as const, entryId: 'e' };
   const layout: WorkspaceSurfaceLayout = { focusedPane: 'right', left: original, leftTabs: [original, reflow], right: copy, rightTabs: [copy] };
   const props = { entries: [{ id: 'e', title: '论文', contents: [] }], tags: [], trashItems: [], workspaceRoot: null,
-    markdownNoteRefreshById: {}, pdfJumpByEntryId: {}, pdfReaderReloadByEntryId: {}, sidePane: { target: null },
+    markdownNoteRefreshById: {}, pdfJumpByEntryId: {}, pdfReaderReloadByEntryId: {},
     onFocusSurface: vi.fn(), onOpenSurface: vi.fn(), readerPreferences: readStoredReaderPreferences() } as unknown as ComponentProps<typeof ReaderPane>;
   const ui = render(<ReaderPane {...props} surfaceLayout={layout} />);
   await ui.findAllByTestId('reader');
@@ -37,7 +37,7 @@ it('delivers source navigation to exactly one retained reader copy', async () =>
 it('never recreates the reader when a paired note binding arrives, changes or disappears', async () => {
   let layout: WorkspaceSurfaceLayout = { focusedPane: 'left', left: { kind: 'pdf', entryId: 'e' }, leftTabs: [{ kind: 'pdf', entryId: 'e' }], right: null, rightTabs: [] };
   const props = { entries: [{ id: 'e', title: '论文', contents: [] }], tags: [], trashItems: [], workspaceRoot: null,
-    markdownNoteRefreshById: {}, pdfJumpByEntryId: {}, pdfReaderReloadByEntryId: {}, sidePane: { target: null },
+    markdownNoteRefreshById: {}, pdfJumpByEntryId: {}, pdfReaderReloadByEntryId: {},
     onFocusSurface: vi.fn(), onOpenSurface: vi.fn(), readerPreferences: readStoredReaderPreferences() } as unknown as ComponentProps<typeof ReaderPane>;
   const ui = render(<ReaderPane {...props} surfaceLayout={layout} />);
   const original = await ui.findByTestId('reader'); original.scrollTop = 2500;

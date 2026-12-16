@@ -17,14 +17,18 @@ export function planEmptyTrash(items: TrashItem[], archives: TagArchive[], notes
 }
 
 export type TrashPurgeTask = { label: string; run: () => Promise<void> | void };
-export async function runTrashPurge(tasks: TrashPurgeTask[], isCurrent: () => boolean, progress: (done: number) => void) {
+export async function runTrashPurge<T extends TrashPurgeTask>(tasks: T[], isCurrent: () => boolean, progress: (done: number) => void) {
   const failures: string[] = [];
+  const failed: T[] = [];
   let succeeded = 0;
   for (const [index, task] of tasks.entries()) {
     if (!isCurrent()) break;
     try { await task.run(); succeeded += 1; }
-    catch (error) { failures.push(`${task.label}：${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) {
+      failed.push(task);
+      failures.push(`${task.label}：${error instanceof Error ? error.message : String(error)}`);
+    }
     if (isCurrent()) progress(index + 1);
   }
-  return { succeeded, failures };
+  return { succeeded, failures, failed };
 }

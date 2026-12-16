@@ -1,4 +1,5 @@
-import { recommendedRelations, relationWarning } from './relationRules';
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
+import { recommendedRelations } from './relationRules';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
 import { branchRules } from './ideationBranches';
 import { compactCardLabels } from './cardPresentation';
@@ -50,7 +51,7 @@ export function IdeationInspector({ root, node, card, link, nodes, onClose, onRe
         <section className="space-y-2 border-t pt-3"><h3 className="font-medium">类型连接建议</h3><p>可从这些类型展开到此卡片：{preceding.join('、') || '无固定前置类型'}</p><h4 className="font-medium">下一步可接</h4>{branchRules[original.kind].map(rule => <p key={rule.id}><span className="font-medium">{rule.title}：</span>{rule.kinds.map(kind => compactCardLabels[kind]).join('、')}</p>)}<p className="text-muted-foreground">这是类型建议；箭头方向由关系含义决定，手动连线不代表已验证关系。</p></section>
         <section className="space-y-2 border-t pt-3"><h3 className="font-medium">来源与依据</h3>
           {original.entry_id !== userEntryId && original.entry_id !== presetEntryId ? <Button size="sm" variant="outline" onClick={() => onOpenEntry(original.entry_id)}>打开来源论文</Button> : <p className="text-muted-foreground">{original.entry_id === userEntryId ? '用户自行添加' : '通用启发模式，不是论文结论'}</p>}
-          {(node?.title != null || node?.body != null) && <details><summary className="cursor-pointer text-muted-foreground">查看来源卡片原始内容</summary><p className="mt-2 font-medium">{original.title}</p><p className="mt-1 whitespace-pre-wrap text-muted-foreground">{original.body}</p></details>}
+          {(node?.title != null || node?.body != null) && <ContentPreviewDialog label="查看来源卡片原始内容" title="来源卡片"><p className="mt-2 font-medium">{original.title}</p><p className="mt-1 whitespace-pre-wrap text-muted-foreground">{original.body}</p></ContentPreviewDialog>}
           {(original.pattern_ids?.length ?? 0) > 0 && <p className="text-muted-foreground">参考模式：{original.pattern_ids?.map(id => researchPatterns.find(p => p.id === id)?.title ?? id).join('、')}（适用性需核对）</p>}
           {original.sources?.map((source, index) => <SourceEvidence key={`${source.segment_uid}-${index}`} root={root} entryId={original.entry_id} source={source} onOpen={onOpenSource} />)}
           {original.origin === 'ai_draft' && <Button size="sm" variant="outline" onClick={() => context.update(state => ({ ...state, cards: state.cards.map(c => c.id === original.id ? { ...c, origin: 'ai_reviewed' } : c) }))}>已核对来源卡片</Button>}

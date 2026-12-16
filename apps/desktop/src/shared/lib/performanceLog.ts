@@ -47,6 +47,22 @@ export function installPerformanceLog() {
       for (const task of list.getEntries()) metric('ui.longtask', task.duration);
     }) : null;
   observer?.observe({ type: 'longtask', buffered: true });
+  // Log only timings, never source URLs, document text or event targets.
+  const frames = typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')
+    ? new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) {
+        const frame = entry as PerformanceEntry & {
+          styleAndLayoutStart: number;
+          scripts: Array<{ duration: number; forcedStyleAndLayoutDuration: number }>;
+        };
+        const layout = frame.styleAndLayoutStart ? frame.startTime + frame.duration - frame.styleAndLayoutStart : 0;
+        const scripts = frame.scripts ?? [];
+        metric('frame.script', scripts.reduce((sum, script) => sum + script.duration, 0), scripts.length);
+        metric('frame.layout', Math.max(0, layout),
+          Math.round(scripts.reduce((sum, script) => sum + (script.forcedStyleAndLayoutDuration || 0), 0)));
+      }
+    }) : null;
+  frames?.observe({ type: 'long-animation-frame' });
   const writer = window.setInterval(flush, 1500);
   const memory = window.setInterval(() => {
     const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
@@ -63,6 +79,7 @@ export function installPerformanceLog() {
   window.addEventListener('pagehide', flush);
   import.meta.hot?.dispose(() => {
     observer?.disconnect();
+    frames?.disconnect();
     window.clearInterval(writer);
     window.clearInterval(memory);
     window.removeEventListener('error', onError);

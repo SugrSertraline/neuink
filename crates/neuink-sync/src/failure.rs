@@ -47,9 +47,19 @@ impl SyncFailure {
             (409, Some("snapshot_changed" | "cleanup_preview_changed")) => "云端内容已变化，请重新读取预览",
             (409, Some("operation_reused")) => "同步操作标识被重复使用，已保留待同步记录",
             (409, Some("offset_mismatch")) => "上传偏移已改变，请查询进度后继续",
-            (409, _) => "内容版本冲突，需要重新核对",
+            (409, Some("revision_conflict")) => "内容版本冲突，需要重新核对",
+            (409, Some("restore_required")) => "云端内容已删除，请先确认是否恢复该内容",
+            (409, Some("parse_task_not_cancelable")) => "解析任务已离开等待队列，无法取消，请刷新解析进度",
+            (409, Some("parse_result_not_ready")) => "解析结果尚未就绪，请稍后再试",
+            (409, Some("request_id_reused")) => "解析任务编号已用于其他文件，请检查队列后重新提交",
+            (409, Some("profile_changed")) => "账号资料已更新，请刷新后再编辑",
+            (409, Some("password_changed")) => "密码已更改，请重新登录",
+            (409, _) => "服务器当前状态不允许此操作，请刷新后重试",
+            (408, _) => "服务器请求超时，本地资料已保留",
+            (425, _) => "服务器暂时无法处理该请求，请稍后重试",
             (401, _) => "登录已失效或账号密码不正确",
             (403, _) => "当前账号没有权限",
+            (404, Some("parse_task_missing")) => "解析任务已过期或不存在，请刷新队列",
             (404, _) => "资料或接口不存在",
             (429, _) => "请求过于频繁，请稍后重试",
             (507, _) => "服务器存储空间或账号配额不足",
@@ -86,6 +96,36 @@ mod tests {
         assert!(!SyncFailure::http(500, br#"{"error":"revision_conflict"}"#).is_revision_conflict());
         assert!(!SyncFailure::http(409, b"not JSON").is_revision_conflict());
     }
+    #[test]
+    fn only_version_errors_prompt_a_content_review() {
+        for code in [
+            "parse_task_not_cancelable",
+            "request_id_reused",
+            "parse_result_not_ready",
+            "profile_changed",
+            "password_changed",
+            "unknown_error",
+        ] {
+            let error = SyncFailure::http(409, format!(r#"{{"error":"{code}"}}"#).as_bytes());
+            assert!(!error.message.contains("版本冲突"), "{code}");
+            assert!(!error.message.contains("重新核对"), "{code}");
+        }
+        let conflict = SyncFailure::http(409, br#"{"error":"revision_conflict"}"#);
+        assert!(conflict.message.contains("版本冲突"));
+    }
+
+    #[test]
+    fn temporary_timeouts_allow_retry_but_permanent_errors_still_win() {
+        for status in [408, 425, 429, 503] {
+            let client = crate::SyncClient::new("http://127.0.0.1:1").unwrap();
+            client.http_failure(status);
+            assert!(client.retryable_failure(), "HTTP {status}");
+            client.http_failure(403);
+            client.network_failure();
+            assert!(!client.retryable_failure());
+        }
+    }
+
     #[test]
     fn server_content_is_not_echoed_in_user_messages() {
         let error = SyncFailure::http(500, br#"{"error":"private document contents"}"#);

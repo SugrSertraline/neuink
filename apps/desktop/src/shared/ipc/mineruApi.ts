@@ -8,6 +8,10 @@ export type MineruSnapshot = { snapshot_id: string; source_directory: string; it
 export type MineruImportResult = { status: 'imported' | 'skipped'; entry_id: string; title: string };
 
 export const getMineruSettings = () => invoke<MineruSettings>('mineru', { request: { action: 'settings' } });
+export const officialMineruConfigured = () => invoke<boolean>('mineru', { request: { action: 'official_configured' } });
+export const verifyOfficialMineru = (token: string) => invoke<{ pages: number; segments: number }>('mineru',
+  { request: { action: 'verify_official', token } });
+export const forgetOfficialMineru = () => invoke<boolean>('mineru', { request: { action: 'forget_official' } });
 export const setMineruEnabled = (enabled: boolean) => invoke<MineruSettings>('mineru', { request: { action: 'set_enabled', enabled } });
 export const saveMineruSettings = (settings: MineruSettings) => invoke<MineruSettings>('mineru', { request: { action: 'save_settings', ...settings } });
 export const discoverMineru = (searchId: string) => invoke<MineruCandidate[]>('mineru', { request: { action: 'discover', search_id: searchId } });

@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useEffect, useState } from 'react';
 import {
   downloadVisualWeights,
@@ -6,7 +7,6 @@ import {
   getVisualServiceStatus,
   installVisualRuntime,
   listRecommendedVisualModels,
-  prepareVisualSearchIndex,
   resetHdSoftorTracker,
   saveVisualEmbeddingSettings,
   startVisualService,
@@ -21,6 +21,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
+import { buildSearchIndexes, indexModelChanged, useIndexJob } from '@/modules/search/indexJobs';
 import { SettingsGroup, SettingRow, SettingSelect } from './SettingsPrimitives';
 
 const PROVIDER_OPTIONS: ReadonlyArray<{ value: VisualEmbeddingProviderKind; label: string }> = [
@@ -73,6 +75,8 @@ function applyChoice(fusion: VisualFusionSettings, choice: FusionChoice): Visual
  * Weights, timeout, gate and startup stay hidden.
  */
 export function VisualSettingsSection({ active, root }: { active: boolean; root: string }) {
+  const indexJob = useIndexJob(root);
+  const settingUp = indexJob.active === 'visual' && !!indexJob.preparing;
   const [saved, setSaved] = useState<VisualEmbeddingSettingsState | null>(null);
   const [provider, setProvider] = useState<VisualEmbeddingProviderKind>('qwen_local');
   const [fusionChoice, setFusionChoice] = useState<FusionChoice>('hd_softor_safe');
@@ -81,6 +85,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   const [visualModels, setVisualModels] = useState<RecommendedVisualModel[]>([]);
   const [runtimes, setRuntimes] = useState<Record<string, VisualRuntimeState | null>>({});
   const [serviceStatus, setServiceStatus] = useState<VisualServiceStatus | null>(null);
+  const [manualModel, setManualModel] = useState<string | null>(null);
   const [reuseDirs, setReuseDirs] = useState<Record<string, string>>({});
   const [installing, setInstalling] = useState<string | null>(null);
   const [startingService, setStartingService] = useState(false);
@@ -89,6 +94,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   const [preparing, setPreparing] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const announce = useActionNotice(setNotice);
   const [prepared, setPrepared] = useState<string | null>(null);
 
   const loadAll = async () => {
@@ -111,7 +117,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   };
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || settingUp) return;
     let cancelled = false;
     void loadAll().catch(() => {
       if (!cancelled) setError('未能读取视觉编码设置。');
@@ -119,7 +125,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, settingUp]);
 
   const persist = async () => {
     if (!saved) return;
@@ -137,11 +143,12 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         ...(apiKey ? { api_key: apiKey } : {})
       });
       setSaved(result);
+      indexModelChanged(root, 'visual');
       setProvider(result.provider === 'qwen_api' ? 'qwen_api' : 'qwen_local');
       setFusionChoice(choiceFrom(result.fusion));
       setEndpoint(result.endpoint ?? '');
       setApiKey('');
-      setNotice('视觉编码服务设置已保存。');
+      announce('视觉编码服务设置已保存。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause) || '未能保存视觉编码设置。');
     } finally {
@@ -156,7 +163,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
     setNotice(null);
     try {
       await resetHdSoftorTracker(root);
-      setNotice('已重置自适应历史。');
+      announce('已重置自适应历史。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause) || '未能重置自适应历史。');
     } finally {
@@ -169,7 +176,10 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
     setError(null);
     setPrepared(null);
     try {
-      const result = await prepareVisualSearchIndex(root);
+      const job = await buildSearchIndexes(root, { text: false, visual: true });
+      if (!job) return;
+      if (!job.visual) throw new Error(job.errors.visual);
+      const result = job.visual;
       setPrepared(
         result.document_count === 0
           ? '当前资料库还没有可编码的图片或页面，未生成索引。'
@@ -190,11 +200,9 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
       const reuse = reuseDirs[id]?.trim();
       const state = await installVisualRuntime(id, reuse ? reuse : null);
       setRuntimes((prev) => ({ ...prev, [id]: state }));
-      setNotice(
-        state.dependencies_installed && state.model_present
-          ? `视觉服务已就绪：${state.model_dir}。点击“启动服务”即可。`
-          : `依赖已安装，但权重缺失${state.model_error ? `：${state.model_error}` : ''}。`
-      );
+      if (state.dependencies_installed && state.model_present) {
+        announce('视觉服务已就绪，点击“启动服务”即可。');
+      } else setNotice(`依赖已安装，但权重缺失${state.model_error ? `：${state.model_error}` : ''}。`);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(
@@ -215,7 +223,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
       const reuse = reuseDirs[id]?.trim();
       const state = await downloadVisualWeights(id, reuse ? reuse : null);
       setRuntimes((prev) => ({ ...prev, [id]: state }));
-      setNotice(`权重已下载：${state.model_dir}。点击“启动服务”即可。`);
+      announce('视觉模型权重已下载，点击“启动服务”即可。');
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setError(`权重下载失败：${message}`);
@@ -234,9 +242,9 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
       const pid = await startVisualService(id);
       const status = await getVisualServiceStatus().catch(() => null);
       if (status) setServiceStatus(status);
-      setNotice(
+      announce(
         status?.running
-          ? `视觉服务运行中${status.dimensions ? `（${status.dimensions} 维）` : ''}，地址 ${endpoint || 'http://127.0.0.1:8765'}。`
+          ? `视觉服务运行中${status.dimensions ? `（${status.dimensions} 维）` : ''}。`
           : pid === 0
             ? '视觉服务已在运行。'
             : `视觉服务已启动（进程 ${pid}）。`
@@ -251,17 +259,13 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   const isApi = provider === 'qwen_api';
 
   return (
-    <SettingsGroup
-      id="tools-visual"
-      title="视觉编码服务"
-      description="将 PDF 页面与图表编码到视觉空间用于图文召回；模型未启动或未建索引时自动降级纯文本检索。"
-    >
+    <SettingsGroup id="tools-visual">
       {error && <p role="alert" className="mt-2 text-xs leading-5 text-destructive">{error}</p>}
       <SettingSelect
         id="tools-visual-provider"
         label="编码方式"
         description="选择本机 Qwen 视觉服务，或兼容的远程 HTTPS 接口。"
-        disabled={!saved || busy}
+        disabled={!saved || busy || indexJob.active === 'visual'}
         value={provider}
         options={PROVIDER_OPTIONS}
         onValueChange={(value) => setProvider(value as VisualEmbeddingProviderKind)}
@@ -270,7 +274,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         id="tools-visual-fusion"
         label="融合策略"
         description="按资料库里未标注的检索历史调整文本与视觉通道的权重。"
-        disabled={!saved || busy}
+        disabled={!saved || busy || indexJob.active === 'visual'}
         value={fusionChoice}
         options={FUSION_OPTIONS}
         onValueChange={(value) => setFusionChoice(value as FusionChoice)}
@@ -283,7 +287,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         <Input
           aria-label="视觉服务地址"
           className="w-full min-w-0 font-mono text-xs"
-          disabled={!saved || busy}
+          disabled={!saved || busy || indexJob.active === 'visual'}
           value={endpoint}
           onChange={(event) => setEndpoint(event.target.value)}
         />
@@ -292,14 +296,16 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         <SettingRow
           id="tools-visual-key"
           label="访问密钥"
-          description="只写字段：不填则保留已保存的密钥。"
+          description="留空沿用已保存的密钥。"
         >
-          <Input
+          <ServiceKeyInput
             aria-label="视觉服务密钥"
-            type="password"
+            serviceName="视觉服务"
+            stored={saved?.has_api_key && endpoint.trim() === (saved.endpoint ?? '').trim()
+              ? { service: 'visual', endpoint } : undefined}
             className="w-full min-w-0 font-mono text-xs"
-            disabled={!saved || busy}
-            placeholder={saved?.has_api_key ? '已保存（留空不修改）' : '尚未设置'}
+            disabled={!saved || busy || indexJob.active === 'visual'}
+            placeholder="输入 API 密钥"
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
           />
@@ -307,11 +313,11 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={!saved || busy} onClick={() => void persist()}>
+        <Button size="sm" disabled={!saved || busy || indexJob.active === 'visual'} onClick={() => void persist()}>
           保存视觉设置
         </Button>
-        <Button size="sm" variant="outline" disabled={preparing || !root} onClick={() => void prepare()}>
-          {preparing ? '正在编码…' : '准备视觉索引'}
+        <Button size="sm" variant="outline" disabled={preparing || !root || !!indexJob.active || !!installing || busy || startingService} onClick={() => void prepare()}>
+          {settingUp ? '正在安装图像模型…' : preparing || indexJob.active === 'visual' ? '正在编码…' : '准备视觉索引'}
         </Button>
         <Button
           size="sm"
@@ -392,7 +398,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
                         <Button
                           size="sm"
                           variant={isDefaultRunning ? 'outline' : 'default'}
-                          disabled={startingService || isDefaultRunning}
+                          disabled={startingService || isDefaultRunning || indexJob.active === 'visual'}
                           onClick={() => void startService(model.id)}
                         >
                           {startingService ? '启动中…' : isDefaultRunning ? '服务运行中' : '启动服务'}
@@ -401,7 +407,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={installing !== null}
+                          disabled={installing !== null || indexJob.active === 'visual'}
                           onClick={() => void downloadWeights(model.id)}
                         >
                           {installing === model.id ? '下载中…' : '下载权重'}
@@ -410,7 +416,7 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={installing !== null}
+                          disabled={installing !== null || indexJob.active === 'visual'}
                           onClick={() => void installRuntime(model.id)}
                         >
                           {installing === model.id ? '安装中…' : '一键安装'}
@@ -422,13 +428,14 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
                   {needsWeightsOnly && runtime?.model_error && (
                     <p className="mt-1 text-destructive">{runtime.model_error}</p>
                   )}
-                  <details className="mt-1.5 text-muted-foreground">
-                    <summary className="cursor-pointer select-none hover:text-foreground">
-                      复用本地权重 / 手动步骤
-                    </summary>
-                    <div className="mt-2 space-y-2 rounded bg-muted/40 p-2.5">
+                  <section className="mt-1.5 text-muted-foreground">
+                    <Button size="xs" variant="ghost" aria-expanded={manualModel === model.id}
+                      onClick={() => setManualModel(manualModel === model.id ? null : model.id)}>
+                      {manualModel === model.id ? '收起安装说明' : '复用本地权重或手动安装'}
+                    </Button>
+                    {manualModel === model.id && <div className="mt-2 space-y-2 rounded bg-muted/40 p-2.5">
                       <p className="text-[11px] leading-4">
-                        建议安装路径：<code className="select-all font-mono text-foreground">{model.install_path}</code>
+                        建议安装路径：<code className="select-all break-all font-mono text-foreground">{model.install_path}</code>
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
                         <Input
@@ -443,19 +450,19 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={installing !== null}
+                          disabled={installing !== null || indexJob.active === 'visual'}
                           onClick={() => void installRuntime(model.id)}
                         >
                           {installing === model.id ? '安装中…' : isInstalled ? '重新安装' : '使用此目录安装'}
                         </Button>
                       </div>
                       {model.install_commands.length > 0 && (
-                        <code className="block select-all whitespace-pre-wrap rounded bg-muted px-2 py-1.5 font-mono text-[11px] leading-4 text-foreground">
+                        <code className="block select-all whitespace-pre-wrap break-all rounded bg-muted px-2 py-1.5 font-mono text-[11px] leading-4 text-foreground">
                           {model.install_commands.join('\n')}
                         </code>
                       )}
-                    </div>
-                  </details>
+                    </div>}
+                  </section>
                 </li>
               );
             })}

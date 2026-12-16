@@ -62,11 +62,14 @@ function PdfCanvasPageImpl({
   const renderPriorityRef = useRef(renderPriority);
   const hasRenderedPageRef = useRef(false);
   const renderedPixelLimit = useRef(0);
+  // Retain the existing, sharper bitmap through typical one/two-card fits.
+  // Large reductions still release excess pixels, as do tighter memory budgets.
   const renderedPageWidthRef = useRef<number | null>(null);
   const pageAspectRatioRef = useRef(DEFAULT_PAGE_ASPECT_RATIO);
   const searchActiveRef = useRef(searchActive);
   const searchQueryRef = useRef(searchQuery);
   const [pageSize, setPageSize] = useState<{ height: number; width: number } | null>(null);
+  const textForBitmap = useRef<typeof pageSize>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderAttempt, setRenderAttempt] = useState(0);
 
@@ -132,7 +135,14 @@ function PdfCanvasPageImpl({
     const canvas = canvasRef.current;
     const textLayerElement = textLayerRef.current;
     if (!canvas || !textLayerElement) return undefined;
-    if (hasRenderedPageRef.current && renderedPageWidthRef.current === pageWidth && renderedPixelLimit.current === pixelLimit) {
+    const painted = renderedPageWidthRef.current;
+    // More visible pages change the allowance, even if both limits exceed
+    // the device-resolution bitmap. In that case PDF.js would paint identical pixels.
+    const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const fullPixels = painted ? Math.ceil(painted * painted * pageAspectRatioRef.current * deviceScale ** 2) : 0;
+    const effectiveLimit = (limit: number) => Math.min(fullPixels, MAX_PAGE_BITMAP_PIXELS, limit);
+    if (hasRenderedPageRef.current && painted && pageWidth <= painted && pageWidth >= painted * 0.45 &&
+        effectiveLimit(renderedPixelLimit.current) === effectiveLimit(pixelLimit) && !renderError) {
       return undefined;
     }
 
@@ -275,7 +285,8 @@ function PdfCanvasPageImpl({
       !renderEnabled ||
       renderPriority !== 'visible' ||
       !hasRenderedPageRef.current ||
-      renderedPageWidthRef.current !== pageWidth ||
+      !renderedPageWidthRef.current || renderedPageWidthRef.current < pageWidth ||
+      textForBitmap.current === pageSize ||
       !pageRef.current ||
       !pageSize
     ) {
@@ -313,6 +324,7 @@ function PdfCanvasPageImpl({
               textLayerElement.style.setProperty('--min-font-size', minFontSize);
             }
             textLayerElement.replaceChildren(...stagingLayer.childNodes);
+            textForBitmap.current = pageSize;
             applyPdfTextSearchHighlights(
               textLayerElement,
               searchQueryRef.current,
@@ -369,7 +381,7 @@ function PdfCanvasPageImpl({
       />
       {!pageSize && !renderError ? (
         <div className="absolute inset-0 z-[3] grid place-items-center text-xs text-muted-foreground">
-          <Loader2 className="animate-spin" size={16} aria-hidden="true" />
+          <Loader2 className="animate-spin text-primary motion-reduce:animate-none" size={20} aria-hidden="true" />
         </div>
       ) : null}
       {renderError ? (

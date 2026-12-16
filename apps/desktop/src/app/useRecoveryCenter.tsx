@@ -116,7 +116,7 @@ export function useRecoveryCenter(root: string | null, renderEditor: (draft: Edi
       forgetEditRecovery(root, reference?.key ?? editing.key);
       if (reference && reference.key !== editing.key) forgetEditRecovery(root, editing.key);
       await flushEditRecovery(root);
-      setMessage('已保存到正式内容。'); setEditing(null); setReference(null);
+      notify({ title: '草稿已保存到正式内容', tone: 'success' }); setEditing(null); setReference(null);
     } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { setBusy(false); }
   };

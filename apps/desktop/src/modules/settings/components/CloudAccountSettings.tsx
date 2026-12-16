@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import type { SettingsNavigationTarget } from '../settingsCatalog';
 import { CloudAdminPasswordReset } from './CloudAdminPasswordReset';
 import { useEffect, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { cloudServerAddress } from './cloudServerAddress';
 export function CloudAccountSettings({ active, navigationTarget }: { active: boolean; navigationTarget?: SettingsNavigationTarget | null }) {
   const [account, setAccount] = useState<CloudAccount | null>(null);
   const [endpoint, setEndpoint] = useState('');
+  const [storageRevision, setStorageRevision] = useState(0);
   const [reloadAttempt, setReloadAttempt] = useState(0);
   const [readFailed, setReadFailed] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -28,6 +30,7 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const announce = useActionNotice(setMessage);
   const [failed, setFailed] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const mounted = useRef(true);
@@ -63,7 +66,7 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
   async function run(task: () => Promise<void>, success: string) {
     if (busy) return;
     setBusy(true); setFailed(false); setMessage('');
-    try { await task(); if (mounted.current) setMessage(success); }
+    try { await task(); if (mounted.current) announce(success); }
     catch (error) { if (mounted.current) { setFailed(true); setMessage(typeof error === 'string' ? error : '操作未完成，请检查网络后重试。'); } }
     finally { if (mounted.current) setBusy(false); }
   }
@@ -91,7 +94,7 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
         账号配置暂时无法读取。
         <Button variant="outline" size="xs" onClick={() => setReloadAttempt(value => value + 1)}>重新读取账户</Button>
       </div> : <p role="status" className="text-xs text-muted-foreground">正在读取账户配置…</p>
-        : account.account_id ? <CloudProfileSettings key={account.server_id + account.account_id} account={account} />
+        : account.account_id ? <CloudProfileSettings storageRevision={storageRevision} key={account.server_id + account.account_id} account={account} />
         : <div className="space-y-3">
         {editingServer ? <form className="max-w-md space-y-2" onSubmit={event => { event.preventDefault(); if (!busy && account && endpoint.trim() && (!isHttp || httpConfirmed)) connect(); }}>
           <label className="block space-y-2 text-xs">服务器 IP 或地址<Input autoComplete="off" placeholder="IP 或 IP:端口" value={endpoint} disabled={busy || !account} onChange={event => { setEndpoint(event.target.value); setHttpConfirmed(false); setConnected(false); setPassword(''); setMessage(''); }} /></label>
@@ -123,13 +126,13 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
     </SettingsGroup>
     {account?.account_id ? <>
       <SettingsGroup id="data-cloud-sync">
-        <CloudSyncControls key={account.server_id + account.account_id} active={active} />
+        <CloudSyncControls onStorageChanged={() => setStorageRevision(value => value + 1)} key={account.server_id + account.account_id} active={active} />
       </SettingsGroup>
       <SettingsGroup title="账户安全" description={`服务器 · ${account.endpoint}　退出后可更换服务器。`}>
         <div className="flex flex-wrap items-center gap-2">
           <CloudDevices key={account.server_id + account.account_id} />
           <CloudPasswordSettings loggedIn endpoint={endpoint} onChanged={async () => {
-            await reload(); setFailed(false); setMessage('密码已更新，请重新连接并登录。');
+            await reload(); setFailed(false); announce('密码已更新，请重新连接并登录。');
           }} />
           <Dialog open={logoutOpen} onOpenChange={open => { if (!busy) { setLogoutOpen(open); setMessage(''); } }}>
             <DialogTrigger asChild><Button size="sm" variant="ghost" className="ml-auto text-destructive">退出账号</Button></DialogTrigger>

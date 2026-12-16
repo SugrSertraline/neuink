@@ -40,6 +40,7 @@ type AssistantComposerEditorProps = {
   contextItems?: AssistantContextItem[];
   disabled: boolean;
   draftQuestion: string | null;
+  appendReadingQuestion?: boolean;
   entries: LibraryEntry[];
   tags: TagMeta[];
   onChange: (
@@ -70,6 +71,7 @@ export function AssistantComposerEditor({
   contextItems = [],
   disabled,
   draftQuestion,
+  appendReadingQuestion,
   entries,
   tags,
   onChange,
@@ -85,6 +87,7 @@ export function AssistantComposerEditor({
   onPreviewImage
 }: AssistantComposerEditorProps) {
   const lastResetKeyRef = useRef(resetKey);
+  const appliedQuestion = useRef<string | null>(null);
   const onAddImageFilesRef = useRef(onAddImageFiles);
   onAddImageFilesRef.current = onAddImageFiles;
   const onSubmitRef = useRef(onSubmit);
@@ -206,16 +209,20 @@ export function AssistantComposerEditor({
   }, [disabled, editor]);
 
   useEffect(() => {
-    if (!editor || !draftQuestion) {
-      return;
-    }
-    if (serializeComposer(editor.getJSON()).text.trim()) {
+    if (!draftQuestion) { appliedQuestion.current = null; return; }
+    if (!editor || appliedQuestion.current === draftQuestion) return;
+    appliedQuestion.current = draftQuestion;
+    const snapshot = serializeComposer(editor.getJSON());
+    if (snapshot.text.trim() || snapshot.mentions.length) {
+      if (appendReadingQuestion) {
+        editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] });
+      }
       onDraftQuestionConsumed();
       return;
     }
     editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] }] });
     onDraftQuestionConsumed();
-  }, [draftQuestion, editor, onDraftQuestionConsumed]);
+  }, [draftQuestion, editor, onDraftQuestionConsumed, appendReadingQuestion]);
 
   useEffect(() => {
     if (!editor) {

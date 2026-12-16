@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { approveResearchImport, approveSelectedImport, rememberResearchConsent } from '@/shared/ipc/researchApi';
@@ -39,10 +40,10 @@ export function ResearchImportApproval({ item }: { item: PendingToolApproval }) 
         <p className="font-medium">{p.title}</p>
         <p className="text-muted-foreground">{p.year} · {p.authors.slice(0, 3).join('、') || '作者信息缺失'} · {p.provider}</p>
         <p className="break-all text-xs">{p.pdf_url ?? '无公开 PDF：此项不会下载，可稍后从原文页面获取。'}</p>
-        <details><summary className="cursor-pointer">查看摘要与来源</summary>
+        <ContentPreviewDialog label="查看摘要与来源" title={p.title}>
           <p className="whitespace-pre-wrap">{p.abstract_text || '没有摘要'}</p>
           <p className="break-all text-muted-foreground">{p.url}</p>
-        </details>
+        </ContentPreviewDialog>
       </li>)}
     </ul>}
     {error && <p role="alert" className="text-destructive [overflow-wrap:anywhere]">{formatAssistantError(error, { debug, fallback: '论文确认未完成，请拒绝本次操作后重新检索。' })}</p>}

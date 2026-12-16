@@ -19,7 +19,7 @@ const entry = { id: 'new', title: '新论文', tags: [], fields: {}, pdf: null, 
 function setup(confirmPdfDuplicate: (review: { duplicate: typeof duplicate; candidateTitle: string; sourcePath: string }) => Promise<boolean>) {
   return renderHook(() => useWorkspaceResourceActions({
     confirmPdfDuplicate, entries: [], root: 'library', tags: [], selectedEntryId: null,
-    refreshAnnotationCatalog: vi.fn().mockResolvedValue([]), refreshEntries: vi.fn().mockResolvedValue(undefined),
+    refreshEntries: vi.fn().mockResolvedValue(undefined),
     refreshTrashItems: vi.fn().mockResolvedValue([]), selectFirstEntry: vi.fn(),
     setEntries: vi.fn(), setError: vi.fn(), setParseSubmissionCount: vi.fn(),
     setSelectedEntryId: vi.fn(), setTags: vi.fn(), setTrashedEntries: vi.fn()

@@ -1,14 +1,35 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ToastProvider } from './ToastProvider';
 import { useToast } from '../hooks/useToast';
-import { clearNotificationHistory, removeNotification, useNotificationHistory } from '../lib/notificationHistory';
+import { clearNotificationHistory, liveNotificationAction, removeNotification, useNotificationHistory } from '../lib/notificationHistory';
+import { useActionNotice } from '../hooks/useActionNotice';
 
 const sonner = vi.hoisted(() => ({ custom: vi.fn(), dismiss: vi.fn() }));
 vi.mock('sonner', () => ({ toast: sonner }));
 vi.mock('@/components/ui/sonner', () => ({ Toaster: () => null }));
 afterEach(() => { cleanup(); clearNotificationHistory(); vi.clearAllMocks(); });
+
+it('combines repeated plain results, keeps independent actions, and releases controls on timeout', () => {
+  function Operation() {
+    const announce = useActionNotice(vi.fn());
+    const { notify } = useToast();
+    const records = useNotificationHistory();
+    return <>
+      <button onClick={() => announce('复制完成')}>复制</button>
+      <button onClick={() => notify({ title: '复制完成', tone: 'success', action: <button>撤销</button> })}>操作</button>
+      {records.map(record => <div key={record.id}>{record.title}{liveNotificationAction(record.id)}</div>)}
+    </>;
+  }
+  render(<ToastProvider><Operation /></ToastProvider>);
+  for (const name of ['复制', '复制', '操作', '操作']) fireEvent.click(screen.getByText(name));
+  expect(sonner.custom).toHaveBeenCalledTimes(3);
+  expect(screen.getAllByText('撤销')).toHaveLength(2);
+  act(() => sonner.custom.mock.calls[1][1].onAutoClose());
+  expect(screen.getAllByText('撤销')).toHaveLength(1);
+  expect(screen.getAllByText('复制完成')).toHaveLength(3);
+});
 
 function Harness({ close, expire }: { close: () => void; expire: () => void }) {
   const toast = useToast();

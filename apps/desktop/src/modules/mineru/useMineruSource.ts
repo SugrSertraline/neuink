@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelMineruSearch, discoverMineru, getMineruSettings, onMineruSettingsChanged, saveMineruSettings, setMineruEnabled, type MineruCandidate, type MineruSettings } from '@/shared/ipc/mineruApi';
@@ -11,6 +12,7 @@ export function useMineruSource(active: boolean, onSaved?: () => void) {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const announce = useActionNotice(setNotice);
   const generation = useRef(0);
   const pending = useRef(false);
   const search = useRef<string | null>(null);
@@ -43,7 +45,7 @@ export function useMineruSource(active: boolean, onSaved?: () => void) {
     latest.current = value;
     setSettings(value);
     setCandidates([]);
-    setNotice('结果目录已保存');
+    announce('MinerU 结果目录已保存');
     if (changed) saved.current?.();
   };
   const find = async (current: () => boolean) => {
@@ -91,7 +93,7 @@ export function useMineruSource(active: boolean, onSaved?: () => void) {
       const value = await setMineruEnabled(enabled);
       if (!current()) return;
       latest.current = value; setSettings(value);
-      setNotice(enabled ? '已启用 MinerU 自动同步和条目显示。' : '已关闭 MinerU 自动同步；已有副本保留，但在条目库隐藏。');
+      announce(enabled ? '已启用 MinerU 自动同步和条目显示。' : '已关闭 MinerU 自动同步；已有副本保留，但在条目库隐藏。');
       saved.current?.();
     }),
     choose: () => {
@@ -99,7 +101,7 @@ export function useMineruSource(active: boolean, onSaved?: () => void) {
       return run(async current => {
       const path = await open({ directory: true, multiple: false, title: '选择 MinerU 结果根目录' });
       if (typeof path === 'string' && current()) await save({ results_directory: path }, current);
-      else if (interrupted && current()) setNotice('自动查找已停止。');
+      else if (interrupted && current()) announce('自动查找已停止。');
       });
     },
     detect: () => run(find),

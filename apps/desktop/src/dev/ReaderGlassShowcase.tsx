@@ -19,7 +19,7 @@ import { PDF_RAIL_WIDTH } from '@/modules/reader/components/pdf-reader/readerCon
 import { usePdfDocument } from '@/modules/reader/components/pdf-reader/usePdfDocument';
 import { usePdfViewportMetrics } from '@/modules/reader/components/pdf-reader/usePdfViewportMetrics';
 import { usePdfTextSearch } from '@/modules/reader/components/pdf-reader/usePdfTextSearch';
-import { groupSegmentsByPage, scrollToPage, scrollToSegment } from '@/modules/reader/components/pdf-reader/readerUtils';
+import { groupSegmentsByPage, scrollToPage } from '@/modules/reader/components/pdf-reader/readerUtils';
 import { usePdfSourceJump } from '@/modules/reader/components/pdf-reader/usePdfSourceJump';
 import { usePdfSegmentNavigation } from '@/modules/reader/components/pdf-reader/usePdfSegmentNavigation';
 import { findSourceSegment } from '@/shared/lib/listItemSegments';
@@ -127,11 +127,11 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
     annotations.forEach(annotation => groups.set(annotation.segment_uid, [...(groups.get(annotation.segment_uid) ?? []), annotation]));
     return groups;
   }, [annotations]);
-  const { pdfScrollRef, bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({ notePaneOpen:auxOpen, segments:[] });
+  const { pdfScrollRef, bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({ segments: [] });
   const search = usePdfTextSearch(pdfState.document, page - 1);
   const pageCount = pdfState.document?.numPages ?? 4;
   const pages = useMemo(() => groupSegmentsByPage(paper?.segments ?? (pinsCheck ? pinSegments : listItemsCheck ? listInteractionSegments : interactionCheck ? interactionSegments : []), pageCount), [paper, pageCount]);
-  const dual = preferences.pageDisplayMode === 'dual' && !(preferences.pageTurningMode === 'book' && pdfViewportWidth < 860);
+  const dual = preferences.pageDisplayMode === 'dual' && pageCount > 1;
   const { zoom, updateZoom, pageWidth, handleCtrlWheelZoom, zoomSuppressRegions } = usePdfReaderZoom({
     entryId: previewEntry.id, viewportWidth: pdfViewportWidth, pageDisplayMode: dual ? 'dual' : 'single', onInteractionStart: noop,
   });

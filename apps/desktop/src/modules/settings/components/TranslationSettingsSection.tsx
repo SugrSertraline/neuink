@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { SelectionTranslationSettings as Service } from '@/shared/ipc/selectionTranslationApi';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
-import { SettingsPage, SettingsGroup, SettingsDisclosure, SettingSwitch, SettingCheckbox } from './SettingsPrimitives';
+import { SettingsPage, SettingsGroup, SettingsServiceSection, SettingSwitch, SettingCheckbox } from './SettingsPrimitives';
 import { SelectionTranslationSettings } from './SelectionTranslationSettings';
 import { TranslationSourcesSettings } from './TranslationSourcesSettings';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,7 @@ export function TranslationSettingsSection({ props }: { props: SettingsPanelLayo
     {(selection, document, ready) => <>
 
     <SelectionTranslationSettings onServices={setServices} active={props.activeSettingsTab === 'translation'} modelConnections={
-      <SettingsDisclosure id="translation-model-connections" title="大模型连接" description="使用“模型与助手”中已保存的连接"
+      <SettingsServiceSection collapsible id="translation-model-connections" title="大模型连接" description="使用“模型与助手”中已保存的连接"
         status={props.modelsUnavailable ? '尚未就绪' : props.settings.profiles.length ? `已配置 ${props.settings.profiles.length} 个` : '未配置'}>
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">{props.modelsUnavailable ? <p className="text-xs text-muted-foreground">模型配置尚未就绪，请在“模型与助手”中查看加载状态或重试。</p>
           : props.settings.profiles.length ? <ul aria-label="可用于翻译的大模型连接" className="divide-y divide-border">
@@ -35,7 +35,7 @@ export function TranslationSettingsSection({ props }: { props: SettingsPanelLayo
           <Button size="xs" variant="outline" onClick={() => props.onSetActiveSettingsTab('models')}>配置大模型连接</Button>
         </div></div>
         <p className="mt-2 text-xs leading-5 text-muted-foreground">连接和 API Key 与系统模型配置共用。配置后，可以跟随任务分类或单独指定。</p>
-      </SettingsDisclosure>
+      </SettingsServiceSection>
     } />
     <SettingsGroup title="自动翻译">
       <SettingSwitch id="translation-selection" label="选中文字后自动翻译" description={!ready ? '翻译来源尚未就绪' : selection ? '选中文字 → ' + selection : '请先选择可用的选区翻译来源。'} disabled={!selection && !p.autoTranslateTextSelection} checked={p.autoTranslateTextSelection}
@@ -45,7 +45,7 @@ export function TranslationSettingsSection({ props }: { props: SettingsPanelLayo
         onCheckedChange={auto_translate_pdf => props.onTranslationAutomationChange({ ...automation, auto_translate_pdf,
           segment_types: auto_translate_pdf && !automation.segment_types.length ? ['paragraph', 'heading'] : automation.segment_types })} />
       <div className="settings-connections mt-2">
-      <SettingsDisclosure id="translation-content" title="自动翻译范围" status={props.workspaceSettingsUnavailable ? '尚未就绪' : automation.segment_types.length + ' 项'}>
+      <SettingsServiceSection id="translation-content" title="自动翻译范围" status={props.workspaceSettingsUnavailable ? '尚未就绪' : automation.segment_types.length + ' 项'}>
         {!props.workspaceSettingsUnavailable && <>
         <p className="mb-2 text-xs text-muted-foreground">仅用于解析后的自动翻译，至少保留一项。</p>
         <div className="settings-checkbox-grid">{TRANSLATION_TYPES.map(([value, label]) => <SettingCheckbox key={value} label={label}
@@ -53,7 +53,7 @@ export function TranslationSettingsSection({ props }: { props: SettingsPanelLayo
           onCheckedChange={checked => props.onTranslationAutomationChange({ ...automation, segment_types: checked ? [...automation.segment_types, value] : automation.segment_types.filter(type => type !== value) })} />)}</div>
         {!automation.segment_types.length && <p role="status" className="mt-2 text-xs text-warning">至少选择一种内容类型，否则不会启动自动翻译。</p>}
         </>}
-      </SettingsDisclosure>
+      </SettingsServiceSection>
       </div>
     </SettingsGroup>
     </>}

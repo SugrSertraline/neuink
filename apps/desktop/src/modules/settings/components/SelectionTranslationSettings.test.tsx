@@ -14,18 +14,20 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
-async function openService(name = '通义 Qwen-MT') {
-  const title = await screen.findByText(name, { selector: 'summary span' });
-  const details = title.closest('details')!;
-  fireEvent.click(details.querySelector('summary')!);
-  return details;
+async function findService(name = '通义 Qwen-MT') {
+  const service = await screen.findByRole('region', { name });
+  const panel = service.querySelector('details')!;
+  expect(panel.open).toBe(false);
+  fireEvent.click(panel.querySelector('summary')!);
+  expect(panel.open).toBe(true);
+  return service;
 }
 
 it('does not load hidden settings and preserves an edited draft across tab switches', async () => {
   const view = render(<SelectionTranslationSettings active={false} />);
   expect(getTranslationServices).not.toHaveBeenCalled();
   view.rerender(<SelectionTranslationSettings active />);
-  await openService();
+  await findService();
   const model = await screen.findByLabelText('翻译模型名称');
   fireEvent.change(model, { target: { value: 'qwen-mt-lite' } });
   expect(hasUnsavedSegmentEditors('settings')).toBe(true);
@@ -38,7 +40,7 @@ it('does not load hidden settings and preserves an edited draft across tab switc
 });
 it('tests the draft without saving and clears a typed key on endpoint changes', async () => {
   render(<SelectionTranslationSettings active />);
-  await openService();
+  await findService();
   await screen.findByLabelText('翻译模型名称');
   const key = screen.getByLabelText(/API Key/);
   fireEvent.change(key, { target: { value: 'secret-test-key' } });
@@ -53,7 +55,7 @@ it('tests the draft without saving and clears a typed key on endpoint changes', 
 it('keeps failed saves editable and saves explicit changes only once while busy', async () => {
   vi.mocked(saveTranslationService).mockRejectedValueOnce('保存翻译密钥失败');
   render(<SelectionTranslationSettings active />);
-  await openService();
+  await findService();
   fireEvent.change(await screen.findByLabelText('翻译模型名称'), { target: { value: 'qwen-mt-lite' } });
   fireEvent.click(screen.getByText('验证并保存'));
   await screen.findByRole('alert');
@@ -75,11 +77,13 @@ it('offers a retry after loading fails without enabling an uninitialized configu
 
 it('keeps service keys independent and only saves after a successful validation', async () => {
   vi.mocked(getTranslationServices).mockResolvedValue([
+    { provider: 'niutrans_neu', endpoint: 'https://trans.neu.edu.cn/niutrans/textTranslation', model: '', region: '', has_key: false },
     { provider: 'niutrans', endpoint: 'https://api.niutrans.com/NiuTransServer/translation', model: '', region: '', has_key: false }, saved,
   ]);
   render(<SelectionTranslationSettings active />);
-  const niu = await openService('小牛翻译');
-  const qwen = await openService();
+  const niu = await findService('小牛翻译');
+  const campus = await findService('小牛翻译（东北大学）');
+  const qwen = await findService();
   const key = within(niu).getByLabelText('API Key');
   fireEvent.change(key, { target: { value: 'niu-test' } });
   fireEvent.change(within(qwen).getByLabelText('翻译模型名称'), { target: { value: 'qwen-mt-lite' } });
@@ -87,7 +91,13 @@ it('keeps service keys independent and only saves after a successful validation'
   fireEvent.click(within(niu).getByText('验证并保存'));
   await within(niu).findByRole('alert');
   expect(saveTranslationService).not.toHaveBeenCalled();
+  const header = niu.querySelector('summary')!;
+  fireEvent.click(header);
+  expect(niu.querySelector('details')!.open).toBe(false);
+  expect(campus.querySelector('details')!.open).toBe(true);
+  fireEvent.click(header);
   expect((key as HTMLInputElement).value).toBe('niu-test');
+  expect((within(campus).getByLabelText('API Key') as HTMLInputElement).value).toBe('');
   fireEvent.click(within(niu).getByText('验证并保存'));
   await within(niu).findByText(/验证成功/);
   expect(saveTranslationService).toHaveBeenCalledWith(expect.objectContaining({ provider: 'niutrans', api_key: 'niu-test' }));
@@ -95,26 +105,22 @@ it('keeps service keys independent and only saves after a successful validation'
   expect(hasUnsavedSegmentEditors('settings')).toBe(true);
 });
 
-it('keeps collapsed drafts registered and opens the exact form when an unsaved edit is revealed', async () => {
+it('shows every service and focuses the correct draft when an unsaved edit is revealed', async () => {
   vi.mocked(getTranslationServices).mockResolvedValue([
     { provider: 'niutrans', endpoint: 'https://api.niutrans.com/NiuTransServer/translation', model: '', region: '', has_key: false }, saved,
   ]);
   render(<SelectionTranslationSettings active />);
-  const title = await screen.findByText('小牛翻译', { selector: 'summary span' });
-  const niu = title.closest('details')!;
-  const qwen = screen.getByText('通义 Qwen-MT', { selector: 'summary span' }).closest('details')!;
-  expect(niu.open).toBe(false); expect(qwen.open).toBe(false);
-  fireEvent.click(niu.querySelector('summary')!);
+  const niu = await findService('小牛翻译');
+  const qwen = await findService();
+  expect(within(qwen).getByLabelText('翻译模型名称')).toBeTruthy();
   const key = within(niu).getByLabelText('API Key') as HTMLInputElement;
   fireEvent.change(key, { target: { value: 'fixture-secret' } });
-  fireEvent.click(niu.querySelector('summary')!);
-  expect(niu.open).toBe(false);
-  expect(niu.querySelector('summary')?.textContent).toContain('未保存');
+  expect(within(niu).getByText('未保存')).toBeTruthy();
   const record = listUnsavedEditors().find(editor => editor.handler?.label?.().includes('小牛'))!;
   expect(record).toBeDefined();
   act(() => record.handler?.reveal?.());
   await waitFor(() => expect(document.activeElement).toBe(key));
-  expect(niu.open).toBe(true); expect(qwen.open).toBe(false);
+  expect(within(qwen).queryByText('未保存')).toBeNull();
   expect(key.value).toBe('fixture-secret');
   expect(saveTranslationService).not.toHaveBeenCalled();
   expect(testSelectionTranslationService).not.toHaveBeenCalled();

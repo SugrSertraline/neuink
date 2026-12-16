@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import { Link2, StickyNote } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { annotationPaperProps } from '@/modules/annotations/annotationPaper';
@@ -12,8 +12,9 @@ import type { TranslatedSegment, TranslationStatus } from '@/shared/ipc/workspac
 import { normalizePdfPreviewSize, type PdfHoverPreviewFontSize, type PdfHoverPreviewSize } from '@/shared/lib/readerPreferences';
 import type { Annotation, SourceSegment } from '@/shared/types/domain';
 
-import { segmentColor, segmentDisplayLabel } from './readerUtils';
+import { segmentColor, segmentDisplayLabel, segmentRegionStyle } from './readerUtils';
 import { ListHoverPreview } from './ListHoverPreview';
+import { BilingualHeadingPreview } from '../BilingualHeading';
 import { pdfPreviewTextMetrics } from './pdfPreviewTypography';
 import { translatedListItemText } from './listItemTranslation';
 import { FittedTranslation } from './FittedTranslation';
@@ -63,11 +64,9 @@ function SegmentRegionImpl({
   translationVisible,
   replacementFontSize,
   workspaceRoot,
-  onAddSourceLink,
   onPreviewPointerEnter,
   onPreviewPointerLeave,
   onToggleSegment,
-  onOpenNote, recordActionVisible = hovered, openedPanel
 }: {
   flashed: boolean;
   hasAnnotation: boolean;
@@ -108,18 +107,13 @@ function SegmentRegionImpl({
   translationVisible: boolean;
   replacementFontSize?: number;
   workspaceRoot: string | null;
-  onAddSourceLink?: (segment: SourceSegment) => void;
   onPreviewPointerEnter?: () => void;
   onPreviewPointerLeave?: () => void;
   onToggleSegment: (segment: SourceSegment) => void;
-  onOpenNote?: (segment: SourceSegment) => void;
-  recordActionVisible?: boolean;
-  openedPanel?: 'segment' | 'annotation';
 }) {
   const regionRef = useRef<HTMLDivElement>(null);
   const previewOpen = !interactionSuppressed && active && previewPosition !== null;
   const [hoveredListItemBbox, setHoveredListItemBbox] = useState<ListItemRegion['bbox'] | null>(null);
-  const [x0, y0, x1, y1] = regionBbox;
   const color = segmentColor(segment.segment_type);
   const displayLabel = segmentDisplayLabel(segment);
   const hasIndicators = hasNote || hasAnnotation || sourceBacklinkCount > 0;
@@ -184,10 +178,7 @@ function SegmentRegionImpl({
       id={isContinuation ? `segment-${regionId}` : `segment-${segment.uid}`}
       role={interactive ? 'button' : undefined}
       style={{
-        left: `${x0 / 10}%`,
-        top: `${y0 / 10}%`,
-        width: `${Math.max(1, x1 - x0) / 10}%`,
-        height: `${Math.max(1, y1 - y0) / 10}%`,
+        ...segmentRegionStyle(regionBbox),
         border: flashed
           ? '3px solid var(--primary)'
           : showTranslationMask
@@ -237,17 +228,6 @@ function SegmentRegionImpl({
           className="pointer-events-none absolute z-[3] rounded-[2px] border-2 border-primary bg-primary/15 shadow-[0_0_0_2px_rgba(255,255,255,0.8)]"
           style={listItemHighlightStyle(regionBbox, hoveredListItemBbox)}
         />
-      ) : null}
-
-      {recordActionVisible && !openedPanel && onOpenNote && !interactionSuppressed ? (
-        <button type="button" data-block-action="records"
-          className="absolute top-0 z-[8] inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-border bg-card px-1.5 text-[11px] text-primary shadow-sm after:absolute after:inset-y-0 after:left-full after:w-1.5"
-          style={{ right: 'calc(100% + 6px)', pointerEvents: 'auto' }}
-          aria-label="打开片段记录" title="查看片段笔记、批注和译文"
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); onOpenNote(segment); }}>
-          <StickyNote size={12} aria-hidden /><span>记录</span>
-        </button>
       ) : null}
 
       {sourceBacklinkCount > 0 ? (
@@ -381,33 +361,6 @@ function replacementLineHeight(fontSize: number, isHeading: boolean) {
   return Math.max(fontSize + 2, Math.ceil(fontSize * (isHeading ? 1.15 : 1.35)));
 }
 
-function plainTextForMeasurement(text: string) {
-  const normalized = text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-
-  if (/<[a-z][\s\S]*>/i.test(normalized) && typeof DOMParser !== 'undefined') {
-    try {
-      const document = new DOMParser().parseFromString(normalized, 'text/html');
-      return (document.body.textContent ?? normalized).trim() || ' ';
-    } catch {
-      return normalized.replace(/<[^>]+>/g, ' ').trim() || ' ';
-    }
-  }
-
-  return (
-    normalized
-      .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-      .replace(/[`*_#>|~-]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || ' '
-  );
-}
-
 function shouldMaskInTranslationMode(segment: SourceSegment) {
   return !preservesOriginalContent(segment.segment_type);
 }
@@ -500,6 +453,7 @@ function SegmentPreview({
   const isScrollableList = segment.segment_type === 'list';
   const showTranslationPreview =
     showTranslation && translationVisible && Boolean(translatedText);
+  const headingTranslation = segment.segment_type === 'heading' && showOriginal && showTranslationPreview ? translatedText?.trim() : null;
   const showNotePreview = showNote && Boolean(noteText?.trim());
   const showAnnotationPreview = showAnnotation && annotations.length > 0;
   const translationHint = getTranslationHint({
@@ -573,7 +527,9 @@ function SegmentPreview({
 
       <div className="block min-w-0 overflow-visible px-2 pb-2 text-muted-foreground">
         <div className="space-y-3" style={previewLayout.contentStyle}>
-          {showOriginal ? (
+          {headingTranslation ? (
+            <BilingualHeadingPreview segment={segment} translation={headingTranslation} sourceEntryId={sourceEntryId} workspaceRoot={workspaceRoot} />
+          ) : showOriginal ? (
             <div>
               <div className="mb-1 text-[11px] font-semibold text-muted-foreground">解析后原文</div>
               {isScrollableList ? (
@@ -608,7 +564,7 @@ function SegmentPreview({
               />
             </div>
           ) : null}
-          {showTranslationPreview && translatedText ? (
+          {!headingTranslation && showTranslationPreview && translatedText ? (
             <div className={showOriginal ? 'border-t pt-2' : ''}>
               <div className="mb-1 text-[11px] font-semibold text-muted-foreground">译文</div>
               <SourceSnapshotPreview
@@ -849,10 +805,6 @@ function previewCharacterWidth(character: string) {
   if (/[A-Z0-9]/.test(character)) return 0.68;
   if (/\p{P}/u.test(character)) return 0.4;
   return 0.55;
-}
-
-function hasTableLikeContent(text: string) {
-  return /<\/?table[\s>]/i.test(text) || /&lt;\/?table(?:\s|&gt;)/i.test(text) || /^\s*\|.+\|\s*$/m.test(text);
 }
 
 function maxColumnsForWidth(width: number) {

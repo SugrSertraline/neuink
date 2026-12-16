@@ -21,6 +21,7 @@ import '../styles/globals.css';
 
 const params = new URLSearchParams(location.search);
 const state = params.get('state');
+let textReady = state === 'ready';
 let llm: LlmSettingsState = { profiles: [{ id: 'example', name: '本地模型（示例）', model: 'example-model', base_url: 'http://localhost:11434/v1', api_key: null, api_protocol: 'openai_compatible', max_context_length: 8192, temperature: 0.2, top_p: null, max_output_tokens: null }],
   assistant_profile: null, assistant_profile_id: 'example', translation_profile: null, translation_profile_id: 'example' };
 if (params.has('longModels')) llm.profiles.push(
@@ -29,7 +30,7 @@ if (params.has('longModels')) llm.profiles.push(
 );
 if (state === 'empty') llm = { ...llm, profiles: [], assistant_profile_id: null, translation_profile_id: null };
 let workspace = { data_root: 'E:\\Neuink\\data', root: 'settings-showcase', default_root: 'settings-showcase', recent_workspaces: [], translation_automation: { auto_translate_pdf: false, segment_types: ['paragraph', 'heading'] } };
-let research = { papers_enabled: true, web_enabled: true, use_tavily: false, has_web_key: false };
+let research = { papers_enabled: true, web_enabled: true, use_tavily: false, has_web_key: false, has_jcr_key: false };
 let sciverse = { enabled: false, base_url: 'https://api.sciverse.space', has_api_token: false, token_source: 'none' };
 let translationRouting: import('@/shared/ipc/translationRoutingApi').TranslationRouting = { ...structuredClone(DEFAULT_TRANSLATION_ROUTING), word: { kind: 'default_model' as const }, selection: { kind: 'default_model' as const } };
 // Explicit type preserves service routes when the mock is changed through the UI.
@@ -81,12 +82,25 @@ async function previewAccount(request: AccountRequest) {
   }
 }
 
+let officialMineruReady = false;
 // Every IPC is intercepted. This page cannot read or write an actual library.
 mockIPC(async (command, payload) => {
+  if (command === 'mineru') {
+    const { action } = (payload as { request: { action: string } }).request;
+    if (action === 'official_configured') return officialMineruReady;
+    if (action === 'forget_official') { officialMineruReady = false; return false; }
+    if (action === 'verify_official') {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      if (state === 'service-error') throw '示例：MinerU Token 无效或已过期';
+      officialMineruReady = true;
+      return { pages: 2, segments: 14 };
+    }
+  }
   if (state === 'loading' && command.startsWith('get_')) return new Promise(() => undefined);
   if (state === 'error' && (command.startsWith('get_') || command.startsWith('save_') || command.startsWith('update_'))) throw new Error('示例：暂时无法读取或保存配置');
   if (command === 'cloud_account') return previewAccount((payload as { request: AccountRequest }).request);
   if (command === 'get_translation_services') return structuredClone(services);
+  if (command === 'reveal_service_api_key') return 'example-only-key';
   if (command === 'test_selection_translation_service') { if (state === 'service-error') throw '小牛翻译：API Key 无效或未授权，请检查密钥。'; return '实验成功了。（隔离示例）'; }
   if (command === 'save_translation_service') {
     const { api_key: _, ...request } = (payload as { request: SelectionTranslationSettings & { api_key?: string } }).request;
@@ -110,8 +124,10 @@ mockIPC(async (command, payload) => {
   if (command === 'get_sciverse_settings') return structuredClone(sciverse);
   if (command === 'get_research_settings') return structuredClone(research);
   if (command === 'save_research_settings') {
-    const request = (payload as { request: typeof research & { web_key?: string } }).request;
-    research = { papers_enabled: request.papers_enabled, web_enabled: request.web_enabled, use_tavily: request.use_tavily, has_web_key: research.has_web_key || Boolean(request.web_key) };
+    const request = (payload as { request: typeof research & { web_key?: string; jcr_key?: string } }).request;
+    research = { papers_enabled: request.papers_enabled, web_enabled: request.web_enabled, use_tavily: request.use_tavily,
+      has_web_key: research.has_web_key || Boolean(request.web_key),
+      has_jcr_key: request.jcr_key === undefined ? research.has_jcr_key : Boolean(request.jcr_key) };
     return structuredClone(research);
   }
   if (command === 'save_sciverse_settings') {
@@ -121,8 +137,29 @@ mockIPC(async (command, payload) => {
   }
   if (command === 'test_sciverse_connection') return { ok: true, field_count: 12, base_url: sciverse.base_url };
   if (command === 'get_embedding_status') return { available: false, provider: 'showcase' };
+  if (command === 'get_search_index_status') return {
+    semantic_document_count: state === 'empty' ? 0 : 218, document_count: state === 'empty' ? 0 : 218,
+    semantic_status: textReady ? 'ready_disk' : 'needs_build'
+  };
+  if (command === 'get_visual_index_status') return { built: false };
+  if (command === 'rebuild_search_index') {
+    await new Promise(resolve => setTimeout(resolve, 350));
+    if (state === 'index-error') throw new Error('本地模型暂时不可用');
+    textReady = true;
+    return { status: { semantic_status: 'ready_disk' }, rebuilt_vector_count: 218 };
+  }
+  if (command === 'run_retrieval_self_check') return [{ name: 'text_model', ok: true, ms: 23, detail: '本地模型可用' }];
+  if (command === 'list_recommended_visual_models' && state === 'setup') {
+    return [{ current_default: true, id: 'image', weights_megabytes: 4255, display_name: 'Qwen3-VL', install_commands: [] }];
+  }
+  if (command === 'list_recommended_text_models' && state === 'setup') {
+    return [{ installed: false, model: { id: 'multilingual-e5-small-qs', display_name: 'E5 Small', onnx_megabytes: 118,
+      pooling: 'mean', directly_installable: true, languages: '多语言' } }];
+  }
+  if (command === 'install_recommended_text_model') return { installed_dir: 'sample/e5' };
+  if (command === 'save_text_model_settings') return { available: true };
   if (command.startsWith('list_')) return [];
-  if (command === 'get_text_model_settings') return { provider: 'local_onnx', available: true,
+  if (command === 'get_text_model_settings') return { provider: 'local_onnx', available: state !== 'setup' || textReady,
     resolved_dir: 'E:/Neuink/embedding-models/default', loaded_model_name: 'BAAI/bge-m3', loaded_dimensions: 1024, timeout_ms: 60000 };
   if (command === 'get_visual_service_status') return { running: false };
   if (command === 'get_visual_embedding_settings') return { provider: 'qwen_local', startup: 'on_demand',
@@ -142,12 +179,11 @@ function SettingsShowcase() {
   const [reader, setReader] = useState(readStoredReaderPreferences);
   const [theme, setTheme] = useState<AppThemePresetId>('blue');
   const [scale, setScale] = useState<UiScale>(Number(params.get('scale') ?? 1) as UiScale);
-  const [endpoint, setEndpoint] = useState('http://localhost:18000');
-  const [key, setKey] = useState('');
+  const [endpoint, setEndpoint] = useState('neuink-account');
   const [search, setSearch] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const [target, setTarget] = useState<SettingsNavigationTarget | undefined>(() => {
-    const sections = { account: 'data-cloud-account', models: 'models-global', parser: 'parser-service', translation: 'translation-service', data: 'data-workspace', tools: 'tools-research' };
+    const sections = { index: 'index-quick', account: 'data-cloud-account', models: 'models-global', official: 'parser-mineru-official', parser: 'parser-mineru-official', translation: 'translation-service', data: 'data-workspace', tools: 'tools-research' };
     const entry = Object.entries(sections).find(([key]) => params.has(key));
     return entry && { id: entry[1], nonce: 1 };
   });
@@ -161,8 +197,8 @@ function SettingsShowcase() {
     <div style={{ display: 'flex', width: '100%', height: 'calc(100vh - 42px)' }}>
       {sidebar && <div style={{ width: 300, minWidth: 220 }}><SearchPanel root={null} status="ready" onOpenResult={() => undefined} onOpenSetting={navigate} /></div>}
       <div style={{ minWidth: 0, width: params.has('width') ? `min(100%, ${Number(params.get('width'))}px)` : '100%', height: `calc((100vh - 42px) / ${scale})`, zoom: scale }}>
-        <SettingsPanel navigationTarget={target} onOpenMineruClientGuide={() => undefined} parserEndpoint={endpoint} parserApiKey={key} readerPreferences={reader} themePreset={theme} themePresets={APP_THEME_PRESETS} uiScale={scale}
-          onParserEndpointChange={setEndpoint} onParserApiKeyChange={setKey} onReaderPreferencesChange={setReader} onThemePresetChange={setTheme} onUiScaleChange={setScale} workspaceRoot="settings-showcase" />
+        <SettingsPanel navigationTarget={target} onOpenMineruClientGuide={() => undefined} parserEndpoint={endpoint} readerPreferences={reader} themePreset={theme} themePresets={APP_THEME_PRESETS} uiScale={scale}
+          onParserEndpointChange={setEndpoint} onReaderPreferencesChange={setReader} onThemePresetChange={setTheme} onUiScaleChange={setScale} workspaceRoot="settings-showcase" />
       </div>
     </div>
     <SearchDialog open={search} root={null} status="ready" onOpenChange={setSearch} onOpenResult={() => undefined} onOpenSetting={navigate} />

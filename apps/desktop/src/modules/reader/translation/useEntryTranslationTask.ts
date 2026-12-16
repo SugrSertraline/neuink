@@ -158,9 +158,9 @@ export function useEntryTranslationTask({
 
     let cancelled = false;
     const initialRevision = revisionRef.current;
-    void readEntryTranslation(workspaceRoot, entryId)
+    void Promise.resolve().then(() => cancelled ? undefined : readEntryTranslation(workspaceRoot, entryId))
       .then((response) => {
-        if (cancelled || revisionRef.current !== initialRevision) {
+        if (!response || cancelled || revisionRef.current !== initialRevision) {
           return;
         }
         setTranslation(response.translation);

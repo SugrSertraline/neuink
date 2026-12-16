@@ -2,8 +2,12 @@ import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { SegmentBookmarkButton } from '../SegmentBookmarks';
+import { hasSegmentText } from '../../translation/translationEligibility';
 import { SegmentMenuButton as MenuButton } from '../SegmentMenuButton';
 import {
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
   ClipboardCopy,
   EyeOff,
   ImagePlus,
@@ -43,7 +47,6 @@ export function SegmentActionMenu({
   translationActions,
   displayActions,
   onOpenSegmentAnnotation,
-  unifiedRecords = false,
   onOpenSegmentNote,
   onOpenSegmentWorkspace,
   onOpenVisualDetail,
@@ -69,7 +72,6 @@ export function SegmentActionMenu({
   translationActions?: ReactNode;
   displayActions?: ReactNode;
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
-  unifiedRecords?: boolean;
   onOpenSegmentNote: (segment: SourceSegment) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
   onOpenVisualDetail?: (segment: SourceSegment) => void;
@@ -80,13 +82,34 @@ export function SegmentActionMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const pins = useReaderPins();
   const [choice, setChoice] = useState<SourceSegment | null>(null);
+  const [section, setSection] = useState<'actions' | 'display' | 'links'>('actions');
+  const returnTo = useRef<'display' | 'links' | null>(null);
   const segment = choice ?? initialSegment;
   const candidates = listItemSegments(initialSegment);
   const chooseItem = !choice && candidates.length > 1;
   const wholeListSegment = initialWholeListSegment ?? (choice && choice.uid !== initialSegment.uid ? initialSegment : undefined);
   const isListItem = Boolean(listItemAddress(segment.uid));
   const scopeLabel = isListItem ? '列表项' : segmentTypeLabel(segment.segment_type);
+  const run = (action: (target: SourceSegment) => void, target = segment) => () => {
+    onClose();
+    action(target);
+  };
+  const showSection = (next: 'display' | 'links') => {
+    returnTo.current = next;
+    setSection(next);
+  };
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  // Capture the reader trigger once. Opening a submenu replaces its focused row.
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    const menu = menuRef.current;
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected && menu?.contains(document.activeElement)) {
+        trigger.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const viewport = viewportRef.current;
@@ -103,14 +126,18 @@ export function SegmentActionMenu({
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     observer?.observe(menu);
     observer?.observe(viewport);
-    const previous = document.activeElement;
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-    return () => {
-      observer?.disconnect();
-      if (previous instanceof HTMLElement && previous.isConnected && menu.contains(document.activeElement)) previous.focus({ preventScroll: true });
-    };
-  }, [position.x, position.y, segment.uid, chooseItem]);
-  useEffect(() => setChoice(null), [initialSegment, position]);
+    menu.scrollTop = 0;
+    const previousAction = section === 'actions' ? returnTo.current : null;
+    const target = previousAction ? menu.querySelector<HTMLButtonElement>(`[data-section="${previousAction}"]`) : null;
+    (target ?? menu.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'nearest' });
+    if (section === 'actions') returnTo.current = null;
+    return () => observer?.disconnect();
+  }, [position.x, position.y, segment.uid, chooseItem, section]);
+  useEffect(() => {
+    setChoice(null);
+    setSection('actions');
+  }, [initialSegment.uid, position.x, position.y]);
 
   useEffect(() => {
     const closeOnOutsidePointerDown = (event: PointerEvent) => {
@@ -149,10 +176,10 @@ export function SegmentActionMenu({
       ref={menuRef}
       role="menu"
       aria-label={`${scopeLabel}操作`}
-      className="absolute z-[var(--z-menu)] w-72 overflow-y-auto overscroll-contain rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+      className="absolute z-[var(--z-menu)] w-60 overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg motion-safe:animate-in motion-safe:fade-in motion-safe:duration-100"
       data-allow-context-menu="true"
       style={{
-        left: `clamp(0.5rem, ${position.x}px, calc(100vw - 18rem))`,
+        left: `clamp(0.5rem, ${position.x}px, calc(100vw - 15rem))`,
         top: `clamp(0.5rem, ${position.y}px, calc(100vh - 16rem))`,
       }}
       onClick={(event) => event.stopPropagation()}
@@ -163,6 +190,17 @@ export function SegmentActionMenu({
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (event.key === 'ArrowRight' && event.target instanceof HTMLButtonElement && event.target.dataset.section) {
+          event.preventDefault();
+          event.target.click();
+          return;
+        }
+        if ((event.key === 'Escape' || event.key === 'ArrowLeft') && (section !== 'actions' || choice)) {
+          event.preventDefault();
+          if (section !== 'actions') setSection('actions');
+          else setChoice(null);
+          return;
+        }
         if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); onClose(); return; }
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -172,186 +210,70 @@ export function SegmentActionMenu({
         buttons[next]?.focus();
       }}
     >
-      <div className="border-b px-2 py-1.5 text-[11px] text-muted-foreground">
-        <div className="font-medium text-foreground">第 {segment.page_idx + 1} 页 · {scopeLabel}</div>
-        <div className="mt-0.5">{chooseItem ? '请选择要操作的列表项' : isListItem ? '以下操作仅针对当前列表项' : `以下操作针对右键处的整个${scopeLabel}`}</div>
-      </div>
-      {chooseItem ? <>
-        {candidates.map((item, index) => <MenuButton key={item.uid} disabled={false} icon={null}
-          label={`第 ${index + 1} 项`} description={item.text.length > 100 ? `${item.text.slice(0, 100)}…` : item.text}
-          onClick={() => setChoice(item)} />)}
-        <div className="my-1 border-t" />
-        {onAddAssistantContext ? <MenuButton disabled={false} icon={<MessageSquarePlus size={13} aria-hidden="true" />}
-          label="添加整个列表到助手" description="包含当前列表中的所有条目"
-          onClick={() => { onAddAssistantContext(initialSegment); onClose(); }} /> : null}
-        <MenuButton disabled={false} icon={null} label="操作整个列表" description="对整个列表写笔记、批注或复制"
-          onClick={() => setChoice(initialSegment)} />
+      {section !== 'actions' ? <>
+        <MenuButton icon={<ChevronLeft />} label="返回片段操作" onClick={() => setSection('actions')} />
+        {section === 'display' ? displayActions : (
+          <div role="group" aria-label="笔记引用" className="mt-1 border-t border-border pt-1">
+            {sourceBacklinks.map(link => <MenuButton key={link.linkId} icon={<Link2 />}
+              label={link.noteTitle} description={link.noteEntryTitle} showDescription
+              onClick={() => { onClose(); onOpenSourceBacklink(link); }} />)}
+          </div>
+        )}
       </> : <>
-      {sourceBacklinks.length > 0 && !(choice && isListItem) ? (
-        <div className="border-b px-2 py-1.5">
-          <div className="text-[11px] font-semibold text-foreground">
-            {sourceBacklinks.length} 个笔记引用
-          </div>
-          <div className="mt-1 grid gap-1">
-            {sourceBacklinks.slice(0, 4).map((backlink) => (
-              <button
-                className="min-w-0 rounded-sm bg-muted/60 px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted"
-                key={backlink.linkId}
-                title={`${backlink.noteEntryTitle} · ${backlink.noteTitle}`}
-                type="button"
-                onClick={() => {
-                  onOpenSourceBacklink(backlink);
-                  onClose();
-                }}
-              >
-                <div className="truncate font-medium text-foreground">
-                  {backlink.noteTitle}
-                </div>
-                <div className="truncate">{backlink.noteEntryTitle}</div>
-              </button>
-            ))}
-            {sourceBacklinks.length > 4 ? (
-              <div className="px-2 text-[11px] text-muted-foreground">
-                还有 {sourceBacklinks.length - 4} 个引用
-              </div>
-            ) : null}
-          </div>
+        <div className="mb-1 flex items-center justify-between gap-2 border-b border-border px-2 py-1.5 text-xs text-muted-foreground">
+          <span>{chooseItem ? '请选择要操作的列表项' : isListItem ? '仅针对当前列表项' : scopeLabel}</span>
+          <span className="shrink-0 tabular-nums">第 {segment.page_idx + 1} 页</span>
         </div>
-      ) : null}
-      {onOpenVisualDetail && isVisualSegment(segment) ? (
-        <MenuButton disabled={false} icon={<ZoomIn size={13} aria-hidden="true" />} label="放大查看"
-          description="双击也可打开，支持缩放和拖动"
-          onClick={() => { onOpenVisualDetail(segment); onClose(); }} />
-      ) : null}
-      <MenuButton
-        disabled={false}
-        icon={<StickyNote size={13} aria-hidden="true" />}
-        label={unifiedRecords ? "打开片段记录" : "为此处写笔记"}
-        description={unifiedRecords ? undefined : "保存为关联原文的片段笔记"}
-        onClick={() => {
-          onOpenSegmentNote(segment);
-          onClose();
-        }}
-      />
-      <SegmentBookmarkButton segment={segment} menu onDone={onClose} />
-      {!unifiedRecords && <MenuButton
-        disabled={false}
-        icon={<Pencil size={13} aria-hidden="true" />}
-        label="添加批注"
-        description="设置类型、重要性，写下批注说明"
-        onClick={() => {
-          onOpenSegmentAnnotation(segment);
-          onClose();
-        }}
-      />}
-      {pins ? <MenuButton disabled={false} icon={<Pin size={13} aria-hidden="true" />}
-        label={pins.has(segment.uid) ? '查看固钉' : '固定'}
-        description="固定在阅读区，滚动其他页面时继续对照"
-        onClick={() => { pins.pin(segment); onClose(); }} /> : null}
-      {onOpenSegmentWorkspace ? (
-        <>
-          <div className="my-1 border-t" />
-          <MenuButton
-            disabled={false}
-            icon={<PanelRightOpen size={13} aria-hidden="true" />}
-            label="在另一分栏查看片段记录"
-            description="打开记录页，定位到此处的笔记"
-            onClick={() => {
-              onOpenSegmentWorkspace(segment);
-              onClose();
-            }}
-          />
-          <div className="my-1 border-t" />
-        </>
-      ) : null}
-      {onHideSegment && !isListItem ? (
-        <MenuButton
-          disabled={false}
-          icon={<EyeOff size={13} aria-hidden="true" />}
-          label="在重排视图中隐藏此内容"
-          description="仅调整重排显示，保留原始 PDF"
-          onClick={() => {
-            onHideSegment(segment);
-            onClose();
-          }}
-        />
-      ) : null}
-      <MenuButton
-        disabled={!onAddAssistantContext}
-        icon={<MessageSquarePlus size={13} aria-hidden="true" />}
-        label="附到助手对话"
-        description={onAddAssistantContext ? '插入正在编辑的问题，保留原文引用，发送前可移除' : '当前阅读视图未连接助手'}
-        onClick={() => {
-          onAddAssistantContext?.(segment);
-          onClose();
-        }}
-      />
-      {wholeListSegment && onAddAssistantContext ? (
-        <MenuButton disabled={false} icon={<MessageSquarePlus size={13} aria-hidden="true" />}
-          label="添加整个列表到助手" description="包含当前列表中的所有条目"
-          onClick={() => { onAddAssistantContext(wholeListSegment); onClose(); }} />
-      ) : null}
-      {translationActions ?? (onTranslateSegment ? (
-        <MenuButton
-          disabled={false}
-          icon={<Languages size={13} aria-hidden="true" />}
-          label="翻译此处内容"
-          description="使用翻译模型生成此处的中文译文"
-          onClick={() => {
-            onTranslateSegment(segment);
-            onClose();
-          }}
-        />
-      ) : null)}
-      {!isListItem && displayActions}
-      <div className="my-1 border-t" />
-      <MenuButton
-        disabled={!canCopyContent || !onCopyContent}
-        icon={<ClipboardCopy size={13} aria-hidden="true" />}
-        label="复制原文内容"
-        description={canCopyContent && onCopyContent ? '复制此处的文字，不附带论文来源' : '当前内容暂不可复制'}
-        onClick={() => {
-          onCopyContent?.(segment);
-          onClose();
-        }}
-      />
-      <MenuButton
-        disabled={!canCopySourceLink || !onCopySourceLink}
-        icon={<Link2 size={13} aria-hidden="true" />}
-        label="复制原文引用"
-        description={canCopySourceLink && onCopySourceLink ? '含摘录、论文名和页码，粘贴到笔记可回原文' : '当前内容暂不可复制引用'}
-        onClick={() => {
-          onCopySourceLink?.(segment);
-          onClose();
-        }}
-      />
-      {onInsertSegmentImage ? (
-        <MenuButton
-          disabled={!canInsertSegmentImage || !segment.asset_path}
-          icon={<ImagePlus size={13} aria-hidden="true" />}
-          label="将此处图片插入笔记"
-          description={!segment.asset_path ? '此内容没有可插入的图片' : !canInsertSegmentImage ? '请先在另一分栏打开可编辑的笔记' : '插入到当前分屏打开的文档笔记'}
-          onClick={() => {
-            onInsertSegmentImage(segment);
-            onClose();
-          }}
-        />
-      ) : null}
-      {canAddSourceLink && onAddSourceLink ? (
-        <MenuButton
-          disabled={false}
-          icon={<Link2 size={13} aria-hidden="true" />}
-          label="将此处引用插入笔记"
-          description="插入到当前分屏笔记，点击引用可回原文"
-          onClick={() => {
-            onAddSourceLink(segment);
-            onClose();
-          }}
-        />
-      ) : null}
-      <div className="mt-1 border-t px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
-        给部分文字高亮：先拖选文字，再点“仅高亮”。
-      </div>
+        {chooseItem ? <>
+          {candidates.map((item, index) => <MenuButton key={item.uid} icon={null}
+            label={`第 ${index + 1} 项`} description={item.text} showDescription
+            onClick={() => setChoice(item)} />)}
+          <div role="separator" className="my-1 border-t border-border" />
+          <MenuButton icon={<ChevronRight />} label="操作整个列表" onClick={() => setChoice(initialSegment)} />
+          {onAddAssistantContext && <MenuButton icon={<MessageSquarePlus />} label="添加整个列表到助手"
+            onClick={run(onAddAssistantContext, initialSegment)} />}
+        </> : <>
+          {choice && <MenuButton icon={<ChevronLeft />} label="重新选择列表项" onClick={() => setChoice(null)} />}
+          <div role="group" aria-label="片段记录">
+            <MenuButton icon={<StickyNote />} label="打开片段记录" onClick={run(onOpenSegmentNote)} />
+            <SegmentBookmarkButton segment={segment} menu onDone={onClose} />
+            <MenuButton icon={<Pencil />} label="添加批注" onClick={run(onOpenSegmentAnnotation)} />
+            {onOpenSegmentWorkspace && <MenuButton icon={<PanelRightOpen />} label="在另一分栏查看片段记录"
+              onClick={run(onOpenSegmentWorkspace)} />}
+            {pins && <MenuButton icon={<Pin />} label={pins.has(segment.uid) ? '查看固钉' : '固定'}
+              description="固定在阅读区，滚动时继续对照" onClick={run(target => pins.pin(target))} />}
+            {sourceBacklinks.length > 0 && !(choice && isListItem) && <MenuButton icon={<Link2 />}
+              label={`${sourceBacklinks.length} 个笔记引用`} data-section="links" trailing={<ChevronRight />}
+              onClick={() => showSection('links')} />}
+          </div>
+          <div role="group" aria-label="阅读工具" className="mt-1 border-t border-border pt-1 empty:hidden">
+            {onOpenVisualDetail && isVisualSegment(segment) && <MenuButton icon={<ZoomIn />}
+              label="放大查看" description="也可双击打开" onClick={run(onOpenVisualDetail)} />}
+            {onAddAssistantContext && <MenuButton icon={<MessageSquarePlus />} label="附到助手对话"
+              description="附带原文引用，发送前可移除" onClick={run(onAddAssistantContext)} />}
+            {wholeListSegment && onAddAssistantContext && <MenuButton icon={<MessageSquarePlus />}
+              label="添加整个列表到助手" onClick={run(onAddAssistantContext, wholeListSegment)} />}
+            {hasSegmentText(segment) && (translationActions ?? (onTranslateSegment && <MenuButton icon={<Languages />}
+              label="翻译此处内容" onClick={run(onTranslateSegment)} />))}
+          </div>
+          <div role="group" aria-label="复制与插入" className="mt-1 border-t border-border pt-1 empty:hidden">
+            {onCopyContent && <MenuButton disabled={!canCopyContent} icon={<ClipboardCopy />}
+              label="复制原文内容" description="仅复制文字" onClick={run(onCopyContent)} />}
+            {onCopySourceLink && <MenuButton disabled={!canCopySourceLink} icon={<Link2 />}
+              label="复制原文引用" description="包含摘录、论文名与页码" onClick={run(onCopySourceLink)} />}
+            {onInsertSegmentImage && (segment.asset_path || isVisualSegment(segment)) && <MenuButton
+              disabled={!canInsertSegmentImage} icon={<ImagePlus />} label="将此处图片插入笔记"
+              description={canInsertSegmentImage ? undefined : '请先打开可编辑的笔记'} onClick={run(onInsertSegmentImage)} />}
+            {canAddSourceLink && onAddSourceLink && <MenuButton icon={<Link2 />} label="将此处引用插入笔记"
+              onClick={run(onAddSourceLink)} />}
+          </div>
+          {!isListItem && (displayActions || onHideSegment) && <div role="group" aria-label="重排显示" className="mt-1 border-t border-border pt-1">
+            {displayActions && <MenuButton icon={<SlidersHorizontal />} label="此片段显示" data-section="display"
+              trailing={<ChevronRight />} onClick={() => showSection('display')} />}
+            {onHideSegment && <MenuButton icon={<EyeOff />} label="在重排视图中隐藏此内容"
+              description="仅隐藏重排内容，保留原始 PDF" onClick={run(onHideSegment)} />}
+          </div>}
+        </>}
       </>}
     </div>
     </ViewportOverlay>,

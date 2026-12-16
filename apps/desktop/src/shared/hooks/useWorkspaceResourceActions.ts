@@ -20,33 +20,25 @@ import {
   getNoteFilePath,
   importNoteSegmentAsset,
   importMineruClientResult,
-  listAnnotations,
   replaceEntryReadingPdf,
-  listEntries,
   listTrashedEntries,
   openNoteFile,
-  openDevWorkspace,
-  purgeEntry,
   queuePdfParse,
   readNote,
   readPdfReader,
-  refreshParseStatus,
   renamePdfDisplayName,
   revealNoteFile,
-  resetWorkspaceRoot,
   restoreEntry,
   retryPdfParse,
   saveNoteMarkdownAs,
   renameTag,
-  setWorkspaceRoot,
   submitQueuedPdfParse,
   updateAnnotation,
   updateEntryMeta,
   updateNote,
   deleteAnnotation,
   deleteSegmentNote,
-  upsertSegmentNote,
-  type AnnotationCatalogRecord
+  upsertSegmentNote
 } from '../ipc/workspaceApi';
 import { readAutoParseOnPdfImport } from '../lib/parserSettings';
 import { DuplicatePdfError, PdfDuplicateCancelledError, ensurePdfIsNew, type ConfirmPdfDuplicate } from '../lib/pdfDuplicate';
@@ -69,7 +61,6 @@ type StateSetter<T> = Dispatch<SetStateAction<T>>;
 type UseWorkspaceResourceActionsOptions = {
   confirmPdfDuplicate?: ConfirmPdfDuplicate;
   entries: EntryMeta[];
-  refreshAnnotationCatalog: (workspaceRoot?: string | null) => Promise<AnnotationCatalogRecord[]>;
   refreshEntries: (workspaceRoot?: string | null) => Promise<void>;
   refreshTrashItems: (workspaceRoot?: string | null) => Promise<unknown>;
   root: string | null;
@@ -87,7 +78,6 @@ type UseWorkspaceResourceActionsOptions = {
 export function useWorkspaceResourceActions({
   confirmPdfDuplicate,
   entries,
-  refreshAnnotationCatalog,
   refreshEntries,
   refreshTrashItems,
   root,
@@ -722,25 +712,6 @@ export function useWorkspaceResourceActions({
     [entries, refreshEntries, refreshTrashItems, root]
   );
 
-  const purgeWorkspaceEntry = useCallback(
-    async (entryId: string) => {
-      if (!root) {
-        return;
-      }
-      try {
-        await purgeEntry(root, entryId);
-        setTrashedEntries((current) => current.filter((entry) => entry.id !== entryId));
-        setError(null);
-        await refreshTrashItems(root);
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : String(caught));
-        await refreshEntries(root);
-        throw caught;
-      }
-    },
-    [refreshEntries, refreshTrashItems, root]
-  );
-
   const readEntryPdfReader = useCallback(
     async (entryId: string, recordsOnly = false) => {
       if (!root) {
@@ -789,7 +760,7 @@ export function useWorkspaceResourceActions({
         throw new Error('workspace is not open');
       }
       if (annotation.annotationId) {
-        const annotations = await updateAnnotation(
+        return updateAnnotation(
           root,
           entryId,
           annotation.annotationId,
@@ -797,10 +768,8 @@ export function useWorkspaceResourceActions({
           annotation.content,
           annotation.importance
         );
-        await refreshAnnotationCatalog(root);
-        return annotations;
       }
-      const annotations = await createAnnotation(
+      return createAnnotation(
         root,
         entryId,
         annotation.segmentUid,
@@ -809,10 +778,8 @@ export function useWorkspaceResourceActions({
         annotation.importance,
         annotation.textSelection
       );
-      await refreshAnnotationCatalog(root);
-      return annotations;
     },
-    [refreshAnnotationCatalog, root]
+    [root]
   );
 
   const removeAnnotation = useCallback(
@@ -821,10 +788,10 @@ export function useWorkspaceResourceActions({
         throw new Error('workspace is not open');
       }
       const annotations = await deleteAnnotation(root, entryId, annotationId);
-      await Promise.all([refreshAnnotationCatalog(root), refreshTrashItems(root)]);
+      await refreshTrashItems(root);
       return annotations;
     },
-    [refreshAnnotationCatalog, refreshTrashItems, root]
+    [refreshTrashItems, root]
   );
 
   const readMarkdownNote = useCallback(
@@ -969,7 +936,6 @@ export function useWorkspaceResourceActions({
     deleteWorkspaceTag,
     deleteWorkspaceEntry,
     restoreWorkspaceEntry,
-    purgeWorkspaceEntry,
     readEntryPdfReader,
     saveSegmentNote,
     removeSegmentNote,

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { displayWorkspacePath } from '@/shared/lib/workspacePath';
 import { CloudRebaseline } from './CloudRebaseline';
-import { CloudContents } from './CloudContents';
+import { CloudStorageCleanup } from './CloudStorageCleanup';
 import { CloudSyncConflicts } from './CloudSyncConflicts';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { cloudAccount, type CloudBindingPreview, type CloudLibrary, type CloudSyncPreview, type CloudSyncState } from '@/shared/ipc/cloudAccountApi';
 
-export function CloudSyncControls({ active }: { active: boolean }) {
+export function CloudSyncControls({ active, onStorageChanged }: { active: boolean; onStorageChanged?: () => void }) {
   const [state, setState] = useState<CloudSyncState | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
@@ -23,6 +23,7 @@ export function CloudSyncControls({ active }: { active: boolean }) {
   const alive = useRef(true);
   const generation = useRef(0);
   const currentRoot = useRef<string | null>(null);
+  const statusRequest = useRef(0);
   const acceptState = useCallback((value: CloudSyncState) => {
     if (currentRoot.current && currentRoot.current !== value.root) {
       generation.current++;
@@ -42,21 +43,24 @@ export function CloudSyncControls({ active }: { active: boolean }) {
   }, []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; }; }, []);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    const request = ++statusRequest.current;
     const value = await cloudAccount<CloudSyncState>({ action: 'sync_status' });
-    if (alive.current) acceptState(value);
+    if (!alive.current || request !== statusRequest.current) throw new DOMException('状态已更新', 'AbortError');
+    acceptState(value);
     return value;
-  }
+  }, [acceptState]);
   useEffect(() => {
     if (!active) return;
     let valid = true;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      const request = statusRequest.current;
       try {
         const value = await cloudAccount<CloudSyncState>({ action: 'sync_status' });
-        if (valid) acceptState(value);
+        if (valid && request === statusRequest.current) acceptState(value);
       } catch (reason) {
-        if (valid) setReadError(typeof reason === 'string' ? reason : '无法读取同步状态');
+        if (valid && request === statusRequest.current) setReadError(typeof reason === 'string' ? reason : '无法读取同步状态');
       }
       if (valid) timer = setTimeout(() => void poll(), 1500);
     }
@@ -77,11 +81,12 @@ export function CloudSyncControls({ active }: { active: boolean }) {
   const conflictCount = state?.conflict_count ?? result?.conflicts ?? 0;
   const needsRetry = !!(state?.task.error || state?.schedule?.blocked || result?.failures.length || result?.uploads_blocked);
   const status = !state || readError ? '' : !state.binding ? '未开启' : state.task.running ? '正在同步'
-    : state.control?.paused ? '已暂停' : needsRetry || conflictCount || state.conflict_error ? '待处理'
-    : state.schedule?.retry_at ? '等待重试' : result?.pending ? '等待同步' : '已开启';
+    : state.control?.paused ? '已暂停' : conflictCount || state.conflict_error || result?.uploads_blocked || state.schedule?.blocked ? '待处理'
+    : state.schedule?.retry_at ? '等待重试' : needsRetry ? '待处理' : result?.pending ? '等待同步' : '已开启';
   return <div id="data-cloud-sync" className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">当前资料库同步</h3>
+      {state && <Button size="sm" variant="ghost" className="order-last ml-auto text-muted-foreground" onClick={() => setMaintenance(true)}>同步维护</Button>}
       {status && <span className="rounded bg-muted px-2 py-1 text-xs" role="status">{status}</span>}
     </div>
     {readError && <p role="alert" className="text-xs text-destructive">{readError}，正在自动重试。</p>}
@@ -153,9 +158,9 @@ export function CloudSyncControls({ active }: { active: boolean }) {
             try {
               const task = await cloudAccount<CloudSyncState['task']>({ action: 'sync_run', root: state.root });
               if (task.cancelled) throw new DOMException('已取消本次同步', 'AbortError');
-              if (task.error) throw task.error;
-              if (!task.result) throw '同步结果缺失，请核对后重试';
-              if (task.result.uploads_blocked || task.result.failures.length || task.result.conflicts) throw '同步尚未全部完成，具体原因见下方同步问题。';
+              // The status below owns persisted failures, conflicts and quota
+              // messages. Copying them into action errors survives recovery.
+              if (!task.error && !task.result) throw '同步结果缺失，请核对后重试';
             } finally {
               await refresh();
             }
@@ -169,20 +174,24 @@ export function CloudSyncControls({ active }: { active: boolean }) {
                 setCancelling(false); setError(typeof reason === 'string' ? reason : '取消未完成');
               });
           }}>{cancelling ? '正在取消…' : '取消本次'}</Button>}
-          <CloudContents key={state.root + ':contents'} root={state.root} />
-          <Button size="sm" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => setMaintenance(true)}>同步维护</Button>
         </div>
-        <Dialog open={maintenance} onOpenChange={setMaintenance}>
-          <DialogContent layout="bounded" className="h-auto max-h-[calc(100%-2rem)]">
-            <DialogHeader><DialogTitle>同步维护</DialogTitle><DialogDescription>服务器恢复、设备长期离线或旧版本快照缺失时，可在这里重新核对。</DialogDescription></DialogHeader>
-            <DialogBody className="space-y-3 text-sm">
-              <p>重新核对会先比较本地与云端，确认后才更新同步基线；不会直接覆盖尚未确认的冲突。</p>
-              <CloudRebaseline key={state.root + ':rebaseline'} root={state.root} disabled={state.task.running} onChanged={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />
-              {state.task.running && <p className="text-xs text-muted-foreground">请等待当前同步完成，或先取消本次同步。</p>}
-            </DialogBody>
-          </DialogContent>
-        </Dialog>
       </>}
+      <Dialog open={maintenance} onOpenChange={setMaintenance}>
+        <DialogContent layout="bounded" className="h-auto max-h-[calc(100%-2rem)]">
+          <DialogHeader><DialogTitle>同步维护</DialogTitle><DialogDescription>日常同步无需维护。以下操作会先预览，确认后才生效。</DialogDescription></DialogHeader>
+          <DialogBody className="space-y-4 text-sm">
+            {state.binding && <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">设备长期离线或旧快照缺失时，重新比较本地与云端，保留未解决的冲突。</p>
+              <CloudRebaseline key={state.root} root={state.root} disabled={state.task.running} onChanged={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />
+            </div>}
+            <div className="space-y-2 not-first:border-t not-first:pt-3">
+              <p className="text-xs text-muted-foreground">空间不足时，可清理账户中不再使用的历史版本。当前资料不会删除。</p>
+              <CloudStorageCleanup disabled={state.task.running} onCleaned={onStorageChanged} />
+            </div>
+            {state.task.running && <p className="text-xs text-muted-foreground">请等待本次同步完成。</p>}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
       {state.schedule?.blocked && <p role="status" className="text-xs">自动同步等待处理，请核对账号、配额或错误后重试。</p>}
       {!!state.schedule?.retry_at && <p role="status" className="text-xs">网络暂不可用，将自动重试。</p>}
       {state.task.cancelled && <p role="status" className="text-xs">本次同步已取消，可以再次同步。</p>}

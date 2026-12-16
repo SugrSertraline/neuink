@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
@@ -66,7 +67,7 @@ export function TodoWidget({ widget, allLists = false }: { widget: DailyWidget; 
         {todo.date ? <p className="pl-5 text-[11px] text-muted-foreground">{todo.date}</p> : null}
       </>}
     </li>)}</ul> : <p className="py-2 text-muted-foreground">{widget.selected_date_only ? `${model.date} 没有符合条件的待办。` : '没有未完成待办。'}</p>}
-    {deleted.length ? <details><summary className="cursor-pointer text-muted-foreground">已删除 {deleted.length} 项</summary>{deleted.map(todo => <div key={todo.id} className="flex items-center gap-1 py-1"><span className="min-w-0 flex-1 truncate">{todo.text}</span><Button size="xs" variant="ghost" disabled={model.busy} onClick={() => void update({ ...todo, deleted: false })}>恢复</Button></div>)}</details> : null}
+    {deleted.length ? <ContentPreviewDialog label={`已删除 ${deleted.length} 项`} title="已删除的待办">{deleted.map(todo => <div key={todo.id} className="flex items-center gap-1 py-1"><span className="min-w-0 flex-1 truncate">{todo.text}</span><Button size="xs" variant="ghost" disabled={model.busy} onClick={() => void update({ ...todo, deleted: false })}>恢复</Button></div>)}</ContentPreviewDialog> : null}
     {visible.length < todos.length ? <Button size="xs" variant="ghost" disabled={model.busy} onClick={() => void model.mutate(state => ({ ...state, widgets: state.widgets.map(item => item.id === widget.id ? { ...item, expanded: true } : item) }))}>显示全部 {todos.length} 项</Button> : null}
   </div>;
 }

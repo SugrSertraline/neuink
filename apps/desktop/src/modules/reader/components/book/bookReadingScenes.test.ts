@@ -18,8 +18,6 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key));
 });
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-const tick = (time: number) => { const queue = [...frames.values()]; frames.clear(); queue.forEach(cb => cb(time)); };
-
 it.each([1, -1] as const)('renders a continuous sheet in direction %s and releases GPU resources', direction => {
   const host = document.createElement('div'); document.body.append(host);
   const geometry = vi.spyOn(BufferGeometry.prototype, 'dispose'), material = vi.spyOn(Material.prototype, 'dispose'), texture = vi.spyOn(Texture.prototype, 'dispose');

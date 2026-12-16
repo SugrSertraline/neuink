@@ -5,7 +5,7 @@ import { sameWorkspacePath } from '../lib/workspacePath';
 export const RESEARCH_READ_TOOLS = ['search_papers', 'arxiv_search', 'search_web', 'read_webpage'] as const;
 export const RESEARCH_TOOLS = [...RESEARCH_READ_TOOLS, 'import_papers'] as const;
 export function isResearchTool(name: string) { return RESEARCH_TOOLS.some(id => id === name); }
-export type ResearchSettings = { papers_enabled: boolean; web_enabled: boolean; has_web_key: boolean; use_tavily: boolean };
+export type ResearchSettings = { papers_enabled: boolean; web_enabled: boolean; has_web_key: boolean; has_jcr_key?: boolean; use_tavily: boolean };
 export type PaperCacheSource = 'research' | 'arxiv_search';
 export type PaperSelection = { paperId: string; cacheSource: PaperCacheSource; snapshotId?: string };
 export type ResearchPaper = {
@@ -42,8 +42,11 @@ function researchMetadata(row: ResearchPaper): Partial<ResearchPaper> {
   return metadata;
 }
 export const getResearchSettings = () => invoke<ResearchSettings>('get_research_settings');
-export const saveResearchSettings = (request: Omit<ResearchSettings, 'has_web_key'> & { web_key?: string }) =>
-  invoke<ResearchSettings>('save_research_settings', { request });
+export const saveResearchSettings = async (request: Omit<ResearchSettings, 'has_web_key' | 'has_jcr_key'> & { web_key?: string; jcr_key?: string }) => {
+  const state = await invoke<ResearchSettings>('save_research_settings', { request });
+  window.dispatchEvent(new Event('neuink:research-settings'));
+  return state;
+};
 export const previewResearchImport = (root: string, paper_ids: string[]) =>
   invoke<ResearchPaper[]>('preview_research_import', { request: { root, paper_ids } });
 export const approveResearchImport = (root: string, paper_ids: string[], expected: ResearchPaper[], approval_id: string) =>

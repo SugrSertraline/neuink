@@ -66,13 +66,11 @@ type SettingsPanelProps = WorkspaceChangeCallbacks & {
   onBack?: () => void;
   onOpenMineruClientGuide: () => void;
   parserEndpoint: string;
-  parserApiKey: string;
   readerPreferences: ReaderPreferences;
   themePreset: AppThemePresetId;
   themePresets: AppThemePreset[];
   uiScale: UiScale;
   onParserEndpointChange: (value: string) => void;
-  onParserApiKeyChange: (value: string) => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onSettingsChanged?: (settings: LlmSettingsState) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
@@ -100,13 +98,11 @@ export function SettingsPanel({
   onBack,
   onOpenMineruClientGuide,
   parserEndpoint,
-  parserApiKey,
   readerPreferences,
   themePreset,
   themePresets,
   uiScale,
   onParserEndpointChange,
-  onParserApiKeyChange,
   onReaderPreferencesChange,
   onResetWorkspaceRoot,
   onBeforeWorkspaceChange,
@@ -589,8 +585,7 @@ export function SettingsPanel({
       baseUrl={baseUrl}
       busy={busy}
       cachedModelCatalog={cachedModelCatalog}
-      customParserEndpoint={parserEndpoint}
-      customParserApiKey={parserApiKey}
+      parserEndpoint={parserEndpoint}
       readerPreferences={draftReaderPreferences}
       assignments={assignments}
       editingId={editingId}
@@ -633,7 +628,6 @@ export function SettingsPanel({
       onProviderMetadataSelect={applyProviderPreset}
       onNewProfile={newProfile}
       onParserEndpointChange={onParserEndpointChange}
-      onParserApiKeyChange={onParserApiKeyChange}
       onReaderPreferencesChange={setDraftReaderPreferences}
       onProviderPresetSelect={(value) => {
         if (value === '__custom__') {

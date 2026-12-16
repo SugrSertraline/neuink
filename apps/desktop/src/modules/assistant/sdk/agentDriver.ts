@@ -21,7 +21,6 @@ import type { AssistantContextUsage } from '@/shared/types/modelTranscript';
 import type { RequestToolApproval } from '../runtime/toolApproval';
 import { availableTurnTools, toolCallError } from './toolAvailability';
 import { researchFailureMessage } from './researchRecovery';
-import { TOOL_FAILURE_INSTRUCTIONS } from './toolFailurePolicy';
 import { canReplayAssistantTool } from '../runtime/durableExecution';
 import { arxivGateStatus, arxivGateMessage } from '@/shared/lib/arxivGateStatus';
 import { toolPaperSelections } from '../research/researchPaperSelection';

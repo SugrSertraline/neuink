@@ -7,7 +7,7 @@ import {
   type ReflowVisualSize
 } from '@/shared/lib/readerPreferences';
 
-import type { ReflowSegmentGroup } from './buildReflowBlocks';
+import { visualComponentKey, type ReflowSegmentGroup } from './buildReflowBlocks';
 import { type ReflowComponentKey } from '@/shared/lib/reflowContentPreferences';
 
 const ReflowComponentPreferencesContext = createContext(
@@ -84,16 +84,15 @@ export function reflowGroupVisualSize(
 }
 
 export function reflowComponentKeyForGroup(group: ReflowSegmentGroup): ReflowComponentKey {
-  if (group.body.raw_type === 'chart') return 'chart';
-  if (group.body.raw_type === 'image' || group.body.segment_type === 'figure') return 'figure';
+  const visual = visualComponentKey(group.body);
+  if (visual) return visual;
+  if (group.body.block_role === 'caption' || group.body.block_role === 'footnote') return 'supportingText';
 
   switch (group.body.segment_type) {
     case 'heading':
       return 'heading';
     case 'list':
       return 'list';
-    case 'table':
-      return 'table';
     case 'math':
       return 'math';
     case 'code':

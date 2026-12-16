@@ -5,9 +5,12 @@ import type { SourceSegment } from '@/shared/types/domain';
 import { useReadingNavigation } from '../navigation/ReadingNavigation';
 import { ReaderPinsContext } from './ReaderPinsContext';
 import { PinnedSegmentPanel } from './PinnedSegmentPanel';
+import { ReaderFigureGallery } from './ReaderFigureGallery';
 
 type Pin = { segment: SourceSegment; offset: number; focusVersion: number };
-type Props = { children: ReactNode; entryId: string; workspaceRoot: string | null; pdfDocument: PDFDocumentProxy | null;
+type Props = { children: ReactNode; entryId: string; workspaceRoot: string | null; pdfDocument: PDFDocumentProxy | null; reflow?: boolean;
+  figures?: SourceSegment[]; pdfError?: string | null; onRetryPdf?: () => void;
+  onRequirePdfDocument?: () => void;
   scrollRef: RefObject<HTMLDivElement>; onLocate: (segment: SourceSegment) => boolean };
 
 /** One reading pane owns its pins; switching papers/workspaces cannot leak old content. */
@@ -15,24 +18,30 @@ export function ReaderPinnedSegments(props: Props) {
   return <ReaderPinsSession key={JSON.stringify([props.workspaceRoot, props.entryId])} {...props} />;
 }
 
-function ReaderPinsSession({ children, entryId, workspaceRoot, pdfDocument, scrollRef, onLocate }: Props) {
+function ReaderPinsSession({ children, entryId, workspaceRoot, pdfDocument, scrollRef, onLocate, reflow, figures, onRequirePdfDocument, pdfError, onRetryPdf }: Props) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [pins, setPins] = useState<Pin[]>([]);
   const navigation = useReadingNavigation();
   const restoreFocus = useRef(false);
   const documentRef = useRef(pdfDocument);
   useLayoutEffect(() => {
-    if (documentRef.current !== pdfDocument) { documentRef.current = pdfDocument; setPins([]); }
-  }, [pdfDocument]);
+    if (documentRef.current !== pdfDocument) {
+      if (!reflow || documentRef.current) setPins([]);
+      documentRef.current = pdfDocument;
+    }
+  }, [pdfDocument, reflow]);
   const pin = useCallback((segment: SourceSegment) => {
+    if (!pdfDocument && segment.segment_type === 'figure') onRequirePdfDocument?.();
     setPins(current => {
       const existing = current.find(item => item.segment.uid === segment.uid);
       return [...current.filter(item => item !== existing), existing
         ? { ...existing, focusVersion: existing.focusVersion + 1 }
         : { segment, offset: current.length % 5, focusVersion: 1 }];
     });
-  }, []);
-  const context = useMemo(() => ({ pin, has: (uid: string) => pins.some(item => item.segment.uid === uid) }), [pin, pins]);
+  }, [pdfDocument, onRequirePdfDocument]);
+  const context = useMemo(() => ({
+    pin, has: (uid: string) => pins.some(item => item.segment.uid === uid)
+  }), [pin, pins]);
   const activate = (uid: string) => setPins(current => {
     const selected = current.find(item => item.segment.uid === uid);
     return !selected || current[current.length - 1] === selected ? current : [...current.filter(item => item !== selected), selected];
@@ -57,7 +66,10 @@ function ReaderPinsSession({ children, entryId, workspaceRoot, pdfDocument, scro
   };
   return <ReaderPinsContext.Provider value={context}>
     <div ref={setHost} className="relative h-full min-h-0 w-full min-w-0" data-reader-pins-host>
-      {children}
+      <ReaderFigureGallery figures={figures} entryId={entryId} workspaceRoot={workspaceRoot} pdfDocument={pdfDocument}
+        onRequirePdfDocument={onRequirePdfDocument} pdfError={pdfError} onRetryPdf={onRetryPdf} onLocate={locate}>
+        {children}
+      </ReaderFigureGallery>
       {host && pins.length > 0 ? createPortal(
         <div className="pointer-events-none absolute inset-0 z-[var(--z-reader-preview)] overflow-hidden" data-reader-pins-layer>
           {pins.map((item, index) => <PinnedSegmentPanel key={item.segment.uid} host={host} segment={item.segment}

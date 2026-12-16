@@ -33,6 +33,6 @@ export function SelectionTranslationSettings({ active, modelConnections, onServi
         <Button size="xs" variant="outline" className="mt-2" onClick={() => { setServices(null); setAttempt(n => n + 1); }}>重新读取配置</Button></div>}
       {modelConnections}
     </div>}
-    <p className="mt-3 text-xs leading-5 text-muted-foreground">当前翻译目标为简体中文；服务按各自账户额度计费。收起配置不会丢失未保存的修改。</p>
+    <p className="mt-3 text-xs leading-5 text-muted-foreground">当前翻译目标为简体中文。各服务按账户额度计费，切换设置页时保留未保存的修改。</p>
   </SettingsGroup>;
 }

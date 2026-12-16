@@ -12,7 +12,7 @@ use neuink_domain::{
     ContentItem, EntryId, EntryMeta, NoteId, PdfParseStatus, SegmentUid, SourceLink, TagId,
 };
 use neuink_parser::{
-    normalize_mineru_zip, CustomEndpointParserProvider, ParseTask, ParseTaskState,
+    normalize_mineru_zip, OxrProvider, ParseTask, ParseTaskState, OFFICIAL_MINERU_ENDPOINT,
 };
 use neuink_workspace::note::NoteDocument;
 use neuink_workspace::reading_pdf::{PdfPairSummary, ReadingPdfVerifier};
@@ -1466,6 +1466,17 @@ fn queued_parse_response(
     })
 }
 
+pub(super) fn oxr_provider(endpoint: &str, api_key: Option<String>) -> Result<OxrProvider, String> {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    let allowed = matches!(endpoint, "https://free-oxr.somark.cn/api/v1/parse/async" | "https://somark.cn/api/v1/parse/async");
+    #[cfg(test)]
+    let allowed = allowed || endpoint.starts_with("http://127.0.0.1:");
+    if !allowed {
+        return Err("此解析服务已停用，请在 PDF 解析设置中选择可用服务。".into());
+    }
+    OxrProvider::new(endpoint, api_key).map_err(|e| e.to_string())
+}
+
 pub(super) async fn submit_pdf_parse_task(
     workspace: &neuink_workspace::Workspace,
     entry_id: &EntryId,
@@ -1473,27 +1484,30 @@ pub(super) async fn submit_pdf_parse_task(
     api_key: Option<String>,
 ) -> Result<ImportAndParsePdfResponse, String> {
     // The scheduler has atomically claimed Queued -> Uploading before reaching here.
-    workspace
-        .clear_segments(entry_id)
-        .map_err(|error| error.to_string())?;
-    workspace
-        .clear_mineru_outputs(entry_id)
-        .map_err(|error| error.to_string())?;
-    let pdf_path = workspace
-        .entry_pdf_path(entry_id)
-        .map_err(|error| error.to_string())?;
-    let provider = match CustomEndpointParserProvider::with_api_key(endpoint.clone(), api_key) {
-        Ok(provider) => provider,
-        Err(error) => {
-            return parser_submit_failed_response(
-                workspace,
-                entry_id,
-                error.to_string(),
-                Some(endpoint),
-            );
+    let oxr = if endpoint == OFFICIAL_MINERU_ENDPOINT {
+        None
+    } else {
+        match oxr_provider(&endpoint, api_key) {
+            Ok(provider) => Some(provider),
+            Err(error) => return parser_submit_failed_response(workspace, entry_id, error, Some(endpoint)),
         }
     };
-    match provider.submit_pdf_task(&pdf_path).await {
+    let pdf_path = workspace.entry_pdf_path(entry_id).map_err(|e| e.to_string())?;
+    let bytes = match tauri::async_runtime::spawn_blocking(move || fs::read(pdf_path)).await {
+        Ok(Ok(bytes)) => bytes,
+        failed => {
+            let message = if failed.is_err() { "读取 PDF 中断" } else { "无法读取 PDF" };
+            return parser_submit_failed_response(workspace, entry_id, message.into(), Some(endpoint));
+        }
+    };
+    let submitted = match oxr {
+        Some(provider) => provider.submit(bytes).await,
+        None => match super::mineru::official::provider().await {
+            Ok(provider) => provider.submit(bytes).await,
+            Err(error) => return parser_submit_failed_response(workspace, entry_id, error, Some(endpoint)),
+        },
+    };
+    match submitted {
         Ok(task) => {
             set_parse_state(
                 workspace,
@@ -1568,115 +1582,46 @@ pub async fn refresh_parse_status<R: Runtime>(
         }
     }
 
-    let provider = CustomEndpointParserProvider::with_api_key(endpoint.clone(), request.api_key)
-        .map_err(|error| error.to_string())?;
-
-    let task = provider
-        .fetch_task_status(&task_id)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    match task.state {
-        ParseTaskState::Succeeded => {
-            let result = match provider.fetch_task_result_with_raw(&task.task_id).await {
-                Ok(result) => result,
-                Err(error) => {
-                    let message = error.to_string();
-                    let entry = set_parse_state_with_task(
-                        &workspace,
-                        &request.entry_id,
-                        PdfParseStatus::Parsing,
-                        Some(format!("任务完成，但结果暂不可用：{message}")),
-                        Some(task.task_id),
-                        Some(endpoint),
-                    )?;
-                    return Ok(RefreshParseStatusResponse {
-                        translation_notice: None,
-                        entry,
-                        segment_count: None,
-                    });
-                }
-            };
-            if let Some(zip_bytes) = &result.zip_bytes {
-                workspace
-                    .write_mineru_output_zip(&request.entry_id, zip_bytes)
-                    .map_err(|error| error.to_string())?;
+    let (task, result) = if endpoint == OFFICIAL_MINERU_ENDPOINT {
+        super::mineru::official::provider().await?.poll(&task_id).await
+    } else {
+        oxr_provider(&endpoint, request.api_key)?.poll(&task_id).await
+    }.map_err(|e| e.to_string())?;
+    let id = request.entry_id;
+    if let Some(result) = result {
+        let segments = result.document.segments;
+        let count = segments.len();
+        let entry = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(zip) = result.zip_bytes {
+                // The task must still own this entry. Stage the ZIP and segments together.
+                workspace.apply_account_parse_result(&id, &task_id, &endpoint, &zip, &segments)
+                    .map_err(|e| e.to_string())
+            } else {
+                workspace.clear_mineru_outputs(&id).map_err(|e| e.to_string())?;
+                workspace.write_segments(&id, &segments).map_err(|e| e.to_string())?;
+                set_parse_state_with_task(
+                    &workspace, &id, PdfParseStatus::Succeeded, Some(format!("解析完成：{count} 个片段")),
+                    Some(task_id), Some(endpoint),
+                )
             }
-            if let Some(raw_response) = &result.raw_response {
-                workspace
-                    .write_mineru_output_response(&request.entry_id, raw_response)
-                    .map_err(|error| error.to_string())?;
-            }
-            workspace
-                .write_segments(&request.entry_id, &result.document.segments)
-                .map_err(|error| error.to_string())?;
-            let entry = set_parse_state_with_task(
-                &workspace,
-                &request.entry_id,
-                PdfParseStatus::Succeeded,
-                Some(format!(
-                    "Parsed {} segments",
-                    result.document.segments.len()
-                )),
-                Some(task.task_id),
-                Some(endpoint),
-            )?;
-            let translation_notice =
-                start_configured_auto_translation(&app, request.root.clone(), &request.entry_id)
-                    .await.err();
-            Ok(RefreshParseStatusResponse {
-                translation_notice,
-                entry,
-                segment_count: Some(result.document.segments.len()),
-            })
-        }
-        ParseTaskState::Failed => {
-            let message = failure_status_message(&provider, &task).await;
-            let entry = set_parse_state_with_task(
-                &workspace,
-                &request.entry_id,
-                PdfParseStatus::Failed,
-                Some(message),
-                Some(task.task_id),
-                Some(endpoint),
-            )?;
-            Ok(RefreshParseStatusResponse {
-                translation_notice: None,
-                entry,
-                segment_count: None,
-            })
-        }
-        ParseTaskState::Canceled => {
-            let entry = set_parse_state_with_task(
-                &workspace,
-                &request.entry_id,
-                PdfParseStatus::Canceled,
-                Some(task_status_message(&task)),
-                Some(task.task_id),
-                Some(endpoint),
-            )?;
-            Ok(RefreshParseStatusResponse {
-                translation_notice: None,
-                entry,
-                segment_count: None,
-            })
-        }
-        ParseTaskState::Queued | ParseTaskState::Parsing | ParseTaskState::Unknown => {
-            let entry = set_parse_state_with_task(
-                &workspace,
-                &request.entry_id,
-                PdfParseStatus::Parsing,
-                Some(task_status_message(&task)),
-                Some(task.task_id),
-                Some(endpoint),
-            )?;
-            Ok(RefreshParseStatusResponse {
-                translation_notice: None,
-                entry,
-                segment_count: None,
-            })
-        }
+        }).await.map_err(|_| "解析结果写入中断")??;
+        let translation_notice = start_configured_auto_translation(&app, request.root, &entry.id).await.err();
+        return Ok(RefreshParseStatusResponse { entry, segment_count: Some(count), translation_notice });
     }
+    let status = match task.state {
+        ParseTaskState::Failed => PdfParseStatus::Failed,
+        ParseTaskState::Canceled => PdfParseStatus::Canceled,
+        _ => PdfParseStatus::Parsing,
+    };
+    let message = Some(task_status_message(&task));
+    let entry = if parse.status == status && parse.message == message {
+        entry
+    } else {
+        workspace.update_account_parse_state_if_current(
+            &id, &task_id, &endpoint, PdfParseStatus::Parsing, status, message,
+        ).map_err(|e| e.to_string())?
+    };
+    Ok(RefreshParseStatusResponse { entry, segment_count: None, translation_notice: None })
 }
 
 async fn start_configured_auto_translation<R: Runtime>(
@@ -1771,6 +1716,7 @@ fn parser_submit_failed_response(
 }
 
 fn task_status_message(task: &ParseTask) -> String {
+    if let Some(message) = &task.message { return message.clone(); }
     let state = match task.state {
         ParseTaskState::Queued => "queued",
         ParseTaskState::Parsing => "parsing",
@@ -1779,30 +1725,5 @@ fn task_status_message(task: &ParseTask) -> String {
         ParseTaskState::Canceled => "canceled",
         ParseTaskState::Unknown => "unknown",
     };
-    match &task.message {
-        Some(message) => format!("{state}: {message}"),
-        None => state.to_string(),
-    }
-}
-
-async fn failure_status_message(
-    provider: &CustomEndpointParserProvider,
-    task: &ParseTask,
-) -> String {
-    if let Some(message) = task
-        .message
-        .as_ref()
-        .filter(|message| !message.trim().is_empty())
-    {
-        return format!("failed: {message}");
-    }
-
-    match provider.fetch_task_failure_message(&task.task_id).await {
-        Ok(Some(message)) if !message.trim().is_empty() => format!("failed: {message}"),
-        Ok(_) => "failed: MinerU reported that parsing failed, but did not return an error detail"
-            .to_string(),
-        Err(error) => format!(
-            "failed: MinerU reported that parsing failed; failed to fetch error detail: {error}"
-        ),
-    }
+    state.to_string()
 }

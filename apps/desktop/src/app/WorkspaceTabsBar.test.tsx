@@ -383,6 +383,22 @@ describe('WorkspaceTabsBar pointer interaction', () => {
     expect(document.querySelector('.workspace-tab-drag-preview')).toBeNull();
   });
 
+  it('debounces bursts on the focused tab but switches targets immediately', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 800, 40));
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { onSelect, tabs } = setup();
+    const press = (index: number) => fireEvent.click(tabs[index].querySelector('button')!);
+    for (let i = 0; i < 20; i++) { press(0); now += 35; }
+    expect(onSelect).toHaveBeenCalledOnce();
+    press(1);
+    press(0);
+    expect(onSelect).toHaveBeenCalledTimes(3);
+    now += 200;
+    press(0);
+    expect(onSelect).toHaveBeenCalledTimes(4);
+  });
+
   it('keeps a normal tab click selectable', () => {
     const { onSelect, tabs } = setup();
     fireEvent.click(tabs[0].querySelector('button')!);

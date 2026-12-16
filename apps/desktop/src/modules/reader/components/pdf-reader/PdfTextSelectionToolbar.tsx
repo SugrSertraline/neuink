@@ -49,6 +49,7 @@ export type PendingPdfTextSelection = {
 };
 
 export type PdfTextSelectionToolbarProps = {
+  onIdea?: (input: { segment: SourceSegment; text: string }) => void;
   autoTranslate?: boolean;
   visible?: boolean;
   pending: PendingPdfTextSelection | null;
@@ -61,12 +62,13 @@ export type PdfTextSelectionToolbarProps = {
 export function PdfTextSelectionToolbar(props: PdfTextSelectionToolbarProps) {
   const host = useContext(ReadingSelectionToolbarContext);
   const owner = useId();
-  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk]);
+  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea]);
   useEffect(() => () => host?.release(owner), [host, owner]);
   return host ? null : <PdfTextSelectionToolbarContent {...props} />;
 }
 
 export function PdfTextSelectionToolbarContent({
+  onIdea,
   autoTranslate = false,
   visible = true,
   pending: incomingPending,
@@ -311,6 +313,7 @@ export function PdfTextSelectionToolbarContent({
         selectionAvailable={Boolean(incomingPending)}
         onTranslate={pending.original || onTranslate ? () => void translate() : undefined}
         onAsk={onAsk ? intent => { if (incomingPending) onAsk({ segment:incomingPending.segment, text:incomingPending.selection.text }, intent); } : undefined}
+        onIdea={onIdea ? () => { if (incomingPending) onIdea({ segment: incomingPending.segment, text: incomingPending.selection.text }); } : undefined}
         onHighlight={onApply ? () => void apply('') : undefined}
         onAnnotate={onApply ? () => { if (incomingPending) setPanel(current => current === 'annotation' ? null : 'annotation'); } : undefined}
         onCopy={() => void copy(pending.selection.text.replace(/\n+/g, ' '), '选中文字已复制')} />

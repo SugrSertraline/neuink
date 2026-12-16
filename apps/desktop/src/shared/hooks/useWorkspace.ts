@@ -1,58 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  applyTagProposal,
-  applyEntryMetaProposal,
-  createAnnotation,
-  createEntry,
-  createNote,
-  createNoteSourceLink,
-  createTag,
-  deleteEntry,
-  deleteNote,
-  deleteTag,
-  getNoteFilePath,
-  listAnnotations,
   listEntries,
   listTrashedEntries,
   listTrashItems,
   restoreTrashItem,
+  purgeEntry,
   purgeTrashItem,
   emptyEntryTrash,
-  openNoteFile,
   openDevWorkspace,
-  purgeEntry,
-  queuePdfParse,
-  readNote,
-  readPdfReader,
   refreshParseStatus,
-  revealNoteFile,
   resetWorkspaceRoot,
-  restoreEntry,
-  retryPdfParse,
-  saveNoteMarkdownAs,
-  renameTag,
   createAndSetWorkspaceRoot,
-  switchWorkspaceRoot as switchWorkspaceRootApi,
-  submitQueuedPdfParse,
-  updateAnnotation,
-  updateEntryMeta,
-  updateNote,
-  deleteAnnotation,
-  upsertSegmentNote,
-  type AnnotationCatalogRecord
+  switchWorkspaceRoot as switchWorkspaceRootApi
 } from '../ipc/workspaceApi';
 import type {
-  Annotation,
-  AnnotationId,
-  AnnotationImportance,
   EntryMeta,
-  NoteId,
-  TagId,
   TagMeta,
   TrashItem
 } from '../types/domain';
-import type { AssistantEntryMetaProposal, AssistantTagProposal } from '../types/assistant';
 import { useWorkspaceResourceActions } from './useWorkspaceResourceActions';
 import { listTagArchives, TAG_ARCHIVES_CHANGED } from '../ipc/tagReadingApi';
 import { createWorkspaceReadScope } from './workspaceReadScope';
@@ -91,7 +57,6 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
   useEffect(() => () => readScope.open(null), [readScope]);
   const [root, setRoot] = useState<string | null>(null);
   const [entries, setEntries] = useState<EntryMeta[]>([]);
-  const [annotationRecords, setAnnotationRecords] = useState<AnnotationCatalogRecord[]>([]);
   const [trashedEntries, setTrashedEntries] = useState<EntryMeta[]>([]);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
   const [tags, setTags] = useState<TagMeta[]>([]);
@@ -134,6 +99,7 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
         return;
       }
       const entriesCurrent = readScope.begin(workspaceRoot, 'entries');
+      const trashedCurrent = readScope.begin(workspaceRoot, 'trashedEntries');
       const trashCurrent = readScope.begin(workspaceRoot, 'trash');
       await Promise.all([
         listEntries(workspaceRoot).then(entries => {
@@ -142,7 +108,7 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
           selectFirstEntry(entries);
         }),
         listTrashedEntries(workspaceRoot).then(entries => {
-          if (entriesCurrent()) setTrashedEntries(entries);
+          if (trashedCurrent()) setTrashedEntries(entries);
         }),
         listTrashItems(workspaceRoot).then(items => {
           if (trashCurrent()) setTrashItems(items);
@@ -182,13 +148,11 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     }) => {
       readScope.open(workspace.root);
       const trashCurrent = readScope.begin(workspace.root, 'trash');
-      const annotationsCurrent = readScope.begin(workspace.root, 'annotations');
       parseStatusRefreshInFlight.current = false;
       lastParseStatusRefreshAt.current = 0;
       setIsRefreshingParseStatus(false);
       setRoot(workspace.root);
       setEntries(workspace.entries);
-      setAnnotationRecords([]);
       setTrashedEntries(workspace.trashed_entries);
       setTrashItems([]);
       void listTrashItems(workspace.root).then(items => { if (trashCurrent()) setTrashItems(items); }).catch((caught) => {
@@ -198,26 +162,8 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
       selectFirstEntry(workspace.entries);
       setError(null);
       setStatus('ready');
-      void listAnnotations(workspace.root)
-        .then(records => { if (annotationsCurrent()) setAnnotationRecords(records); })
-        .catch((caught) => {
-          if (annotationsCurrent()) setError(caught instanceof Error ? caught.message : String(caught));
-        });
     },
     [readScope, selectFirstEntry]
-  );
-
-  const refreshAnnotationCatalog = useCallback(
-    async (workspaceRoot = root) => {
-      if (!workspaceRoot) {
-        return [];
-      }
-      const current = readScope.begin(workspaceRoot, 'annotations');
-      const records = await listAnnotations(workspaceRoot);
-      if (current()) setAnnotationRecords(records);
-      return records;
-    },
-    [readScope, root]
   );
 
   useEffect(() => {
@@ -229,12 +175,11 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
       const current = readScope.begin(root, 'tags');
       void Promise.all([
         refreshEntries(root),
-        refreshAnnotationCatalog(root),
         zoteroCatalogTags(root).then(tags => { if (!closed && current()) setTags(tags); })
       ]).catch(failed);
     }, failed);
     return () => { closed = true; stop(); };
-  }, [root, readScope, refreshEntries, refreshAnnotationCatalog]);
+  }, [root, readScope, refreshEntries]);
 
   const refreshTrashItems = useCallback(
     async (workspaceRoot = root) => {
@@ -317,9 +262,7 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
 
 
   const {
-    ensureTagPath,
     createWorkspaceEntry,
-    submitQueuedParse,
     createLibraryEntry,
     importPdfForEntry,
     importPdfForSelectedEntry,
@@ -341,7 +284,6 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     deleteWorkspaceTag,
     deleteWorkspaceEntry,
     restoreWorkspaceEntry,
-    purgeWorkspaceEntry,
     readEntryPdfReader,
     saveSegmentNote,
     removeSegmentNote,
@@ -358,7 +300,6 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
   } = useWorkspaceResourceActions({
     confirmPdfDuplicate,
     entries,
-    refreshAnnotationCatalog,
     refreshEntries,
     refreshTrashItems,
     root,
@@ -377,37 +318,53 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     if (!root) return;
     try {
       await restoreTrashItem(root, entryId, trashId);
-      await Promise.all([refreshEntries(root), refreshAnnotationCatalog(root)]);
+      await refreshEntries(root);
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
       throw caught;
     }
-  }, [refreshAnnotationCatalog, refreshEntries, root]);
+  }, [refreshEntries, root]);
 
-  const purgeWorkspaceTrashItem = useCallback(async (entryId: string, trashId: string) => {
+  // Remove committed rows immediately and coalesce the follow-up read across a batch.
+  // A failed read must never turn a successful permanent deletion into a retry.
+  const trashRefresh = useRef<number>();
+  useEffect(() => () => window.clearTimeout(trashRefresh.current), [root]);
+  const purge = useCallback(async (entryId: string, target: 'entry' | 'contents' | { trashId: string }) => {
     if (!root) return;
+    const current = readScope.session(root);
+    if (!current()) return;
     try {
-      await purgeTrashItem(root, entryId, trashId);
-      await refreshTrashItems(root);
-      setError(null);
+      if (target === 'entry') await purgeEntry(root, entryId);
+      else if (target === 'contents') await emptyEntryTrash(root, entryId);
+      else await purgeTrashItem(root, entryId, target.trashId);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      if (current()) setError(caught instanceof Error ? caught.message : String(caught));
       throw caught;
     }
-  }, [refreshTrashItems, root]);
-
-  const emptyWorkspaceEntryTrash = useCallback(async (entryId: string) => {
-    if (!root) return;
-    try {
-      await emptyEntryTrash(root, entryId);
-      await refreshTrashItems(root);
-      setError(null);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-      throw caught;
+    if (!current()) return;
+    setError(null);
+    if (target === 'entry') {
+      readScope.begin(root, 'trashedEntries');
+      setTrashedEntries(entries => entries.filter(entry => entry.id !== entryId));
     }
-  }, [refreshTrashItems, root]);
+    const latest = readScope.begin(root, 'trash');
+    setTrashItems(items => items.filter(item => {
+      if (item.entry_id !== entryId) return true;
+      if (target === 'entry') return false;
+      if (target === 'contents') return item.kind === 'entry';
+      return item.trash_id !== target.trashId;
+    }));
+    window.clearTimeout(trashRefresh.current);
+    trashRefresh.current = window.setTimeout(() => {
+      if (!latest()) return;
+      void listTrashItems(root).then(items => { if (latest()) setTrashItems(items); })
+        .catch(() => { if (latest()) setError('删除已完成，回收站列表更新失败。'); });
+    }, 180);
+  }, [readScope, root]);
+  const purgeWorkspaceEntry = useCallback((id: string) => purge(id, 'entry'), [purge]);
+  const purgeWorkspaceTrashItem = useCallback((id: string, trashId: string) => purge(id, { trashId }), [purge]);
+  const emptyWorkspaceEntryTrash = useCallback((id: string) => purge(id, 'contents'), [purge]);
 
   const refreshParsingEntries = useCallback(
     async (
@@ -510,7 +467,6 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     selectedEntryId,
     status,
     tags,
-    annotationRecords,
     error,
     applyEntryTagPaths,
     applyWorkspaceEntryMetaProposal,
@@ -539,7 +495,6 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     restoreWorkspaceTagArchive,
     refreshEntries,
     refreshTrashItems,
-    refreshAnnotationCatalog,
     refreshParsingEntries,
     restoreWorkspaceEntry,
     restoreWorkspaceTrashItem,
@@ -562,27 +517,4 @@ export function useWorkspace(confirmPdfDuplicate?: ConfirmPdfDuplicate) {
     renameWorkspacePdfDisplayName,
     setSelectedEntryId
   };
-}
-
-function cleanFields(fields: Record<string, string>) {
-  return Object.fromEntries(
-    Object.entries(fields)
-      .map(([key, value]) => [key.trim(), value.trim()])
-      .filter(([key, value]) => key.length > 0 && value.length > 0 && key.toLowerCase() !== 'title')
-  );
-}
-
-function cleanTagPaths(paths: string[]) {
-  return [...new Set(paths.map(normalizeTagPath).filter((path) => path.length > 0))];
-}
-
-function normalizeTagPath(path: string) {
-  return splitTagPath(path).join('/');
-}
-
-function splitTagPath(path: string) {
-  return path
-    .split('/')
-    .map((part) => part.trim())
-    .filter(Boolean);
 }

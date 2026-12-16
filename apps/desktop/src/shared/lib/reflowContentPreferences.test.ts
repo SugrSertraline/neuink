@@ -5,6 +5,14 @@ import { resolveReflowContent } from './reflowContentPreferences';
 
 beforeEach(() => localStorage.clear());
 describe('reflow content preferences', () => {
+  it.each(['source', 'translation', 'bilingual', 'sentences'] as const)('keeps visual defaults independent of the %s preset', mode => {
+    expect(resolveReflowContent('heading', mode).image).toBe(false);
+    for (const type of ['figure', 'table', 'chart'] as const) {
+      expect(resolveReflowContent(type, mode)).toMatchObject({ image: true, parsed: false, translation: false });
+      expect(resolveReflowContent(type, mode, { parsed: true }, { translation: true }))
+        .toMatchObject({ image: true, parsed: type !== 'figure', translation: type !== 'figure' });
+    }
+  });
   it('keeps legacy sizes while defaulting images, tables and charts to the original', () => {
     localStorage.setItem('neuink.reader.preferences', JSON.stringify({ reflowComponents: { table: { visible: true, size: 'large' } } }));
     const preferences = readStoredReaderPreferences();
@@ -21,7 +29,7 @@ describe('reflow content preferences', () => {
     expect(readStoredReaderPreferences()).toEqual(preferences);
   });
   it('overrides only explicitly selected segment fields while inheriting subsequent type changes', () => {
-    const result = resolveReflowContent('figure', 'source', { original: false, translation: true, parsed: true }, { parsed: false });
+    const result = resolveReflowContent('chart', 'source', { original: false, translation: true, parsed: true }, { parsed: false });
     expect(result).toMatchObject({ image: false, translation: true, parsed: false });
   });
   it('persists the fourth display mode without changing the original bilingual layout', () => {
@@ -48,7 +56,16 @@ describe('reflow content preferences', () => {
   });
   it('migrates legacy original flags by type without conflating images with parsed text', () => {
     expect(resolveReflowContent('paragraph', 'source', { original: false })).toMatchObject({ image: false, parsed: false });
-    expect(resolveReflowContent('figure', 'source', { original: true }, { image: false, parsed: true })).toMatchObject({ image: false, parsed: true });
+    expect(resolveReflowContent('table', 'source', { original: true }, { image: false, parsed: true })).toMatchObject({ image: false, parsed: true });
+    expect(resolveReflowContent('figure', 'source', { original: false }, { image: false, parsed: true })).toMatchObject({ image: true, parsed: false });
     expect(resolveReflowContent('paragraph', 'source', { image: true })).toMatchObject({ image: true, parsed: true });
   });
+});
+
+it('keeps customized figure and table settings when switching the paragraph layout', () => {
+  const initial = readStoredReaderPreferences();
+  const content = { figure: { image: false, parsed: true, translation: false }, table: { image: true, parsed: false } };
+  const next = withReflowTranslationMode({ ...initial, reflowComponents: { ...initial.reflowComponents, content } }, 'sentences');
+  expect(next.reflowComponents.content).toMatchObject(content);
+  expect(reflowDisplayOptions(next)).toEqual({ original: 'sentences', translation: true });
 });

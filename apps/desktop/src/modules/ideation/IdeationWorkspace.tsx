@@ -17,7 +17,7 @@ import { placeCard } from './ideationUtils';
 import { cardErrorMessages, classifyCardError } from './generateCards';
 import { ResearchPlanError } from './researchPlan';
 import { recommendMethods, type MethodAdvice } from './methodRecommendations';
-import { sectionForNode, reorderWorksheetCards, worksheetSections, type WorksheetSection, isWorksheetCard, setWorksheetValue, worksheetFields, worksheetNodes, worksheetReportState, worksheetValue, type WorksheetField } from './researchWorksheet';
+import { sectionForNode, reorderWorksheetCards, worksheetSections, isWorksheetCard, setWorksheetValue, worksheetFields, worksheetNodes, worksheetReportState, worksheetValue, type WorksheetField } from './researchWorksheet';
 type Props = { root: string; entries: LibraryEntry[]; trashedEntries?: LibraryEntry[]; onOpenTrash?: () => void; onOpenEntry: (id: string) => void; onOpenSource?: (target: SourceLinkOpenTarget) => void };
 export function IdeationWorkspace(props: Props) {
   const context = useIdeationContext();

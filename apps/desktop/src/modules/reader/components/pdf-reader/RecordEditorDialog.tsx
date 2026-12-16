@@ -7,13 +7,14 @@ type Props = {
   title: string;
   dirty: boolean;
   busy: boolean;
+  saveDisabledReason?: string;
   onClose: () => void;
   onDiscard: () => void;
   onSave: () => Promise<boolean>;
   children: ReactNode;
 };
 
-export function RecordEditorDialog({ title, dirty, busy, onClose, onDiscard, onSave, children }: Props) {
+export function RecordEditorDialog({ title, dirty, busy, saveDisabledReason, onClose, onDiscard, onSave, children }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [failed, setFailed] = useState(false);
   const [trigger] = useState(() => document.activeElement);
@@ -35,7 +36,7 @@ export function RecordEditorDialog({ title, dirty, busy, onClose, onDiscard, onS
     else onClose();
   };
   const save = async () => {
-    if (saving.current || busy || !dirty) return;
+    if (saving.current || busy || !dirty || saveDisabledReason) return;
     saving.current = true;
     setFailed(false);
     setConfirm(false);
@@ -69,12 +70,13 @@ export function RecordEditorDialog({ title, dirty, busy, onClose, onDiscard, onS
       <DialogTitle className="sr-only">{title}</DialogTitle>
       <DialogBody className="overflow-hidden [scrollbar-gutter:auto]"><div className="h-full min-h-0" ref={body}>{children}</div></DialogBody>
       <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border px-4 py-2">
-        {!failed && <span className="mr-auto hidden text-xs text-muted-foreground @sm/dialog:inline">Ctrl + S 保存</span>}
-        {failed && <span role="alert" className="mr-auto text-xs text-destructive">保存未完成，编辑内容已保留</span>}
+        {saveDisabledReason || failed
+          ? <span role="alert" className="mr-auto text-xs text-destructive">{saveDisabledReason ?? '保存未完成，编辑内容已保留'}</span>
+          : <span className="mr-auto hidden text-xs text-muted-foreground @sm/dialog:inline">Ctrl + S 保存</span>}
         {dirty && <Button size="sm" variant="outline" disabled={busy} onClick={close}>取消编辑</Button>}
-        <Button size="sm" aria-keyshortcuts="Control+S Meta+S" disabled={busy || !dirty} onClick={() => void save()}>{busy ? '保存中…' : '保存'}</Button>
+        <Button size="sm" aria-keyshortcuts="Control+S Meta+S" disabled={busy || !dirty || Boolean(saveDisabledReason)} onClick={() => void save()}>{busy ? '保存中…' : '保存'}</Button>
       </div>
-      <UnsavedSegmentChangesDialog open={confirm} busy={busy} onCancel={() => setConfirm(false)}
+      <UnsavedSegmentChangesDialog open={confirm} busy={busy} saveDisabledReason={saveDisabledReason} onCancel={() => setConfirm(false)}
         onDiscard={onDiscard} onSave={() => void save()} />
     </DialogContent>
   </Dialog>;

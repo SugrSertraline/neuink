@@ -414,6 +414,15 @@ describe('AssistantComposerEditor draft restoration', () => {
   });
 });
 
+it('appends a reading prompt once and retains existing writing', async () => {
+  const props = { ...editorProps(textDraft('已有问题')), draftQuestion: '请对照方法', appendReadingQuestion: true };
+  const view = render(<AssistantComposerEditor {...props} />);
+  await waitFor(() => expect(view.container.textContent).toContain('请对照方法'));
+  view.rerender(<AssistantComposerEditor {...props} onDraftQuestionConsumed={vi.fn()} />);
+  expect(view.container.textContent).toContain('已有问题');
+  expect(view.container.textContent?.match(/请对照方法/g)).toHaveLength(1);
+});
+
 function textDraft(text: string): AssistantComposerDraft {
   return {
     document: {

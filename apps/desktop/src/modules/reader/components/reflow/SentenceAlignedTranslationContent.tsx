@@ -1,7 +1,7 @@
-import { SentenceTranslationLauncher } from '../../translation/SentenceTranslationAction';
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { PaperTextPreview } from '../navigation/PaperReferences';
+import { useReflowComponentPreferences } from './ReflowComponentPreferencesContext';
 import { alignSavedTranslation, splitAcademicSentences } from '../../translation/sentenceAlignment';
 import { cn } from '@/lib/utils';
 
@@ -14,16 +14,14 @@ export function SentenceAlignedTranslationContent({ source, savedTranslation, sh
 }) {
   const aligned = useMemo(() => savedTranslation ? alignSavedTranslation(source, savedTranslation) : null,
     [source, savedTranslation]);
-  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} markdown={markdown} segmentType="paragraph"
+  const { imageClickToOpen } = useReflowComponentPreferences();
+  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} imageDetailEnabled={imageClickToOpen} markdown={markdown} segmentType="paragraph"
     sourceEntryId={entryId} workspaceRoot={workspaceRoot} />;
-  const sentenceAction = (sentence: string) => workspaceRoot && segmentUid && source.indexOf(sentence) >= 0 && source.indexOf(sentence) === source.lastIndexOf(sentence)
-    ? <SentenceTranslationLauncher target={{ root: workspaceRoot, entryId, segmentUid, paragraph: source, sentence, start: source.indexOf(sentence) }} /> : null;
   const sourceRows = <div className="grid min-w-0 gap-3">
     {splitAcademicSentences(source).map((sentence, index) => <div key={index} lang="en" data-reading-segment-uid={segmentUid}
       data-reading-sentence-index={index}
       className={cn('min-w-0 rounded-sm', focusedSentenceIndex === index && 'bg-primary/10 ring-1 ring-primary/40')}>
       {preview(sentence)}
-      {showTranslation ? sentenceAction(sentence) : null}
     </div>)}
   </div>;
   if (!showTranslation) return <div className="grid min-w-0 gap-3" data-paragraph-translation="sentences">
@@ -46,7 +44,6 @@ export function SentenceAlignedTranslationContent({ source, savedTranslation, sh
           'bg-primary/10 ring-1 ring-primary/40')}>
         {showOriginal ? <div lang="en">{preview(pair.source)}</div> : null}
         <div lang="zh-CN" className="break-words text-[0.95em] text-muted-foreground">{preview(pair.translation)}</div>
-        {pair.sourceEndIndex === pair.sourceStartIndex + 1 ? sentenceAction(pair.source) : null}
       </div>)}
     </div> : <div className="min-w-0 space-y-1">
       {showOriginal ? sourceRows : null}

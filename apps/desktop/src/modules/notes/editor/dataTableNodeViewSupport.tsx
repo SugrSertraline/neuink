@@ -1,22 +1,14 @@
-import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import {
   EyeOff,
-  GripHorizontal,
-  GripVertical,
   Plus,
-  Search,
   Trash2
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
 
 import {
-  cloneDataTable,
-  createEmptyDataTableCell,
-  makeDataTableId,
-  normalizeDataTable,
   type DataTableCell,
   type DataTableCellValue,
   type DataTableColumn,
@@ -52,28 +44,6 @@ type ResizePreview = {
   columnId: string;
   width: number;
 };
-
-type TableDragState = {
-  from: number;
-  kind: 'column' | 'row';
-  over: number;
-};
-
-type DataTableMenuState =
-  | {
-      clientX: number;
-      clientY: number;
-      kind: 'column';
-      sourceIndex: number;
-      visibleColIndex: number;
-    }
-  | {
-      clientX: number;
-      clientY: number;
-      displayRowIndex: number;
-      kind: 'row';
-      rowIndex: number;
-    };
 
 const COLUMN_TYPES: Array<{ label: string; value: DataTableColumnType }> = [
   { label: '文本', value: 'text' },
@@ -122,7 +92,7 @@ export function renderCellEditor({
   };
 
   const commonClass =
-    'block min-h-10 w-full bg-transparent px-2 py-1.5 text-sm leading-5 outline-none placeholder:text-slate-300';
+    'block min-h-10 w-full bg-transparent px-2 py-1.5 text-sm leading-5 outline-none placeholder:text-muted-foreground';
   const commonProps = {
     onClick: (event: React.MouseEvent<HTMLElement>) => onSelect(event.shiftKey),
     onFocus: () => onSelect(false),
@@ -190,7 +160,7 @@ export function renderCellEditor({
         className={cn(
           commonClass,
           column.type === 'status' && 'font-medium text-primary',
-          column.type === 'select' && 'text-slate-700'
+          column.type === 'select' && 'text-foreground'
         )}
         placeholder={column.type === 'status' ? '状态' : '选项'}
         value={cellDisplayText(cell)}
@@ -226,8 +196,7 @@ export function ColumnHeaderMenu({
   onUpdateType,
   selectionActions,
   sortDirection,
-  top,
-  typeLabel
+  top
 }: {
   canDelete: boolean;
   canHide: boolean;
@@ -252,7 +221,6 @@ export function ColumnHeaderMenu({
   };
   sortDirection: DataTableViewConfig['sorts'][number]['direction'] | null;
   top: number;
-  typeLabel: string;
 }) {
   useEffect(() => {
     const close = () => onRequestClose();
@@ -514,7 +482,7 @@ export function EdgeAddButton({
     <button
       aria-label={ariaLabel}
       className={cn(
-        'absolute z-30 flex items-center justify-center rounded-md border border-primary/25 bg-white text-primary/75 opacity-0 shadow-sm transition hover:border-primary/45 hover:bg-primary/5 hover:text-primary group-hover/datatable-grid:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+        'absolute z-30 flex items-center justify-center rounded-md border border-primary/25 bg-card text-primary/75 opacity-0 shadow-sm transition hover:border-primary/45 hover:bg-primary/5 hover:text-primary group-hover/datatable-grid:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
         vertical ? '[&>svg]:rotate-90' : '',
         className
       )}

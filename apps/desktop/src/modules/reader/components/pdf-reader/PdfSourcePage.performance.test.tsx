@@ -28,6 +28,7 @@ import * as pdfRenderQueue from './pdfRenderQueue';
 import type { PageSegments, SegmentRegionItem } from './types';
 import { pdfBlockDrag } from '@/shared/lib/pdfBlockDrag';
 import { groupSegmentsByPage } from './readerUtils';
+import { recordSource } from './recordStack';
 import { buildPreviewLayout } from './SegmentRegion';
 
 const originalResizeObserver = globalThis.ResizeObserver;
@@ -271,15 +272,11 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 100 });
     act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 0');
-    expect(ui.getAllByRole('button', { name: '打开片段记录' })).toHaveLength(1);
-    const recordAction = ui.getByRole('button', { name: '打开片段记录' });
-    fireEvent.pointerDown(recordAction, { button: 0 });
-    expect(recordAction.isConnected).toBe(true);
-    fireEvent.pointerUp(recordAction, { button: 0 });
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 201 });
     act(() => vi.advanceTimersByTime(20));
     act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
-    expect(ui.getAllByRole('button', { name: '打开片段记录' })).toHaveLength(1);
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 1');
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 400 });
     act(() => vi.advanceTimersByTime(20));
@@ -366,6 +363,34 @@ describe('PdfSourcePage performance boundaries', () => {
     }
   });
 
+  it('retains only the geometry of open records while zooming, including source aliases', () => {
+    const doc = createPage(80);
+    doc.regions[3].bbox = [100, 200, 600, 450];
+    doc.regions[7].sourceSegment = { ...doc.regions[7].segment, uid: 'source-7' };
+    doc.regions[8].sourceSegment = doc.regions[7].sourceSegment;
+    const page = cloneElement(pdfSourcePage(doc), {
+      renderEnabled: true, recordAnchors: new Set(['segment-3', 'source-7']),
+    });
+    const result = render(page);
+    const regions = () => Array.from(result.container.querySelectorAll<HTMLElement>('[data-source-segment-uid]'));
+    expect(regions()).toHaveLength(80);
+    for (const pageWidth of [960, 720]) {
+      result.rerender(cloneElement(page, { pageWidth, suppressRegions: true }));
+      const anchors = regions();
+      expect(anchors).toHaveLength(2);
+      expect(recordSource(result.container, 'segment-3')).toBe(anchors[0]);
+      expect(recordSource(result.container, 'source-7')).toBe(anchors[1]);
+      expect(result.container.querySelector('[data-segment-uid]')).toBeNull();
+      expect(anchors.every(el => el.getAttribute('aria-hidden') === 'true' && el.tabIndex === -1)).toBe(true);
+      const { left, top, width, height } = anchors[0].style;
+      expect([left, top, width, height]).toEqual(['10%', '20%', '50%', '25%']);
+    }
+    result.rerender(cloneElement(page, { suppressRegions: true, recordAnchors: undefined }));
+    expect(regions()).toHaveLength(0);
+    result.rerender(page);
+    expect(regions()).toHaveLength(80);
+  });
+
   it('keeps the translated page visible while zoom temporarily suppresses region interactions', () => {
     const translation: TranslatedSegment = {
       error: null,
@@ -381,6 +406,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const page = cloneElement(pdfSourcePage(createPage(1)), {
       renderEnabled: true,
       translationBySegmentUid: new Map([['segment-0', translation]]),
+      recordAnchors: new Set(['segment-0']),
       translationMode: 'replace',
       translationVisible: true,
     });
@@ -389,6 +415,7 @@ describe('PdfSourcePage performance boundaries', () => {
 
     result.rerender(cloneElement(page, { pageWidth: 960, suppressRegions: true }));
     expect(result.getByText('缩放后仍可阅读的译文')).toBeTruthy();
+    expect(result.container.querySelectorAll('[data-source-segment-uid="segment-0"]')).toHaveLength(1);
     expect(result.container.querySelector('[data-segment-uid="segment-0"]')?.getAttribute('role')).toBeNull();
 
     result.rerender(cloneElement(page, { pageWidth: 960, suppressRegions: false }));

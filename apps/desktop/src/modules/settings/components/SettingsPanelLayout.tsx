@@ -2,6 +2,7 @@ import { visibleSettingsTab } from '../settingsCatalog';
 import { ArrowLeft } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
+import { LoadingStatus } from '@/components/ui/loading-status';
 import { Tabs } from '@/components/ui/tabs';
 import type { LlmApiProtocol } from '@/shared/ipc/assistantApi';
 import type { ReaderPreferences } from '@/shared/lib/readerPreferences';
@@ -65,8 +66,7 @@ export type SettingsPanelLayoutProps = {
   baseUrl: string;
   busy: boolean;
   cachedModelCatalog: { models: ModelPreset[]; updatedAt: string } | null;
-  customParserEndpoint: string;
-  customParserApiKey: string;
+  parserEndpoint: string;
   readerPreferences: ReaderPreferences;
   assignments: import('@/shared/lib/modelRouting').ModelAssignments;
   editingId: string | null;
@@ -91,7 +91,6 @@ export type SettingsPanelLayoutProps = {
   onNameChange: (value: string) => void;
   onNewProfile: () => void;
   onParserEndpointChange: (value: string) => void;
-  onParserApiKeyChange: (value: string) => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onProviderPresetSelect: (label: string) => void;
   onProviderMetadataSelect?: (preset: ProviderPreset) => void;
@@ -175,7 +174,8 @@ export function SettingsPanelLayout(props: SettingsPanelLayoutProps) {
           </fieldset>
         </div>
         {props.feedback?.length ? <div className="settings-feedback" aria-live="polite">{props.feedback.map(item => <div key={item.key} className={item.error ? 'text-destructive' : 'text-muted-foreground'}>
-          <span>{item.message}</span>{item.retry && <Button size="xs" variant="outline" onClick={item.retry}>重试</Button>}
+          {item.key === 'loading' ? <LoadingStatus label={item.message} /> : <span>{item.message}</span>}
+          {item.retry && <Button size="xs" variant="outline" onClick={item.retry}>重试</Button>}
         </div>)}</div> : null}
       </div>
     </Tabs>

@@ -1,83 +1,26 @@
-import { MessageSquare, PanelRight, Search, Settings } from 'lucide-react';
 import {
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState
+  type ReactNode
 } from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger
 } from '@/components/ui/tooltip';
 import {
-  entryContentSurface,
-  entryContentId,
-  initialWorkspaceSurfaceLayout,
-  surfaceKey,
-  workspaceSurfaceReducer,
-  type WorkspacePaneId
-} from './workspaceSurface';
-import {
-  resolveActiveActivityPanel,
   type SidePanel
 } from './activityBarState';
 import {
-  clampWorkspaceSplitLeftWidth,
   WORKSPACE_SPLIT_DIVIDER_WIDTH,
   WORKSPACE_SPLIT_NOTE_MIN_WIDTH,
   WORKSPACE_SPLIT_STANDARD_MIN_WIDTH
 } from './workspaceSplit';
-import { AssistantPanel } from '../modules/assistant/components/AssistantPanel';
-import type { AssistantComposerDraft } from '../modules/assistant/components/AssistantComposerEditor';
-import type { SourceLinkOpenTarget } from '../modules/notes/editor/SourceLinkNode';
-import { LibrarySidebar, type LibraryEntry, type LibraryView } from '../modules/library/components/LibrarySidebar';
-import { buildTagPathById } from '../modules/library/utils/tagTree';
-import { ReaderPane } from '../modules/reader/components/ReaderPane';
-import type { PdfJumpRequest, SidePaneState, SidePaneTarget } from '../modules/reader/types';
-import { SearchDialog } from '../modules/search/components/SearchDialog';
-import { SearchPanel } from '../modules/search/components/SearchPanel';
-import { useSearchIndexStatus } from '../modules/search/hooks/useSearchIndexStatus';
-import { JobStatusDock } from '../shared/components/JobStatusDock';
-import { TitleBar } from '../shared/components/TitleBar';
-import { useToast } from '../shared/hooks/useToast';
-import { useWorkspace } from '../shared/hooks/useWorkspace';
-import { useWorkspaceJobs } from '../shared/hooks/useWorkspaceJobs';
+import { type LibraryEntry, type LibraryView } from '../modules/library/components/LibrarySidebar';
 import {
-  APP_THEME_STORAGE_KEY,
-  APP_THEME_PRESETS,
-  readStoredThemePreset,
-  type AppThemePresetId
-} from '../shared/lib/themePresets';
-import {
-  persistReaderPreferences,
-  readStoredReaderPreferences,
-  type ReaderPreferences
-} from '../shared/lib/readerPreferences';
-import {
-  applyNoteProposal,
   isSciverseConversationSource,
   type Conversation,
   type ConversationSourceLink
 } from '../shared/ipc/assistantApi';
-import type {
-  AssistantActiveNote,
-  AssistantActiveSegment,
-  AssistantContext,
-  AssistantContextAddOptions,
-  AssistantContextInput,
-  AssistantNoteProposal,
-  AssistantEntryMetaProposal,
-  AssistantTagProposal
-} from '../shared/types/assistant';
 
 import type {
   SearchIndexBuildStatus,
@@ -85,17 +28,7 @@ import type {
 } from '../shared/ipc/workspaceApi';
 import type { EntryMeta } from '../shared/types/domain';
 
-export const DEFAULT_MINERU_ENDPOINT = '';
-// Internal and organization-specific service addresses belong in the local .env only.
-// Keep the source fallback empty so public builds do not expose deployment details.
-export const LEGACY_MINERU_ENDPOINTS = new Set(
-  String(import.meta.env.VITE_LEGACY_MINERU_ENDPOINTS ?? '')
-    .split(',')
-    .map((endpoint: string) => endpoint.trim())
-    .filter(Boolean)
-);
 export const PARSER_ENDPOINT_STORAGE_KEY = 'neuink.parserEndpoint';
-export const PARSER_API_KEY_STORAGE_KEY = 'neuink.parserApiKey';
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'neuink.sidebarWidth';
 export const SIDEBAR_OPEN_STORAGE_KEY = 'neuink.sidebarOpen';
 export const SIDE_PANEL_STORAGE_KEY = 'neuink.sidePanel';
@@ -109,16 +42,6 @@ export const DEFAULT_SIDEBAR_WIDTH = 280;
 export const WORKSPACE_SPLIT_WIDTH_STORAGE_KEY = 'neuink.workspaceSplitLeftWidth';
 export const WORKSPACE_SPLIT_RATIO_STORAGE_KEY = 'neuink.workspaceSplitRatio';
 export const ENTRY_CONTENT_TAB_PREFIX = 'entry-content:';
-
-export const EMPTY_SIDE_PANE: SidePaneState = {
-  pinned: false,
-  requestKey: 0,
-  target: null
-};
-
-export function entryContentTabValue(entryId: string, contentId: string) {
-  return ENTRY_CONTENT_TAB_PREFIX + entryId + '|' + contentId;
-}
 
 export function parseEntryContentTab(tab: string) {
   if (!tab.startsWith(ENTRY_CONTENT_TAB_PREFIX)) {
@@ -148,12 +71,6 @@ export function readStoredSidebarWidth(key = SIDEBAR_WIDTH_STORAGE_KEY, fallback
   const raw = window.localStorage.getItem(key);
   const saved = raw === null ? NaN : Number(raw);
   return Number.isFinite(saved) ? clampSidebarWidth(saved) : fallback;
-}
-
-export function readStoredBoolean(key: string, fallback: boolean) {
-  if (typeof window === 'undefined') return fallback;
-  const value = window.localStorage.getItem(key);
-  return value === null ? fallback : value === '1';
 }
 
 export function readStoredSidePanel(): SidePanel {
@@ -210,11 +127,6 @@ export function getWorkspaceSplitContainerWidth() {
     WORKSPACE_SPLIT_STANDARD_MIN_WIDTH * 2 + WORKSPACE_SPLIT_DIVIDER_WIDTH,
     window.innerWidth - DEFAULT_SIDEBAR_WIDTH
   );
-}
-
-export function getDefaultWorkspaceSplitLeftWidth() {
-  const containerWidth = getWorkspaceSplitContainerWidth();
-  return clampWorkspaceSplitLeftWidth(containerWidth / 2, containerWidth);
 }
 
 export function toLibraryEntry(entry: EntryMeta, tagPathById: Map<string, string>): LibraryEntry {
@@ -327,10 +239,6 @@ export function ActivityButton({
       <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
   );
-}
-
-export function noteIdFromContentId(contentId: string | null) {
-  return contentId?.startsWith('note:') ? contentId.slice('note:'.length) : null;
 }
 
 export function ensureTrailingNewline(markdown: string) {

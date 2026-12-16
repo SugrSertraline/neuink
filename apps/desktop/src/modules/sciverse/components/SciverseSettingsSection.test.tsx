@@ -141,6 +141,8 @@ describe('SciverseSettingsSection', () => {
     });
     expect((view.getByLabelText('Sciverse API Token') as HTMLInputElement).value)
       .toBe('••••••••••••••••');
+    expect(notify).toHaveBeenCalledWith({ tone: 'success', title: 'Sciverse Token 已保存' });
+    expect(JSON.stringify(notify.mock.calls)).not.toContain('new-sciverse-token');
     expect(view.getAllByRole('button', { name: '显示 Sciverse Token' })).toHaveLength(1);
   });
 
@@ -156,7 +158,7 @@ describe('SciverseSettingsSection', () => {
     fireEvent.click(view.getByRole('button', { name: '保存 Token' }));
 
     expect((await view.findByRole('alert')).textContent).toContain('保存 Sciverse Token 失败');
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith({ tone: 'danger', title: '保存 Sciverse Token 失败' });
     expect(input.value).toBe('unpersisted-token');
   });
 

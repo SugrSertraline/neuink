@@ -41,8 +41,8 @@ export function NoteImageResizePreview() {
       <Button size="sm" variant="outline" onClick={() => { editor?.setEditable(readonly); setReadonly(!readonly); }}>{readonly ? '恢复编辑' : '只读'}</Button>
     </div>
     <div className="flex min-h-0 flex-1">
-      <section style={{ width: compact ? 320 : 'min(840px, 100%)' }} className="flex min-h-0 flex-col border bg-card">
-        <header className="shrink-0 border-b px-3 py-2 text-sm">文档笔记 · 图片缩放</header>
+      <section data-note-image-owner="" style={{ width: compact ? 320 : 'min(840px, 100%)' }} className="flex min-h-0 flex-col border bg-card">
+        <header data-note-image-tools="" className="h-10 shrink-0 border-b px-3 py-1 text-sm" />
         <div ref={scrollRef} data-testid="image-note-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
           <EditorContent editor={editor}/>
         </div>

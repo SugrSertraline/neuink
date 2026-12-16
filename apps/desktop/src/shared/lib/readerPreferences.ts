@@ -1,4 +1,4 @@
-import { REFLOW_COMPONENT_KEYS, normalizeReflowComponentContent, type ReflowComponentContent } from './reflowContentPreferences';
+import { normalizeReflowComponentContent, type ReflowComponentContent } from './reflowContentPreferences';
 
 /** Percent of the standard preview. Legacy presets are migrated when preferences are loaded. */
 export type PdfHoverPreviewFontSize = number;
@@ -70,6 +70,11 @@ export const DEFAULT_REFLOW_COMPONENT_PREFERENCES: ReflowComponentPreferences = 
 };
 
 export type ReaderPreferences = {
+  pdfMode?: ReadingMode;
+  reflowLayoutName?: string;
+  reflowLayouts?: ReflowLayout[];
+  pdfProfiles?: Partial<Record<ReadingMode, PdfProfile>>;
+  reflowPreview?: ReflowPreview;
   autoGenerateFolds?: boolean;
   readingLinkMode?: ReadingLinkMode;
   openEntryPdfByDefault: boolean;
@@ -89,8 +94,7 @@ export type ReaderPreferences = {
   inlineAnnotationHoverEnabled: boolean;
   paperReferenceHoverEnabled: boolean;
   hoverPreviewShowTranslation: boolean;
-  leftClickOpensNotePane: boolean;
-  segmentNoteOpenGesture: 'button' | 'single' | 'modifier';
+  segmentNoteOpenGesture: 'single' | 'modifier';
   reflowBackgroundColor: string;
   reflowComponents: ReflowComponentPreferences;
   reflowFontSize: number;
@@ -100,6 +104,109 @@ export type ReaderPreferences = {
   pageDisplayMode: 'single' | 'dual';
   pageTurningMode?: 'scroll' | 'book';
 };
+
+export const pdfModes = ['hover', 'cards', 'focus'] as const;
+export type ReadingMode = typeof pdfModes[number] | `custom:${string}`;
+export type ReflowLayout = Pick<ReaderPreferences, 'reflowComponents' | 'reflowTranslationMode' | 'reflowFontSize'> & { name: string };
+
+function storedLayouts(value: unknown): ReflowLayout[] | undefined {
+  if (!Array.isArray(value)) return;
+  const layouts: ReflowLayout[] = [];
+  for (const item of value) {
+    if (typeof item?.name !== 'string' || !item.name.trim() || item.name.length > 20 ||
+        layouts.some(layout => layout.name === item.name) ||
+        !['source', 'translation', 'bilingual', 'sentences'].includes(item.reflowTranslationMode)) continue;
+    layouts.push({ name: item.name, reflowTranslationMode: item.reflowTranslationMode,
+      reflowComponents: normalizeReflowComponentPreferences(item.reflowComponents),
+      reflowFontSize: normalizeReflowFontSize(item.reflowFontSize) });
+  }
+  return layouts.length ? layouts : undefined;
+}
+
+export function customModes(p: Pick<ReaderPreferences, 'pdfProfiles'>) {
+  return Object.keys(p.pdfProfiles ?? {}).filter((key): key is `custom:${string}` =>
+    key.startsWith('custom:') && !!key.slice(7).trim() && key.length <= 27);
+}
+
+export function copyPdfMode(p: ReaderPreferences, name: string, draft = p): ReaderPreferences {
+  const key = `custom:${name}` as const;
+  // A disabled highlight in the source plan must stay off in the copy.
+  const snapshot = profile(draft);
+  snapshot.hoverPreviewShowRegion = canHighlightPdfRegion(draft) && draft.hoverPreviewShowRegion;
+  return { ...p, ...snapshot, pdfMode: key, pdfProfiles: { ...p.pdfProfiles, [readingMode(p)]: profile(p), [key]: snapshot } };
+}
+
+export function removePdfMode(p: ReaderPreferences, key: ReadingMode): ReaderPreferences {
+  if (!key.startsWith('custom:')) return p;
+  const next = readingMode(p) === key ? withReadingMode(p, 'cards') : p;
+  const pdfProfiles = { ...next.pdfProfiles };
+  delete pdfProfiles[key];
+  return { ...next, pdfProfiles };
+}
+const previewKeys = ['hoverPreviewShowOriginal', 'hoverPreviewShowTranslation',
+  'hoverPreviewShowNote', 'hoverPreviewShowAnnotation', 'paperReferenceHoverEnabled'] as const;
+const profileKeys = [...previewKeys, 'hoverPreviewEnabled', 'hoverPreviewShowRegion',
+  'inlineAnnotationHoverEnabled', 'pdfSentenceHoverEnabled', 'pdfSentenceHoverShowOriginal',
+  'pdfSentenceHoverShowTranslation', 'showRegions'] as const;
+type ReflowPreview = Pick<ReaderPreferences, typeof previewKeys[number]>;
+type PdfProfile = Pick<ReaderPreferences, typeof profileKeys[number] | 'segmentNoteOpenGesture' |
+  'pdfHoverPreviewSize' | 'pdfHoverPreviewFontSize'>;
+
+function flags<K extends keyof ReaderPreferences>(keys: readonly K[], source: Partial<ReaderPreferences>) {
+  const result = {} as Pick<ReaderPreferences, K>;
+  for (const key of keys) {
+    const value = source[key];
+    result[key] = typeof value === 'boolean' ? value : DEFAULT_READER_PREFERENCES[key];
+  }
+  return result;
+}
+
+function profile(source: Partial<ReaderPreferences>): PdfProfile {
+  return {
+    ...flags(profileKeys, source),
+    segmentNoteOpenGesture: source.segmentNoteOpenGesture === 'modifier' ? 'modifier' : 'single',
+    pdfHoverPreviewSize: normalizePdfPreviewSize(source.pdfHoverPreviewSize),
+    pdfHoverPreviewFontSize: normalizePdfPreviewFontSize(source.pdfHoverPreviewFontSize)
+  };
+}
+
+function storedProfiles(candidate: ReaderPreferences['pdfProfiles']) {
+  const result: ReaderPreferences['pdfProfiles'] = {};
+  for (const mode of [...pdfModes, ...customModes({ pdfProfiles: candidate })]) {
+    const data = candidate?.[mode];
+    if (data && typeof data === 'object') result[mode] = profile(data);
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+export function readingMode(preferences: ReaderPreferences): ReadingMode {
+  return preferences.pdfMode ?? (preferences.hoverPreviewEnabled ? 'hover' : 'cards');
+}
+
+/** Side cards and custom plans support highlighting without a preview popup. */
+export function canHighlightPdfRegion(preferences: ReaderPreferences) {
+  const mode = readingMode(preferences);
+  return preferences.hoverPreviewEnabled || mode === 'cards' || mode.startsWith('custom:');
+}
+
+export function reflowPreviewOf(preferences: ReaderPreferences) {
+  return preferences.reflowPreview ?? flags(previewKeys, DEFAULT_READER_PREFERENCES);
+}
+
+export function resetPdfMode(preferences: ReaderPreferences, mode = readingMode(preferences)): ReaderPreferences {
+  const defaults = profile(DEFAULT_READER_PREFERENCES);
+  return { ...preferences, ...defaults, pdfMode: mode, hoverPreviewEnabled: mode === 'hover',
+    segmentNoteOpenGesture: mode === 'cards' ? 'single' : 'modifier',
+    ...(mode === 'focus' ? { showRegions: false, paperReferenceHoverEnabled: false, inlineAnnotationHoverEnabled: false } : {})
+  };
+}
+
+export function withReadingMode(preferences: ReaderPreferences, mode: ReadingMode): ReaderPreferences {
+  const previous = readingMode(preferences);
+  if (mode === previous) return preferences;
+  const profiles: NonNullable<ReaderPreferences["pdfProfiles"]> = { ...preferences.pdfProfiles, [previous]: profile(preferences) };
+  return { ...preferences, ...(profiles[mode] ?? resetPdfMode(preferences, mode)), pdfMode: mode, pdfProfiles: profiles };
+}
 
 export type ReflowOriginalDisplay = 'hidden' | 'original' | 'sentences';
 
@@ -118,12 +225,13 @@ export function withReflowDisplayOptions(preferences: ReaderPreferences, origina
   translation: boolean): ReaderPreferences {
   const mode: ReaderPreferences['reflowTranslationMode'] = original === 'sentences' ? 'sentences'
     : original === 'hidden' ? 'translation' : translation ? 'bilingual' : 'source';
-  return { ...preferences, reflowTranslationMode: mode, reflowComponents: {
+  return { ...preferences, reflowLayoutName: undefined, reflowTranslationMode: mode, reflowComponents: {
     ...preferences.reflowComponents,
-    content: Object.fromEntries(REFLOW_COMPONENT_KEYS.map(key => [key, {
-      ...preferences.reflowComponents.content?.[key], parsed: original !== 'hidden', translation,
+    // Other component types inherit the language mode unless explicitly customized.
+    content: { ...preferences.reflowComponents.content, paragraph: {
+      ...preferences.reflowComponents.content?.paragraph, parsed: original !== 'hidden', translation,
       translationView: original === 'sentences' ? 'sentences' : 'paragraph',
-    }])),
+    } },
   } };
 }
 
@@ -135,13 +243,14 @@ export function withReflowTranslationMode(preferences: ReaderPreferences, mode: 
 const READER_PREFERENCES_STORAGE_KEY = 'neuink.reader.preferences';
 
 const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
+
   autoGenerateFolds: false,
   readingLinkMode: 'scroll',
   openEntryPdfByDefault: true,
   autoTranslateTextSelection: false,
   closeSegmentOverlayOnBlankClick: true,
   closeSegmentOverlayOnSameSegmentClick: true,
-  hoverPreviewEnabled: true,
+  hoverPreviewEnabled: false,
   pdfSentenceHoverEnabled: true,
   pdfSentenceHoverShowOriginal: true,
   pdfSentenceHoverShowTranslation: true,
@@ -154,13 +263,12 @@ const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   inlineAnnotationHoverEnabled: true,
   paperReferenceHoverEnabled: true,
   hoverPreviewShowTranslation: true,
-  leftClickOpensNotePane: false,
-  segmentNoteOpenGesture: 'button',
+  segmentNoteOpenGesture: 'single',
   reflowBackgroundColor: REFLOW_BACKGROUND_COLOR_DEFAULT,
   reflowComponents: DEFAULT_REFLOW_COMPONENT_PREFERENCES,
   reflowFontSize: REFLOW_FONT_SIZE_DEFAULT,
   reflowTranslationMode: 'source',
-  reflowHoverSourceEnabled: true,
+  reflowHoverSourceEnabled: false,
   showRegions: false,
   pageDisplayMode: 'single' as const,
   pageTurningMode: 'scroll',
@@ -196,6 +304,11 @@ export function persistReaderPreferences(preferences: ReaderPreferences) {
 
 export function equalReaderPreferences(left: ReaderPreferences, right: ReaderPreferences) {
   return (
+    readingMode(left) === readingMode(right) &&
+    left.reflowLayoutName === right.reflowLayoutName &&
+    JSON.stringify(left.reflowLayouts) === JSON.stringify(right.reflowLayouts) &&
+    JSON.stringify(left.pdfProfiles) === JSON.stringify(right.pdfProfiles) &&
+    JSON.stringify(reflowPreviewOf(left)) === JSON.stringify(reflowPreviewOf(right)) &&
     (left.autoGenerateFolds ?? false) === (right.autoGenerateFolds ?? false) &&
     (left.readingLinkMode ?? 'scroll') === (right.readingLinkMode ?? 'scroll') &&
     left.openEntryPdfByDefault === right.openEntryPdfByDefault &&
@@ -216,7 +329,6 @@ export function equalReaderPreferences(left: ReaderPreferences, right: ReaderPre
     left.inlineAnnotationHoverEnabled === right.inlineAnnotationHoverEnabled &&
     left.paperReferenceHoverEnabled === right.paperReferenceHoverEnabled &&
     left.hoverPreviewShowTranslation === right.hoverPreviewShowTranslation &&
-    left.leftClickOpensNotePane === right.leftClickOpensNotePane &&
     left.segmentNoteOpenGesture === right.segmentNoteOpenGesture &&
     left.reflowBackgroundColor === right.reflowBackgroundColor &&
     equalReflowComponentPreferences(left.reflowComponents, right.reflowComponents) &&
@@ -236,7 +348,14 @@ function normalizeReaderPreferences(value: unknown): ReaderPreferences {
 
   const candidate = value as Partial<ReaderPreferences>;
 
+  const pdfProfiles = storedProfiles(candidate.pdfProfiles);
+  const reflowLayouts = storedLayouts(candidate.reflowLayouts);
   return {
+    reflowLayouts,
+    reflowLayoutName: reflowLayouts?.find(layout => layout.name === candidate.reflowLayoutName)?.name,
+    pdfMode: candidate.pdfMode && [...pdfModes, ...customModes({ pdfProfiles })].includes(candidate.pdfMode) ? candidate.pdfMode : undefined,
+    pdfProfiles,
+    reflowPreview: candidate.reflowPreview ? flags(previewKeys, candidate.reflowPreview) : undefined,
     autoGenerateFolds: candidate.autoGenerateFolds === true,
     readingLinkMode: candidate.readingLinkMode === 'click' ? 'click' : 'scroll',
     openEntryPdfByDefault:
@@ -301,18 +420,7 @@ function normalizeReaderPreferences(value: unknown): ReaderPreferences {
       typeof candidate.hoverPreviewShowTranslation === 'boolean'
         ? candidate.hoverPreviewShowTranslation
         : DEFAULT_READER_PREFERENCES.hoverPreviewShowTranslation,
-    leftClickOpensNotePane:
-      typeof candidate.leftClickOpensNotePane === 'boolean'
-        ? candidate.leftClickOpensNotePane
-        : DEFAULT_READER_PREFERENCES.leftClickOpensNotePane,
-    segmentNoteOpenGesture:
-      candidate.segmentNoteOpenGesture === 'single' || candidate.segmentNoteOpenGesture === 'modifier'
-        ? candidate.segmentNoteOpenGesture
-        : (candidate.segmentNoteOpenGesture as unknown) === 'double'
-          ? 'button'
-        : candidate.leftClickOpensNotePane === true
-          ? 'single'
-          : DEFAULT_READER_PREFERENCES.segmentNoteOpenGesture,
+    segmentNoteOpenGesture: candidate.segmentNoteOpenGesture === 'modifier' ? 'modifier' : 'single',
     reflowBackgroundColor: normalizeReflowBackgroundColor(candidate.reflowBackgroundColor),
     reflowComponents: normalizeReflowComponentPreferences(candidate.reflowComponents),
     reflowFontSize: normalizeReflowFontSize(candidate.reflowFontSize),

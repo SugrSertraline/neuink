@@ -4,13 +4,14 @@ import { Editor } from '@tiptap/core';
 import Color from '@tiptap/extension-color';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MarkdownTextStyle } from '@/modules/notes/editor/MarkdownTextStyle';
 import { ToastContext } from '@/shared/hooks/useToast';
 import type { SourceSegment } from '@/shared/types/domain';
 
+import { SegmentNoteWorkspace } from './SegmentNoteWorkspace';
 import { SegmentNoteEditor } from './SegmentNoteEditor';
 
 const segment: SourceSegment = {
@@ -50,7 +51,7 @@ describe('SegmentNoteEditor character limit', () => {
   it('shows the counter and disables save when Markdown exceeds the limit', () => {
     render(
       <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
-        <SegmentNoteEditor
+        <SegmentNoteWorkspace
           annotationCount={0}
           busy={false}
           dirty
@@ -58,7 +59,6 @@ describe('SegmentNoteEditor character limit', () => {
           segment={segment}
           sourceEntryId="entry-1"
           workspaceRoot={null}
-          onClose={vi.fn()}
           onModeChange={vi.fn()}
           onNoteTextChange={vi.fn()}
           onSave={vi.fn()}
@@ -75,17 +75,13 @@ describe('SegmentNoteEditor character limit', () => {
     const view = render(
       <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
         <SegmentNoteEditor
-          annotationCount={0}
           busy={false}
           dirty
           noteText={coloredNote}
           segment={segment}
           sourceEntryId="entry-1"
           workspaceRoot={null}
-          onClose={vi.fn()}
-          onModeChange={vi.fn()}
           onNoteTextChange={vi.fn()}
-          onSave={vi.fn()}
         />
       </ToastContext.Provider>
     );
@@ -118,17 +114,13 @@ describe('SegmentNoteEditor character limit', () => {
     render(
       <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
         <SegmentNoteEditor
-          annotationCount={0}
           busy={false}
           dirty
           noteText={'<span style="color: #da1e28">第一行</span>\n\n第二行'}
           segment={segment}
           sourceEntryId="entry-1"
           workspaceRoot={null}
-          onClose={vi.fn()}
-          onModeChange={vi.fn()}
           onNoteTextChange={vi.fn()}
-          onSave={vi.fn()}
         />
       </ToastContext.Provider>
     );

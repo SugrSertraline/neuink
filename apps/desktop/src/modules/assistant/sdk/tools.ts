@@ -276,17 +276,6 @@ export type ToolRuntimeState = {
 
 type JsonObject = Record<string, unknown>;
 
-type ToolEvidence = {
-  entry_id: string;
-  entry_title: string;
-  marker: string;
-  page: number;
-  score?: number;
-  segment_uid: string;
-  snippet?: string;
-  text?: string;
-};
-
 export async function createAssistantTools({
   historicalSourceMarkers,
   execution,

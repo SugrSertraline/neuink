@@ -40,7 +40,8 @@ describe('assistant diagrams', () => {
     expect(renderMermaidSvg).toHaveBeenCalledOnce();
     fireEvent.click(view.getByRole('button', { name: /来源 S1/ }));
     expect(open).toHaveBeenCalledWith(sources[0]);
-    expect(view.container.querySelector('details')?.open).toBe(false);
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect(view.getByRole('button', { name: '查看图表源码' })).toBeTruthy();
     view.rerender(<MarkdownMessageContent content={content} streaming={false} sources={sources} onOpenSource={() => {}} />);
     expect(renderMermaidSvg).toHaveBeenCalledOnce();
   });
@@ -49,7 +50,8 @@ describe('assistant diagrams', () => {
     vi.mocked(renderMermaidSvg).mockRejectedValue(new Error('invalid diagram'));
     const view = render(<MarkdownMessageContent content={diagram} streaming={false} sources={[]} onOpenSource={() => {}} />);
     await waitFor(() => expect(view.getByRole('status').textContent).toBe('渲染失败'));
-    expect(view.container.querySelector('code')?.textContent).toContain('root((主题))');
+    fireEvent.click(view.getByRole('button', { name: '查看图表源码' }));
+    expect(view.getByRole('dialog').querySelector('code')?.textContent).toContain('root((主题))');
   });
 
   it('keeps regular code blocks as code and does not invoke Mermaid', () => {

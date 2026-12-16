@@ -174,7 +174,7 @@ export const TableContextMenu = forwardRef<
   return (
     <div
       ref={ref}
-      className="fixed z-50 w-52 overflow-y-auto rounded-md border border-slate-200 bg-popover p-1 text-sm text-popover-foreground shadow-md"
+      className="fixed z-50 w-52 overflow-y-auto rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-md"
       role="menu"
       style={style}
       onContextMenu={(event) => event.preventDefault()}

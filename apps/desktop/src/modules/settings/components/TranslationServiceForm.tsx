@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
 import { Label } from '@/components/ui/label';
 import { WorkspaceWebLink } from '@/shared/components/WorkspaceWebLink';
 import { saveTranslationService, testSelectionTranslationService,
   type SelectionTranslationSettings as Settings, type TranslationServiceProvider } from '@/shared/ipc/selectionTranslationApi';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
-import { SettingsDisclosure, SettingSelect } from './SettingsPrimitives';
+import { SettingsServiceSection, SettingSelect } from './SettingsPrimitives';
 
 import { translationServices } from '../translationServices';
 import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
@@ -14,7 +15,6 @@ import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
 /** This component owns the draft; settings-viewport owns scrolling. Native controls retain keyboard behavior. */
 export function TranslationServiceForm({ initial, onSaved }: { initial: Settings; onSaved?: (value: Settings) => void }) {
   const owner = useId();
-  const disclosure = useRef<HTMLDetailsElement>(null);
   const [saved, setSaved] = useState<Settings>(initial);
   const [draft, setDraft] = useState<Settings>(initial);
   const [apiKey, setApiKey] = useState('');
@@ -25,9 +25,10 @@ export function TranslationServiceForm({ initial, onSaved }: { initial: Settings
   const pending = useRef(false);
   const generation = useRef(0);
   const reveal = () => {
-    if (disclosure.current) disclosure.current.open = true;
     requestAnimationFrame(() => {
       const input = document.getElementById(`${owner}-key`);
+      const panel = input?.closest('details');
+      if (panel) panel.open = true;
       input?.scrollIntoView({ block: 'center' }); input?.focus({ preventScroll: true });
     });
   };
@@ -36,7 +37,6 @@ export function TranslationServiceForm({ initial, onSaved }: { initial: Settings
     targetId: 'translation-service', value: { draft, apiKey }, secretFields: ['apiKey'], dirty,
     restore: value => { if (value.draft.provider !== initial.provider) throw new Error('服务不匹配'); setDraft(value.draft); setApiKey(value.apiKey); },
     reveal });
-  useEffect(() => { if (recovery.pending && disclosure.current) disclosure.current.open = true; }, [recovery.pending?.key]);
   const recoveryRef = useRef(recovery); recoveryRef.current = recovery;
   const explicitSave = useRef<() => Promise<boolean>>(async () => false);
   const latest = useRef({ dirty, saved }); latest.current = { dirty, saved };
@@ -93,7 +93,7 @@ export function TranslationServiceForm({ initial, onSaved }: { initial: Settings
       }} />
   </div>;
   const status = busy ? '处理中…' : recovery.pending ? '有恢复草稿' : error ? '操作失败' : dirty ? '未保存' : draft.has_key ? '已配置' : '未配置';
-  return <SettingsDisclosure ref={disclosure} id={`translation-service-${draft.provider}`} title={preset.label}
+  return <SettingsServiceSection collapsible id={`translation-service-${draft.provider}`} title={preset.label}
     description={draft.provider === 'qwen_mt' ? draft.model : undefined} status={status} attention={Boolean(error || dirty || recovery.pending)}>
     {recovery.notice}
     <fieldset disabled={recovery.blocked} className="grid min-w-0 gap-3">
@@ -106,14 +106,15 @@ export function TranslationServiceForm({ initial, onSaved }: { initial: Settings
         {input('endpoint', '完整请求地址')}
         {draft.provider === 'azure' && input('region', 'Azure 资源区域', '例如 eastasia；全局资源按官方要求留空')}
         {draft.provider === 'qwen_mt' && input('model', '翻译模型名称')}
-        <div className="grid gap-1.5"><Label htmlFor={`${owner}-key`}>API Key{draft.has_key ? '（已保存）' : ''}</Label>
-          <Input id={`${owner}-key`} type="password" autoComplete="off" spellCheck={false} disabled={busy} maxLength={4096}
-            value={apiKey} placeholder={draft.has_key ? '留空沿用；输入新密钥以替换' : '输入自己的服务密钥'}
+        <div className="grid gap-1.5"><Label htmlFor={`${owner}-key`}>API Key</Label>
+          <ServiceKeyInput id={`${owner}-key`} serviceName={preset.label} disabled={busy || recovery.blocked} maxLength={4096}
+            stored={draft.has_key && draft.provider !== 'reading_model' && draft.endpoint === saved.endpoint
+              ? { service: 'translation', provider: draft.provider, endpoint: saved.endpoint } : undefined}
+            value={apiKey} placeholder="输入自己的服务密钥"
             onChange={event => { setApiKey(event.target.value); setTestResult(''); setError(''); }} /></div>
-        <p className="text-xs leading-5 text-muted-foreground">密钥保存在本机系统凭据库，不显示已有密钥。留空沿用；更换请求地址后需重新填写。</p>
+        <p className="text-xs leading-5 text-muted-foreground">密钥保存在本机系统凭据库。留空沿用，更换请求地址后需重新填写。</p>
       </>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {(dirty || busy) && <span role="status" className="mr-auto text-xs text-muted-foreground">{busy ? '处理中…' : '未保存'}</span>}
         <Button size="sm" variant="outline" disabled={busy || (!apiKey.trim() && !draft.has_key)} onClick={() => void run(true)}>测试翻译</Button>
         {dirty && <><Button size="sm" variant="ghost" disabled={busy} onClick={() => { setDraft(saved); setApiKey(''); setError(''); setTestResult(''); }}>放弃修改</Button>
           <Button size="sm" disabled={busy || (!apiKey.trim() && !draft.has_key)} onClick={() => void run(false)}>验证并保存</Button></>}
@@ -122,5 +123,5 @@ export function TranslationServiceForm({ initial, onSaved }: { initial: Settings
       {testResult && <p role="status" className="whitespace-pre-wrap break-words text-sm">{testResult}</p>}
     </fieldset>
     {error && <p role="alert" className="mt-2 text-sm text-destructive [overflow-wrap:anywhere]">{error}</p>}
-  </SettingsDisclosure>;
+  </SettingsServiceSection>;
 }

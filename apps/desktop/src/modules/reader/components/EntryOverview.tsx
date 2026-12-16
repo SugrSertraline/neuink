@@ -1,13 +1,8 @@
-import {
-  FileText,
-  FileType,
-  Highlighter,
-  Link2,
-  Pencil,
-  ScrollText,
-  StickyNote,
-  Tags
-} from 'lucide-react';
+import { ChevronDown, Download, FileText, Pencil, Plus } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { EntryRatings } from './EntryRatings';
+import { dateLabel, groupMetadata } from '@/modules/library/components/entryMetadata';
+import { EntryReadingAction } from './EntryReadingAction';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { subscribeEditRecovery, editRecoveryVersion, recoveryState } from '@/shared/lib/editRecovery';
 
@@ -17,18 +12,17 @@ import { BookCover } from './book/BookCover';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
 import { EntryEditPage } from '@/modules/library/components/EntryEditPage';
 import { EntryPdfActions, type EntryPdfHandlers } from '@/modules/library/components/EntryPdfActions';
-import { EntryFieldRecommendations } from './EntryFieldRecommendations';
 import { EntryTagRecommendations } from './EntryTagRecommendations';
 import { buildTagPathById } from '@/modules/library/utils/tagTree';
+import { CompactEntryTags } from '@/modules/library/components/EntryMetadataPreviews';
 import { TagDisplaySettingsMenu } from '@/modules/library/components/TagDisplaySettingsMenu';
 import { useTagPreferences } from '@/shared/components/TagPreferencesProvider';
 import { getVisibleEntryTags } from '@/shared/lib/tagPreferences';
 import type { TagMeta } from '@/shared/types/domain';
 
 import type { LibraryEntry } from '../../library/components/LibrarySidebar';
-import type { SourceBacklinksBySegmentUid } from '../types';
 import { EntryContentHeader } from './EntryContentHeader';
-import { ReaderSection, ReaderSurfaceBody } from './ReaderSurfacePrimitives';
+import { ReaderSurfaceBody } from './ReaderSurfacePrimitives';
 import { ReadingExportDialog } from '../export/ReadingExportDialog';
 import { ReaderSurfaceFrame } from './ReaderSurfaceFrame';
 import { EntryTitleConsistency } from './EntryTitleConsistency';
@@ -41,7 +35,6 @@ export function EntryOverview({
   onRefreshEntries,
   titleCheckReloadKey = 0,
   editRequestId,
-  sourceBacklinksBySegmentUid,
   tags,
   workspaceRoot,
   editorScopeKey = `entry-overview:${entry.id}`,
@@ -51,6 +44,7 @@ export function EntryOverview({
   onImportMineruClientResult,
   onReplaceReadingPdf,
   onReparsePdf,
+  onStartPdfParse,
   onApplyEntryTagPaths,
   onOpenContent
 }: {
@@ -59,10 +53,10 @@ export function EntryOverview({
     entryId: string,
     request: { fields: Record<string, string>; tagPaths: string[]; title: string }
   ) => Promise<unknown> | unknown;
+  onStartPdfParse?: (entryId: string) => Promise<void> | void;
   onRefreshEntries?: () => Promise<void>;
   titleCheckReloadKey?: number;
   editRequestId?: string;
-  sourceBacklinksBySegmentUid: SourceBacklinksBySegmentUid;
   tags: TagMeta[];
   workspaceRoot?: string | null;
   editorScopeKey?: string;
@@ -81,6 +75,7 @@ export function EntryOverview({
     if (wasEditing.current && !editOpen) editButton.current?.focus();
     wasEditing.current = editOpen;
   }, [editOpen]);
+  const [editTags, setEditTags] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const { appearance } = useAppearance();
   const tagPaths = useMemo(() => {
@@ -96,170 +91,94 @@ export function EntryOverview({
   const { preferences } = useTagPreferences();
   const visibleTagPaths = getVisibleEntryTags(tagPaths, preferences.onlyMostSpecificTags);
   const hiddenAncestorCount = tagPaths.length - visibleTagPaths.length;
-  const description = entry.fields.description?.trim() || entry.fields['描述']?.trim() || '';
-  const customFields = Object.entries(entry.fields)
-    .filter(([key, value]) => key.toLowerCase() !== 'description' && key !== '描述' && value.trim())
-    .sort(([left], [right]) => left.localeCompare(right, 'zh-CN'));
-  const sourceLinkCount = Object.values(sourceBacklinksBySegmentUid)
-    .flat()
-    .filter((item) => item.sourceEntryId === entry.id).length;
-  const noteCount = entry.contents.filter((content) => content.kind === 'note').length;
-
   if (editOpen) return <EntryEditPage key={`${workspaceRoot}:${entry.id}`} entry={entry} tags={tags} workspaceRoot={workspaceRoot ?? null}
-    scopeKey={editorScopeKey} onUpdateEntry={onUpdateEntry} onBack={() => setEditOpen(false)} />;
+    scopeKey={editorScopeKey} onUpdateEntry={onUpdateEntry} focusTags={editTags}
+    onBack={() => { setEditOpen(false); setEditTags(false); }} />;
 
-  const fieldRecommendations = workspaceRoot && onRefreshEntries && entry.status === 'Parsed' && !entry.sourceInfo?.kinds.length
-    ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} refresh={onRefreshEntries} />
-    : null;
+  const { byline, ratings, details, description } = groupMetadata(entry.fields);
+  const dates = [dateLabel(entry.createdAt, '添加'), dateLabel(entry.updatedAt, '更新')].filter(Boolean);
+  const fileActions = <EntryPdfActions key={`${workspaceRoot}:${entry.id}`} entry={entry} onFetchPdf={onFetchPdf} onAttachPdf={onAttachPdf}
+    onCreatePdfVersion={onCreatePdfVersion} onImportMineruClientResult={onImportMineruClientResult}
+    onReplaceReadingPdf={onReplaceReadingPdf} onReparsePdf={onReparsePdf} />;
+
   return (
     <ReaderSurfaceFrame className="entry-overview bg-card" toolbar={
       <EntryContentHeader className="bg-card" contentTitle="条目概览" entryTitle={entry.title} showEntryTitle={false}>
-        <Button disabled={!workspaceRoot} size="xs" variant="outline" onClick={() => setExportOpen(true)}>导出阅读成果</Button>
-        <Button
-          ref={editButton}
-          size="xs"
-          type="button"
-          variant="outline"
-          onClick={() => setEditOpen(true)}
-        >
-          <Pencil size={14} aria-hidden="true" />
-          编辑条目
+        <Button ref={editButton} size="xs" variant="outline" onClick={() => setEditOpen(true)}>
+          <Pencil size={14} />编辑条目
         </Button>
+        {workspaceRoot && <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild><Button size="xs" variant="outline">更多<ChevronDown size={13} /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" viewportAligned>
+            <DropdownMenuItem onSelect={() => setExportOpen(true)}><Download />导出阅读成果</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
       </EntryContentHeader>
     }>
-      <ReaderSurfaceBody width="full" className="entry-overview-body overflow-x-hidden bg-card">
-        <section className="entry-overview-summary rounded-lg border bg-card px-5 py-5">
-          {appearance === 'atelier' ? <div className="entry-overview-cover"><BookCover id={entry.id} title={entry.title} topic={visibleTagPaths[0]?.split('/').pop() || '研究札记'} mode="overview"/></div> : null}
-          <div className="entry-overview-summary-content min-w-0 flex-1">
-          <h1 className="mt-1 flex min-w-0 items-start gap-1 text-xl font-semibold leading-8 text-foreground">
-            <span className="entry-overview-breakable min-w-0 flex-1">{entry.title}</span>
-            {onRefreshEntries ? <EntryTitleConsistency entryId={entry.id} entryTitle={entry.title}
-              pdfFileName={entry.pdfFileName} parsed={entry.status === 'Parsed'} root={workspaceRoot ?? null}
-              reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} /> : null}
-          </h1>
-          <div className="mt-3">
-            {description ? (
-              <p className="entry-overview-breakable mt-1.5 whitespace-pre-wrap text-sm leading-6 text-foreground">{description}</p>
-            ) : (
-              <p className="mt-1.5 text-sm text-muted-foreground">暂无描述。</p>
-            )}
-          </div>
-          <div className="entry-overview-actions mt-4">
-          {entry.pdfFileName ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" type="button" onClick={() => onOpenContent('pdf')}>
-                <FileType size={14} aria-hidden="true" />
-                打开 PDF
-              </Button>
-              <Button size="sm" type="button" variant="outline" onClick={() => onOpenContent('reflow')}>
-                <ScrollText size={14} aria-hidden="true" />
-                打开重排视图
-              </Button>
-              <Button size="sm" type="button" variant="outline" onClick={() => onOpenContent('segment-notes')}>
-                <StickyNote size={14} aria-hidden="true" />
-                查看片段记录
-              </Button>
-              <Button size="sm" type="button" variant="outline" onClick={() => onOpenContent('source-links')}>
-                <Link2 size={14} aria-hidden="true" />
-                查看引用笔记
-              </Button>
+      <ReaderSurfaceBody width="wide" className="entry-overview-body overflow-x-hidden bg-card">
+        <section className="entry-overview-summary">
+          {appearance === 'atelier' && <div className="entry-overview-cover"><BookCover id={entry.id} title={entry.title} topic={visibleTagPaths[0]?.split('/').pop() || '研究札记'} mode="overview"/></div>}
+          <div className="min-w-0 flex-1">
+            <h1 className="flex min-w-0 items-start gap-1 text-xl font-semibold leading-8">
+              <span className="entry-overview-breakable min-w-0 flex-1">{entry.title}</span>
+              {onRefreshEntries && <EntryTitleConsistency entryId={entry.id} entryTitle={entry.title}
+                pdfFileName={entry.pdfFileName} parsed={entry.status === 'Parsed'} root={workspaceRoot ?? null}
+                reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} />}
+            </h1>
+            <EntryRatings key={JSON.stringify([workspaceRoot, entry.id, entry.pdfContentHash])} root={workspaceRoot} entry={entry} saved={ratings} byline={byline} />
+            <div className="mt-4">
+              {entry.pdfFileName ? <EntryReadingAction key={JSON.stringify([workspaceRoot, entry.id, entry.pdfContentHash])}
+                root={workspaceRoot ?? null} entry={entry} onOpen={onOpenContent} onStart={onStartPdfParse} onRetry={onReparsePdf} /> : fileActions}
             </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              此条目尚未导入 PDF；可以在下方“文件与时间”中获取或上传。
-            </p>
-          )}
-          </div>
           </div>
         </section>
 
-        <div className="entry-overview-stats flex flex-wrap gap-x-6 gap-y-2" aria-label="条目统计">
-          <OverviewStat icon={FileText} label="笔记" value={`${noteCount} 篇`} />
-          <OverviewStat icon={Tags} label="标签" value={`${tagPaths.length} 个`} />
-          <OverviewStat
-            icon={Highlighter}
-            label="解析状态"
-            value={<StatusBadge status={entry.status}/>}
-          />
-          <OverviewStat icon={Link2} label="引用笔记" value={`${sourceLinkCount} 条`} />
-        </div>
+        <section className="entry-overview-section" aria-label="标签与属性" data-guide="entry-tags">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="mr-auto text-sm font-semibold">标签与属性</h2>
+            {workspaceRoot && onRefreshEntries && entry.status === 'Parsed' && !entry.sourceInfo?.kinds.length &&
+              <EntryTagRecommendations workspaceRoot={workspaceRoot} entry={entry} refresh={onRefreshEntries} onApplyEntryTagPaths={onApplyEntryTagPaths} />}
+            {tagPaths.length > 0 && <TagDisplaySettingsMenu />}
+          </div>
+          <CompactEntryTags tags={visibleTagPaths}>
+            <Button size="xs" variant="ghost" className="text-primary" onClick={() => { setEditTags(true); setEditOpen(true); }}><Plus />添加标签</Button>
+            {hiddenAncestorCount > 0 && <span className="text-xs text-muted-foreground">已隐藏 {hiddenAncestorCount} 个上级标签</span>}
+          </CompactEntryTags>
+          {details.length > 0 && <dl className="entry-overview-fields mt-4 grid gap-x-8 gap-y-3">
+            {details.map(([key, value]) => <div className="grid min-w-0 grid-cols-[minmax(4rem,28%)_1fr] items-baseline gap-3" key={key}>
+              <dt className="entry-overview-breakable text-xs text-muted-foreground">{key}</dt>
+              <dd className="entry-overview-breakable min-w-0 whitespace-pre-wrap text-sm leading-5">{value}</dd>
+            </div>)}
+          </dl>}
+        </section>
 
-        <ReaderSection className="entry-overview-section" title="标签" actions={<TagDisplaySettingsMenu />} description={hiddenAncestorCount > 0 ? `显示 ${visibleTagPaths.length} 个最具体标签，隐藏 ${hiddenAncestorCount} 个重复上级标签；实际归属不变。` : '显示条目当前关联的完整标签路径'}>
-          {tagPaths.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {visibleTagPaths.map((path) => (
-                <span className="entry-overview-breakable min-w-0 max-w-full rounded-md border bg-muted/30 px-2 py-1 text-sm" key={path}>{path}</span>
-              ))}
+        {description && <section className="entry-overview-section">
+          <h2 className="text-sm font-semibold">描述</h2>
+          <p className="entry-overview-breakable mt-2 whitespace-pre-wrap text-sm leading-6">{description}</p>
+        </section>}
+        {entry.sourceInfo && <section className="entry-overview-section space-y-3 empty:hidden">
+          <SourceLocalCopyControl entry={entry} />
+          {!!entry.sourceInfo.zotero_organization?.length && <ZoteroOrganizationInfo key={entry.id}
+            organization={entry.sourceInfo.zotero_organization} tags={tags} tagPaths={tagPaths}
+            onAddTagPath={path => onApplyEntryTagPaths ? onApplyEntryTagPaths(entry.id, [path]) : onUpdateEntry(entry.id, { title: entry.title, fields: entry.fields, tagPaths: [...new Set([...tagPaths, path])] })} />}
+        </section>}
+        {entry.pdfFileName && <section className="entry-overview-section">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">文件与解析</h2>
+            {fileActions}
+          </div>
+          <div className="mt-2 flex items-start gap-2">
+            <FileText size={15} className="mt-0.5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="entry-overview-breakable">{entry.pdfFileName}</span><StatusBadge status={entry.status} />
+              </div>
+              {dates.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{dates.join(' · ')}</p>}
             </div>
-          ) : (
-            <span className="text-sm text-muted-foreground">尚未添加标签。</span>
-          )}
-        </ReaderSection>
-
-        <EntryTagRecommendations entry={entry} workspaceRoot={workspaceRoot ?? null} onApplyEntryTagPaths={onApplyEntryTagPaths} />
-        <SourceLocalCopyControl entry={entry} />
-
-        {entry.sourceInfo?.zotero_organization?.length ? <div className="border-b border-border py-3"><ZoteroOrganizationInfo key={entry.id}
-          organization={entry.sourceInfo.zotero_organization} tags={tags} tagPaths={tagPaths}
-          onAddTagPath={path => onApplyEntryTagPaths ? onApplyEntryTagPaths(entry.id, [path]) : onUpdateEntry(entry.id, { title: entry.title, fields: entry.fields, tagPaths: [...new Set([...tagPaths, path])] })} /></div> : null}
-
-        {customFields.length > 0 || fieldRecommendations ? (
-          <ReaderSection className="entry-overview-section" title="条目属性" actions={fieldRecommendations}
-            description={customFields.length ? '创建或编辑条目时保存的补充信息' : '可根据论文正文推荐属性，核对后保存。'}>
-            <dl className="entry-overview-fields grid gap-x-8 gap-y-4">
-              {customFields.map(([key, value]) => (
-                <div className="min-w-0" key={key}>
-                  <dt className="entry-overview-breakable text-xs font-medium text-muted-foreground">{key}</dt>
-                  <dd className="entry-overview-breakable mt-1 whitespace-pre-wrap text-sm leading-6 text-foreground">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </ReaderSection>
-        ) : null}
-
-        <ReaderSection className="entry-overview-section" title="文件与时间">
-          <div className="mb-4"><EntryPdfActions key={`${workspaceRoot}:${entry.id}`} entry={entry} onFetchPdf={onFetchPdf} onAttachPdf={onAttachPdf} onCreatePdfVersion={onCreatePdfVersion} onImportMineruClientResult={onImportMineruClientResult} onReplaceReadingPdf={onReplaceReadingPdf} onReparsePdf={onReparsePdf} /></div>
-          <dl className="entry-overview-fields grid gap-x-8 gap-y-4">
-            <OverviewField label="原始 PDF" value={entry.pdfFileName ?? '未导入'} />
-            <OverviewField label="创建时间" value={formatOverviewDate(entry.createdAt)} />
-            <OverviewField label="更新时间" value={formatOverviewDate(entry.updatedAt)} />
-          </dl>
-        </ReaderSection>
+          </div>
+        </section>}
       </ReaderSurfaceBody>
       <ReadingExportDialog entryId={entry.id} entryTitle={entry.title} workspaceRoot={workspaceRoot ?? null} open={exportOpen} onOpenChange={setExportOpen} />
     </ReaderSurfaceFrame>
   );
-}
-
-function OverviewStat({
-  icon: Icon,
-  label,
-  value
-}: {
-  icon: typeof FileText;
-  label: string;
-  value: React.ReactNode;
-}) {
-  return (
-    <div className="flex min-w-0 items-center gap-2 text-xs">
-      <Icon size={14} className="shrink-0 text-muted-foreground" aria-hidden="true"/>
-      <span className="text-muted-foreground">{label}</span>
-      <span className="entry-overview-breakable font-medium text-foreground">{value}</span>
-    </div>
-  );
-}
-
-function OverviewField({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="entry-overview-breakable text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="entry-overview-breakable mt-1 whitespace-pre-wrap text-sm leading-6 text-foreground">{value}</dd>
-    </div>
-  );
-}
-
-function formatOverviewDate(value: string) {
-  if (!value) return '未知';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }

@@ -65,7 +65,7 @@ it('protects both the summary and a historical failed download when debug is exp
   fireEvent.click(ui.getByRole('button', { name: '实时任务：最近任务有失败' }));
   expect(ui.queryByText(raw)).toBeNull();
   act(() => setAssistantDebug(true));
-  expect(ui.getAllByText(/调试：请求超时 · HTTP 503/)).toHaveLength(2);
+  expect(ui.getAllByText(/调试：请求超时 · HTTP 503/)).toHaveLength(1);
   expect(ui.baseElement.innerHTML).not.toContain('sk-secret');
   expect(ui.baseElement.innerHTML).not.toContain('REMOTE_BODY');
   expect(ui.getByText('失败 · 已处理 1/3 篇')).toBeTruthy();
@@ -228,7 +228,7 @@ it('retains notifications in the shared dock without replaying expired actions',
   const view = render(<JobStatusDock jobs={[]} />);
   act(() => rememberNotification('test', { title: '已保存', description: '保存完成', action: <button>过期撤销</button> }));
   fireEvent.click(view.getByRole('button'));
-  fireEvent.click(view.getByRole('button', { name: '最近通知 · 1' }));
+  expect(view.getByText('最近通知 · 1')).toBeTruthy();
   expect(view.getByText('已保存')).toBeTruthy();
   expect(view.queryByText('过期撤销')).toBeNull();
   fireEvent.click(view.getByRole('button', { name: '清空通知' }));
@@ -272,6 +272,41 @@ it('shows sync problems without expanding history and routes both handling butto
   fireEvent.click(ui.getByRole('button', { name: '立即处理：资料库云同步' }));
   expect(onOpenJob).toHaveBeenCalledWith(job);
   act(() => clearNotificationHistory());
+});
+
+it('hides ongoing work without stopping it, retaining progress and resurfacing on status changes', () => {
+  const stop = vi.fn();
+  const ui = render(<JobStatusDock jobs={[baseJob]} assistantTasks={[baseAssistant]} onStopAssistantTask={stop} />);
+  fireEvent.click(ui.getByRole('button'));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：整理阅读笔记' }));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：PDF 解析' }));
+  ui.rerender(<JobStatusDock jobs={[{ ...baseJob, updated_at: '2' }]} assistantTasks={[baseAssistant]} onStopAssistantTask={stop} />);
+  expect(ui.queryByRole('group')).toBeNull();
+  fireEvent.click(ui.getByRole('button', { name: '显示已隐藏的 2 项' }));
+  expect(ui.getAllByRole('group')).toHaveLength(2);
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：整理阅读笔记' }));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：PDF 解析' }));
+  ui.rerender(<JobStatusDock jobs={[{ ...baseJob, status: 'failed' }]} assistantTasks={[{ ...baseAssistant, status: 'waiting' }]} onStopAssistantTask={stop} />);
+  expect(ui.getByRole('region', { name: '需要处理的任务' })).toBeTruthy();
+  expect(ui.getByText('等待确认或选择')).toBeTruthy();
+  expect(stop).not.toHaveBeenCalled();
+});
+
+it('clears notices and completed attempts together while preserving live work', async () => {
+  const { rememberNotification } = await import('../lib/notificationHistory');
+  const ui = render(<JobStatusDock jobs={[baseJob, { ...baseJob, id: 'ended', status: 'succeeded' }]} />);
+  act(() => {
+    rememberNotification('bad', { title: '需要处理', tone: 'danger' });
+    for (let i = 0; i < 5; ++i) rememberNotification('a' + i, { title: '成功 ' + i });
+  });
+  fireEvent.click(ui.getByRole('button'));
+  expect(ui.getByText('需要处理')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '查看其余 2 条通知' }));
+  expect(ui.getByText('成功 0')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '清空记录' }));
+  expect(ui.queryByRole('region', { name: '最近通知' })).toBeNull();
+  expect(ui.queryByText(/最近已结束/)).toBeNull();
+  expect(ui.getByRole('group', { name: 'PDF 解析' })).toBeTruthy();
 });
 
 it('hides only ended attempts, leaving active tasks and retries visible', () => {

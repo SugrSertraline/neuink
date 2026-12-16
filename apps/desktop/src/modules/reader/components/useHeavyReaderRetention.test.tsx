@@ -35,7 +35,6 @@ it('does not expire an active reader even after a long period', () => {
 
 it('releases sweep timers during repeated mount, layout change and unmount', () => {
   vi.useFakeTimers();
-  const IDLE = readerRuntimeBudget().idleReaderMs;
   for (let i = 0; i < 100; i++) {
     const view = renderHook(({ value }) => useHeavyReaderRetention(value), { initialProps: { value: layout } });
     expect(vi.getTimerCount()).toBe(1);

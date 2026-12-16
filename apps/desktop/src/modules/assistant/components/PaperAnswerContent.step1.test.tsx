@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { researchPapersFromResult } from '@/shared/ipc/researchApi';
 import { PaperAnswerContent } from './PaperAnswerContent';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 it.each([20, 100, 1000])('Step 1 complete records remain reachable through Step 4 pages: %i', async count => {
   const papers = researchPapersFromResult({ papers: Array.from({ length: count }, (_, index) => ({

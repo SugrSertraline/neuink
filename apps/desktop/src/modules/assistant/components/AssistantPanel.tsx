@@ -24,7 +24,6 @@ import {
 } from 'lucide-react';
 import { ASSISTANT_ACTION_INCOMPLETE, ASSISTANT_TOOL_PENDING, formatAssistantError, readAssistantDebug, useAssistantDebug } from '@/shared/lib/assistantDebug';
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -118,7 +117,6 @@ import { useAssistantAutoScroll } from './useAssistantAutoScroll';
 import { buildAssistantScope } from './assistantScope';
 import {
   externalAssistantContextItems,
-  hasPersistableAssistantContext,
   orderedAssistantContextItems
 } from './assistantComposerBlocks';
 import {
@@ -1418,6 +1416,7 @@ export function AssistantPanel({
             contextItems={assistantContext.items}
             disabled={composerDisabled}
             draftQuestion={composerPrefill ?? draftQuestion}
+            appendReadingQuestion={!composerPrefill && Boolean(draftQuestion)}
             entries={selectableContextEntries}
             tags={tags}
             resetKey={composerResetKey}

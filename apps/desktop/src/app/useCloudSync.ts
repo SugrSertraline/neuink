@@ -16,21 +16,30 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
     if (!('__TAURI_INTERNALS__' in window)) return;
     let closed = false;
     let stop: (() => void) | undefined;
-    const errors = new Map<string, { message: string; notice?: string }>();
+    const history = new Map<string, { latest: number; problem?: string; notice?: string }>();
     void listen<{ root: string; automatic: boolean; task: CloudSyncState['task'] }>('cloud-sync-task', event => {
       if (closed) return;
       const { root: target, task } = event.payload;
+      const key = [...history.keys()].find(path => sameWorkspacePath(path, target)) ?? target;
+      const prior = history.get(key);
+      // Native task IDs increase within this process. A delayed completion
+      // must not reinstate an error superseded by a newer run.
+      const superseded = prior && task.id < prior.latest;
+      if (!prior || task.id > prior.latest) history.set(key, { ...prior, latest: task.id });
       const id = 'cloud-task:' + task.id;
       const previous = getLocalBackgroundJobs().find(job => job.id === id);
       // Late progress must not bring a finished task back into the running list.
       if (previous && previous.status !== 'processing') return;
+      // Still close a visible older job if its terminal event was delayed.
+      if (superseded && (task.running || !previous)) return;
       const result = task.result;
       const missing = !task.running && !task.cancelled && !result && !task.error;
       const incomplete = missing || !!result?.uploads_blocked || !!task.error || !!result?.conflicts || !!result?.failures.length;
+      const failures = [...(result?.failures ?? [])].sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y));
       const problems = [task.error, missing ? '未收到同步结果，请重新核对。' : null,
         result?.uploads_blocked ? '配额不足，自动上传已暂停，云端下载继续。' : null,
         result?.conflicts ? `${result.conflicts} 项版本冲突，请在同步问题区查看及处理冲突。` : null,
-        ...(result?.failures ?? []).map(([object, reason]) => `${object} · ${reason}`),
+        ...failures.map(([object, reason]) => `${object} · ${reason}`),
       ].filter(Boolean).join('\n');
       const now = new Date().toISOString();
       const display = cloudSyncProgress(task.progress);
@@ -42,19 +51,17 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
         error: null, progress: display.progress,
         created_at: previous?.created_at ?? now, updated_at: now,
       });
-      if (task.running || task.cancelled) return;
-      const key = [...errors.keys()].find(path => sameWorkspacePath(path, target)) ?? target;
-      const prior = errors.get(key);
-      if (incomplete && prior?.message === problems) return;
+      if (superseded || task.running || task.cancelled) return;
+      if (incomplete && prior?.problem === problems) return;
       if (prior?.notice) toast?.dismiss(prior.notice);
-      errors.delete(key);
+      history.set(key, { latest: task.id });
       if (incomplete && currentRoot.current && sameWorkspacePath(currentRoot.current, target)) {
         const message = problems;
         const notice = toast?.notify({ title: '同步需要处理', description: message, tone: 'danger',
           navigation: { kind: 'cloud-sync', root: target },
           action: openIssues.current ? createElement(Button, { size: 'sm', variant: 'outline', onClick: () => openIssues.current?.(target) }, '立即处理') : undefined,
         });
-        errors.set(target, { message, notice });
+        history.set(key, { latest: task.id, problem: message, notice });
       }
     }).then(unlisten => { if (closed) unlisten(); else stop = unlisten; })
       .catch(() => { if (!closed) toast?.notify({ title: '同步状态通知不可用，请在账户设置查看', tone: 'danger' }); });

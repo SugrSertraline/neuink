@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { TASKS, taskId, type ModelTask, type ModelTier, type ModelRouting } from '@/shared/lib/modelRouting';
-import { SettingsDisclosure, SettingSelect } from './SettingsPrimitives';
+import { SettingsServiceSection, SettingSelect } from './SettingsPrimitives';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 
 const tiers = [['simple', '简单任务模型', '属性补全、标题核对、标签与搜索'],
@@ -40,7 +40,7 @@ export function TaskModelSetting({ props }: { props: SettingsPanelLayoutProps })
     {!disabled && missing.length > 0 && <p role="alert" className="text-xs text-destructive">
       需要重新选择模型 · {missing.map(key => TASKS[key][0]).join('、')}</p>}
     <div className="settings-connections mt-2">
-      <SettingsDisclosure id="models-tasks" title="按任务单独指定模型" status={count ? count + ' 项单独指定' : '全部跟随分类'}>
+      <SettingsServiceSection id="models-tasks" title="按任务单独指定模型" status={count ? count + ' 项单独指定' : '全部跟随分类'}>
         {tasks.map(key => {
           const [title, category] = TASKS[key];
           const value = routing.overrides[key] ?? 'inherit';
@@ -59,7 +59,7 @@ export function TaskModelSetting({ props }: { props: SettingsPanelLayoutProps })
             }} />;
         })}
         <Button size="xs" variant="outline" disabled={disabled || !count} onClick={() => update({ overrides: {} })}>恢复按分类分配</Button>
-      </SettingsDisclosure>
+      </SettingsServiceSection>
     </div>
   </>;
 }

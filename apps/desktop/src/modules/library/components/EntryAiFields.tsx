@@ -5,6 +5,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { completeEntryFields, type FieldSuggestion } from './aiFieldCompletion';
+import { displayFieldValue } from './venueRatings';
+import { useDialogCompletion } from '@/shared/hooks/useDialogCompletion';
 
 /** Dialog owns generation/selection; parent owns the editable draft and all persistence. */
 export function EntryAiFields({ root, entryId, definitions, disabled, onApply }: {
@@ -12,6 +14,7 @@ export function EntryAiFields({ root, entryId, definitions, disabled, onApply }:
   onApply: (suggestions: FieldSuggestion[]) => number;
 }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  const complete = useDialogCompletion(setOpen);
   const [rows, setRows] = useState<FieldSuggestion[]>([]), [selected, setSelected] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState(''), [error, setError] = useState('');
   const [model, setModel] = useState('');
@@ -39,10 +42,18 @@ export function EntryAiFields({ root, entryId, definitions, disabled, onApply }:
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
         {rows.map(row => <div key={row.name} className="space-y-1 border-b border-border py-2 text-sm">
-          <label className="flex items-center gap-2"><Checkbox checked={selected.has(row.name)} onCheckedChange={value => setSelected(previous => { const next = new Set(previous); if (value) next.add(row.name); else next.delete(row.name); return next; })} />{row.name}：{row.value}{row.year ? `（评价年份 ${row.year}）` : ''}</label>
+          <label className="flex items-center gap-2"><Checkbox checked={selected.has(row.name)} onCheckedChange={value => setSelected(previous => { const next = new Set(previous); if (value) next.add(row.name); else next.delete(row.name); return next; })} />{row.name}：{displayFieldValue(row.value)}{row.year ? `（评价年份 ${row.year}）` : ''}</label>
           <p className="break-words text-xs text-muted-foreground">依据：{row.quote}</p><p className="break-all text-xs text-muted-foreground">来源：{row.source}</p>
         </div>)}
-      </DialogBody><DialogFooter><Button variant="outline" onClick={() => { stop(); setOpen(false); }}>{busy ? '取消生成' : '关闭'}</Button><Button disabled={busy || disabled || !selected.size || !rows.length} onClick={() => { const count = onApply(rows.filter(row => selected.has(row.name))); setRows([]); setNotice(count ? `已填充 ${count} 项，请检查后保存条目。` : '没有可填充的空白项，已有值保持不变。'); }}>填入选中属性</Button></DialogFooter>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="outline" onClick={() => { stop(); setOpen(false); }}>{busy ? '取消生成' : '关闭'}</Button>
+        <Button disabled={busy || disabled || !selected.size || !rows.length} onClick={() => {
+          const count = onApply(rows.filter(row => selected.has(row.name)));
+          if (count) complete(`已填入 ${count} 项草稿属性`, '请检查后保存条目。');
+          else setNotice('没有可填充的空白项，已有值保持不变。');
+        }}>填入选中属性</Button>
+      </DialogFooter>
     </DialogContent></Dialog></>;
 }
 

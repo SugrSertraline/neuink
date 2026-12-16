@@ -17,6 +17,7 @@ import type { FoldReader } from '../../folding/useFoldReader';
 import { ReflowContentLayers } from './ReflowContentLayers';
 import { buildReflowSegmentGroups } from './buildReflowBlocks';
 import { readCachedPdfSegmentSnapshot } from './pdfSourceSnapshot';
+import { renderPdfVisualDetail } from '../pdf-reader/renderPdfVisualDetail';
 
 const { translate, setView } = vi.hoisted(() => ({ translate: vi.fn(), setView: vi.fn() }));
 let record: ParagraphTranslation | undefined;
@@ -26,10 +27,12 @@ vi.mock('./ParagraphTranslationContext', () => ({
   useParagraphProgress: () => ({}),
 }));
 vi.mock('./pdfSourceSnapshot', () => ({ readCachedPdfSegmentSnapshot: vi.fn(), warmCachedPdfSegmentSnapshot: vi.fn() }));
+vi.mock('../pdf-reader/renderPdfVisualDetail', () => ({ renderPdfVisualDetail: vi.fn() }));
 vi.mock('../navigation/PaperReferences', () => ({ PaperTextPreview: ({ markdown }: { markdown: string }) => <div>{markdown}</div> }));
 
 const noop = () => {};
 const image: SourceSegment = { uid: 'image-1', segment_type: 'figure', raw_type: 'image', page_idx: 0, bbox: null, asset_path: 'https://example.com/source.png', text: '', markdown: '```mermaid\ngraph TD\nA-->B\n```' };
+const chart = { ...image, raw_type: 'chart' };
 const paragraph: SourceSegment = { uid: 'p1', segment_type: 'paragraph', page_idx: 0, bbox: null, markdown: null, text: 'First. Second.' };
 const translatedParagraph = (text: string, source = paragraph.text) => new Map<string, TranslatedSegment>([['p1', {
   segment_uid: 'p1', page_idx: 0, segment_type: 'paragraph', source_hash: 'hash', source_text: source,
@@ -53,6 +56,10 @@ function surface({ root = 'workspace', entry = 'entry', source = image, content 
   </ToastContext.Provider></TooltipProvider>;
 }
 function openMenu(uid = 'image-1') { fireEvent.contextMenu(document.getElementById(`reflow-segment-${uid}`)!, { clientX: 30, clientY: 40 }); }
+function openDisplay(uid?: string) {
+  openMenu(uid);
+  fireEvent.click(screen.getByRole('menuitem', { name: '此片段显示' }));
+}
 beforeEach(() => { localStorage.clear(); record = undefined; pending = new Set(); vi.clearAllMocks(); });
 afterEach(cleanup);
 
@@ -65,7 +72,7 @@ describe('reflow content display', () => {
     expect(screen.getByRole('radio', { name: '对照方式跟随全局' }).getAttribute('aria-checked')).toBe('true');
     view.rerender(surface({ source: paragraph, mode: 'bilingual', translations: translatedParagraph('第一句。第二句。') }));
     expect(screen.getByRole('radio', { name: '本段逐句对照' }).getAttribute('aria-checked')).toBe('true');
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
     fireEvent.click(screen.getByRole('radio', { name: '对照方式跟随全局' }));
     expect(view.container.querySelector('[data-paragraph-translation="sentences"]')).toBeNull();
@@ -104,6 +111,7 @@ describe('reflow content display', () => {
     expect(screen.getByText('暂无译文，请先翻译此段。')).toBeTruthy();
     expect(screen.getByText('First.')).toBeTruthy();
     expect(screen.getByText('Second.')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /翻译此句|查看已保存译文/ })).toHaveLength(0);
     expect(screen.queryByText(/本地词义提示/)).toBeNull();
   });
   it('aligns an existing document translation by sentence without another AI request', () => {
@@ -114,6 +122,7 @@ describe('reflow content display', () => {
     expect(screen.getByText(/整体翻译 · 按标点、数字与顺序逐句配对/)).toBeTruthy();
     expect(screen.getByText('第一句。')).toBeTruthy();
     expect(screen.getByText('第二句。')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /翻译此句|查看已保存译文/ })).toHaveLength(0);
     expect(translate).not.toHaveBeenCalled();
   });
   it('highlights the translated sentence targeted by a PDF click', () => {
@@ -188,7 +197,7 @@ describe('reflow content display', () => {
     expect(translate).not.toHaveBeenCalled();
   });
   it('does not submit a second request while a paragraph submission is pending', () => {
-    pending.add('p1'); render(surface({ source: paragraph, mode:'sentences' })); openMenu('p1');
+    pending.add('p1'); render(surface({ source: paragraph, mode:'sentences' })); openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemradio', { name: '逐句对照' }));
     expect(translate).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
@@ -204,44 +213,107 @@ describe('reflow content display', () => {
       expect(screen.getByText(/句界无法可靠配对/)).toBeTruthy();
     }
   });
+  it.each(['bilingual', 'sentences'] as const)('pairs both heading languages in a single row in %s mode', mode => {
+    const source: SourceSegment = { ...paragraph, segment_type: 'heading', text: '2.1 Results', markdown: '## 2.1 Results' };
+    const translations = translatedParagraph('## 2.1 实验结果', source.markdown!);
+    render(surface({ source, mode, translations }));
+    const heading = screen.getByRole('group', { name: '双语标题' });
+    expect(Array.from(heading.children, item => item.textContent)).toEqual(['2.1 Results', '实验结果']);
+    expect(screen.queryByText('解析后内容')).toBeNull();
+    expect(screen.queryByText('解析后内容与翻译')).toBeNull();
+    expect(screen.queryByLabelText('片段翻译')).toBeNull();
+    expect(translate).not.toHaveBeenCalled();
+  });
+  it('keeps heading display preferences and rejects stale translations', () => {
+    const source: SourceSegment = { ...paragraph, segment_type: 'heading', text: 'Introduction' };
+    const translations = translatedParagraph('引言', source.text);
+    const view = render(surface({ source, mode: 'translation', translations }));
+    expect(screen.getByLabelText('片段翻译').textContent).toBe('引言');
+    expect(screen.queryByText('Introduction')).toBeNull();
+    view.rerender(surface({ source, mode: 'bilingual', content: { heading: { translation: false } }, translations }));
+    expect(screen.getByLabelText('片段解析后内容').textContent).toBe('Introduction');
+    expect(screen.queryByText('引言')).toBeNull();
+    view.rerender(surface({ source: { ...source, text: 'Methods' }, mode: 'bilingual', translations }));
+    expect(screen.queryByRole('group', { name: '双语标题' })).toBeNull();
+    expect(screen.queryByText('引言')).toBeNull();
+    expect(screen.getByText('Methods')).toBeTruthy();
+  });
+  it('keeps a heading as selectable text even when the parser attaches an image', () => {
+    render(surface({ source: { ...image, segment_type: 'heading', raw_type: 'image', text: 'Analysis', markdown: '![title](title.png)' } }));
+    expect(screen.getByLabelText('片段解析后内容').textContent).toContain('Analysis');
+    expect(screen.queryByLabelText('片段原图')).toBeNull();
+  });
+  it('keeps a heading separate and renders a preceding table caption exactly once', () => {
+    const grouped = { ...paragraph, visual_group_id: 'group', raw_type: 'table' };
+    const heading: SourceSegment = { ...grouped, uid: 'title', segment_type: 'heading', bbox: [0, 0, 10, 10] };
+    const caption: SourceSegment = { ...grouped, uid: 'caption', block_role: 'caption', bbox: [0, 15, 10, 30] };
+    const table: SourceSegment = { ...grouped, uid: 'table', bbox: [0, 40, 10, 100] };
+    const groups = buildReflowSegmentGroups([table, heading, caption]);
+    expect(groups.map(group => group.body.uid)).toEqual(['title', 'table']);
+    expect(groups[1].captions).toEqual([caption]);
+    expect(groups[1].segments).toEqual([caption, table]);
+  });
+  it.each(['table', 'chart', 'image'])('uses the original for raw %s even when classified as a paragraph', raw_type => {
+    render(surface({ source: { ...image, segment_type: 'paragraph', raw_type }, mode: 'sentences' }));
+    expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
+    expect(screen.queryByLabelText('片段解析后内容')).toBeNull();
+    expect(screen.queryByText(/graph TD/)).toBeNull();
+    expect(screen.queryByLabelText('片段翻译')).toBeNull();
+  });
   it.each(['figure', 'table'] as const)('shows only the original by default for %s, including an ungrouped visual segment', type => {
     render(surface({ source: { ...image, segment_type: type, raw_type: type === 'table' ? 'table' : 'image' } }));
     expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
     expect(screen.queryByText(/graph TD/)).toBeNull();
   });
-  it('keeps a per-segment override through remounts and isolates entries/workspaces; reset follows bulk settings', () => {
-    const { rerender } = render(surface());
+  it('shows a plain figure once even when old component or per-item settings requested a diagram', () => {
+    const { rerender } = render(surface({ source: chart }));
+    openDisplay();
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
+    expect(screen.getByText(/graph TD/)).toBeTruthy();
+    rerender(surface({ mode: 'sentences', content: { figure: { image: false, parsed: true, translation: true } } }));
+    expect(screen.getAllByRole('img', { name: '片段原图' })).toHaveLength(1);
+    expect(screen.queryByText(/graph TD/)).toBeNull();
+    expect(screen.queryByLabelText('片段翻译')).toBeNull();
     openMenu();
+    expect(screen.queryByRole('menuitem', { name: '此片段显示' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '翻译此段' })).toBeNull();
+  });
+  it('keeps a chart override through remounts and isolates entries/workspaces; reset follows bulk settings', () => {
+    const { rerender } = render(surface({ source: chart }));
+    openDisplay();
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
     expect(screen.getByText(/graph TD/)).toBeTruthy();
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu();
+    openDisplay();
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示原图' }));
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.queryByRole('menu')).toBeNull();
-    rerender(surface({ entry: 'another' }));
+    rerender(surface({ source: chart, entry: 'another' }));
     expect(screen.getByRole('img')).toBeTruthy();
     expect(screen.queryByText(/graph TD/)).toBeNull();
-    rerender(surface({ root: 'another-workspace' }));
+    rerender(surface({ source: chart, root: 'another-workspace' }));
     expect(screen.getByRole('img')).toBeTruthy();
-    rerender(surface());
+    rerender(surface({ source: chart }));
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getByText(/graph TD/)).toBeTruthy();
-    openMenu();
+    openDisplay();
     fireEvent.click(screen.getByRole('menuitem', { name: '恢复跟随组件设置' }));
     expect(screen.getByRole('img')).toBeTruthy();
     expect(screen.queryByText(/graph TD/)).toBeNull();
     expect(screen.queryByRole('menu')).toBeNull();
-    rerender(surface({ content: { figure: { original: false, parsed: true } } }));
+    rerender(surface({ source: chart, content: { chart: { original: false, parsed: true } } }));
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getByText(/graph TD/)).toBeTruthy();
   });
   it('allows an empty display to be restored from the same keyboard menu', () => {
-    render(surface()); openMenu();
+    render(surface({ source: chart })); openDisplay();
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示原图' }));
     expect(screen.getByText('内容已关闭，右键可调整此片段显示。')).toBeTruthy();
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.keyDown(document.getElementById('reflow-segment-image-1')!, { key: 'F10', shiftKey: true });
+    const display = screen.getByRole('menuitem', { name: '此片段显示' });
+    display.focus();
+    fireEvent.keyDown(display, { key: 'ArrowRight' });
     const option = screen.getByRole('menuitemcheckbox', { name: '显示原图' });
     expect(option.getAttribute('aria-checked')).toBe('false');
     option.focus();
@@ -258,23 +330,23 @@ describe('reflow content display', () => {
       ], error: null } };
     const { container } = render(surface({ source: paragraph, mode: 'sentences', translations: translatedParagraph('第一句。第二句。') }));
     expect(screen.getByText('第一句。')).toBeTruthy();
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemradio', { name: '逐句对照' }));
     expect(screen.getByText('第一句。')).toBeTruthy();
     expect(container.querySelectorAll('[data-paragraph-translation]')).toHaveLength(1);
     expect(container.querySelector('[lang="en"]')?.nextElementSibling?.textContent).toBe('第一句。');
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
     expect(container.querySelectorAll('[lang="en"]')).toHaveLength(0);
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemradio', { name: '整段对照' }));
     expect(screen.getByText('第一句。第二句。')).toBeTruthy();
     expect(screen.queryByText('第一句。')).toBeNull();
     expect(translate).not.toHaveBeenCalled(); expect(setView).not.toHaveBeenCalled();
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示翻译' }));
     expect(screen.queryByText('第一句。第二句。')).toBeNull();
     expect(screen.queryByRole('menu')).toBeNull();
@@ -297,12 +369,49 @@ describe('reflow content display', () => {
     expect(screen.getByRole('img', { name: 'PDF 原文截图' }).getAttribute('src')).toBe('data:image/png;base64,crop');
     expect(screen.queryByText(/graph TD/)).toBeNull();
   });
-  it('reports unavailable originals and keeps parsed content opt-in', () => {
+  it('requests a sharp PDF crop only on open, aborts on close and falls back to the thumbnail', async () => {
+    const pdf = {} as PDFDocumentProxy;
+    const segment: SourceSegment = { ...image, asset_path: null, bbox: [100, 200, 700, 400] };
+    const thumbnail = 'data:image/png;base64,crop';
+    const detail = 'data:image/png;base64,detail';
+    vi.mocked(readCachedPdfSegmentSnapshot).mockResolvedValueOnce(thumbnail);
+    vi.mocked(renderPdfVisualDetail).mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(detail).mockRejectedValueOnce(new Error('render failed'));
+    render(<ReflowContentLayers segment={segment} content={resolveReflowContent('figure', 'source')}
+      relatedImagePath={null} entryId="e" workspaceRoot="w" pdfDocument={pdf} onRequirePdfDocument={noop}
+      size="standard" imageDetailEnabled />);
+    const trigger = await screen.findByRole('button', { name: '查看PDF 原文截图详情' });
+    expect(renderPdfVisualDetail).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    expect(renderPdfVisualDetail).toHaveBeenCalledWith(pdf, segment, expect.any(AbortSignal));
+    const signal = vi.mocked(renderPdfVisualDetail).mock.calls[0][2];
+    fireEvent.click(screen.getByRole('button', { name: '关闭大图' }));
+    expect(signal.aborted).toBe(true);
+    for (const src of [detail, thumbnail]) {
+      fireEvent.click(trigger);
+      const viewer = within(screen.getByRole('dialog'));
+      expect((await viewer.findByAltText('PDF 原文截图')).getAttribute('src')).toBe(src);
+      fireEvent.click(viewer.getByRole('region'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+  });
+
+  it('uses one muted hint when neither a figure nor a crop is available', () => {
     render(surface({ source: { ...image, asset_path: null } }));
-    expect(screen.getByText('原图暂不可用。可右键开启解析内容。')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('原图暂不可用');
+    expect(screen.queryByText(/重试|解析内容/)).toBeNull();
     expect(screen.queryByText(/graph TD/)).toBeNull();
-    openMenu(); fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
-    expect(within(document.querySelector('[aria-label="片段解析后内容"]')!).getByText(/graph TD/)).toBeTruthy();
+  });
+  it('keeps a broken PDF crop in the same small fallback and retries without showing diagram source', async () => {
+    const pdf = {} as PDFDocumentProxy;
+    vi.mocked(readCachedPdfSegmentSnapshot).mockResolvedValueOnce('data:image/png;base64,broken').mockResolvedValueOnce('data:image/png;base64,ok');
+    render(<ReflowContentLayers segment={{ ...image, bbox: [0, 0, 400, 400], asset_path: null }} content={resolveReflowContent('figure', 'source')}
+      relatedImagePath={null} entryId="e" workspaceRoot="w" pdfDocument={pdf} onRequirePdfDocument={noop} size="standard" imageDetailEnabled />);
+    fireEvent.error(await screen.findByRole('img'));
+    expect(screen.getByRole('status').textContent).toContain('原图暂不可用');
+    expect(screen.queryByText(/graph TD/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重试原图' }));
+    expect((await screen.findByRole('img')).getAttribute('src')).toBe('data:image/png;base64,ok');
   });
   it('can retry an unreadable asset without enabling parsed content', () => {
     render(surface());
@@ -321,18 +430,18 @@ describe('reflow content display', () => {
   });
   it('right-click toggles the paragraph image and parsed layer without changing the translation', () => {
     render(surface({ source: { ...paragraph, asset_path: image.asset_path }, content: { paragraph: { translation: true } }, translations: translatedParagraph('完整翻译。') }));
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示原图' }));
     expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
     expect(screen.getByText(paragraph.text)).toBeTruthy();
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }));
     expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
     expect(screen.queryByText(paragraph.text)).toBeNull();
     expect(screen.getByText('完整翻译。')).toBeTruthy();
     expect(screen.queryByRole('menu')).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     expect(screen.getByRole('menuitemcheckbox', { name: '显示翻译' }).getAttribute('aria-checked')).toBe('true');
     expect(translate).not.toHaveBeenCalled();
   });
@@ -343,7 +452,7 @@ describe('reflow content display', () => {
     expect(translate).toHaveBeenCalledExactlyOnceWith('p1', false);
     expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
     expect(screen.queryByText(paragraph.text)).toBeNull();
-    openMenu('p1');
+    openDisplay('p1');
     expect(screen.getByRole('menuitemcheckbox', { name: '显示原图' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('menuitemcheckbox', { name: '显示解析后内容' }).getAttribute('aria-checked')).toBe('false');
   });

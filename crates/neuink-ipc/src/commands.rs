@@ -33,6 +33,7 @@ pub mod research;
 pub mod sciverse;
 pub mod search;
 pub mod selection_translation;
+pub mod service_key;
 pub mod settings;
 pub mod tag;
 pub mod tag_note;

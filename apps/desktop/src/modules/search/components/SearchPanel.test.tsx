@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastContext } from '@/shared/hooks/useToast';
 
 import { SearchPanel } from './SearchPanel';
+import { SearchDialog } from './SearchDialog';
 
 const mocks = vi.hoisted(() => ({
   rebuildSearchIndex: vi.fn(),
@@ -55,13 +56,13 @@ vi.mock('../hooks/useGlobalSearch', () => ({
 vi.mock('../hooks/useSearchIndexStatus', () => ({
   useSearchIndexStatus: () => ({
     searchIndexError: null,
-    searchIndexStatus: mocks.searchIndexStatus,
-    setSearchIndexError: vi.fn(),
-    setSearchIndexStatus: vi.fn()
+    searchIndexStatus: mocks.searchIndexStatus
   })
 }));
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   mocks.searchIndexStatus = {
     scope: 'global',
     semantic_status: 'needs_build',
@@ -101,7 +102,13 @@ beforeEach(() => {
   });
 });
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function manage() {
+  await waitFor(() => expect(screen.queryByText('检查中')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: '管理搜索索引' }));
+  return within(screen.getByRole('dialog', { name: '搜索索引' }));
+}
 
 describe('SearchPanel vector build consent', () => {
   it('does not build on mount and requires the explicit confirmation action', async () => {
@@ -117,11 +124,12 @@ describe('SearchPanel vector build consent', () => {
 
     expect(mocks.rebuildSearchIndex).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '构建' }));
+    const dialog = await manage();
+    fireEvent.click(dialog.getByRole('checkbox', { name: '视觉索引' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(mocks.rebuildSearchIndex).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '开始构建' }));
+    fireEvent.click(dialog.getByRole('button', { name: '构建文本索引' }));
     await waitFor(() => expect(mocks.rebuildSearchIndex).toHaveBeenCalledTimes(1));
     expect(mocks.rebuildSearchIndex).toHaveBeenCalledWith('D:\\workspace');
   });
@@ -134,16 +142,17 @@ describe('SearchPanel vector build consent', () => {
     );
 
     expect(mocks.prepareVisualSearchIndex).not.toHaveBeenCalled();
-    const build = await screen.findByRole('button', { name: '构建视觉索引' });
-    fireEvent.click(build);
+    const dialog = await manage();
+    fireEvent.click(dialog.getByRole('checkbox', { name: '文本索引' }));
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(mocks.prepareVisualSearchIndex).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '开始构建视觉索引' }));
+    fireEvent.click(dialog.getByRole('button', { name: '构建视觉索引' }));
+    expect(mocks.rebuildSearchIndex).not.toHaveBeenCalled();
     await waitFor(() => expect(mocks.prepareVisualSearchIndex).toHaveBeenCalledWith('D:\\workspace'));
   });
 
-  it('offers an incremental update when a same-model cache already exists', () => {
+  it('offers an incremental update when a same-model cache already exists', async () => {
     mocks.searchIndexStatus = {
       ...mocks.searchIndexStatus,
       document_count: 743,
@@ -159,11 +168,10 @@ describe('SearchPanel vector build consent', () => {
       </ToastContext.Provider>
     );
 
-    expect(screen.queryByRole('button', { name: '构建' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '更新' }));
-    expect(screen.getByText(/已有 699 条本地向量缓存，将增量补齐至 743 条/)).toBeTruthy();
-    expect(screen.queryByText(/首次构建可能需要数分钟/)).toBeNull();
-    expect(screen.getByRole('button', { name: '开始更新' })).toBeTruthy();
+    const dialog = await manage();
+    fireEvent.click(dialog.getByRole('checkbox', { name: '视觉索引' }));
+    expect(dialog.getByText(/743 条，复用已有缓存（699 条）/)).toBeTruthy();
+    expect(dialog.getByRole('button', { name: '更新文本索引' })).toBeTruthy();
   });
 
   it('does not announce a successful build when the index still needs work', async () => {
@@ -185,8 +193,9 @@ describe('SearchPanel vector build consent', () => {
       </ToastContext.Provider>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '构建' }));
-    fireEvent.click(screen.getByRole('button', { name: '开始构建' }));
+    const dialog = await manage();
+    fireEvent.click(dialog.getByRole('checkbox', { name: '视觉索引' }));
+    fireEvent.click(dialog.getByRole('button', { name: '构建文本索引' }));
     await waitFor(() => expect(notify).toHaveBeenCalled());
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({
@@ -194,4 +203,54 @@ describe('SearchPanel vector build consent', () => {
       title: '资料库在构建期间有新变更'
     }));
   });
+});
+
+it('both surfaces share one serial build even after closing the global dialog', async () => {
+  const notify = vi.fn(() => 'toast');
+  let finish!: () => void;
+  mocks.rebuildSearchIndex.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ status: { semantic_status: 'ready_memory' }, rebuilt_vector_count: 10 });
+  }));
+  const props = { root: 'same', status: 'ready' as const, onOpenResult: vi.fn() };
+  const view = (open: boolean) => <ToastContext.Provider value={{ dismiss: vi.fn(), notify }}>
+    <SearchPanel {...props} />
+    <SearchDialog {...props} open={open} onOpenChange={vi.fn()} />
+  </ToastContext.Provider>;
+  const ui = render(view(true));
+  const dialog = await manage();
+  expect(dialog.getByRole('checkbox', { name: '文本索引' }).getAttribute('aria-checked')).toBe('true');
+  expect(dialog.getByRole('checkbox', { name: '视觉索引' }).getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(dialog.getByRole('button', { name: '依次构建两项' }));
+  ui.rerender(view(false));
+  expect(screen.getByRole('button', { name: '管理搜索索引' }).hasAttribute('disabled')).toBe(true);
+  expect(mocks.prepareVisualSearchIndex).not.toHaveBeenCalled();
+  await act(async () => finish());
+  await waitFor(() => expect(mocks.prepareVisualSearchIndex).toHaveBeenCalledTimes(1));
+  expect(mocks.rebuildSearchIndex).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledOnce();
+});
+
+it('keeps a completed visual index untouched and links directly to model settings', async () => {
+  mocks.getVisualIndexStatus.mockResolvedValue({ built: true, snapshot_count: 3 });
+  const openSetting = vi.fn();
+  render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn() }}>
+    <SearchPanel root="configured" status="ready" onOpenResult={vi.fn()} onOpenSetting={openSetting} />
+  </ToastContext.Provider>);
+  const dialog = await manage();
+  expect(dialog.getByRole('checkbox', { name: '视觉索引' }).getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(dialog.getByRole('button', { name: '配置文本嵌入模型' }));
+  expect(openSetting).toHaveBeenCalledWith('tools-model-access');
+  expect(mocks.prepareVisualSearchIndex).not.toHaveBeenCalled();
+  expect(mocks.rebuildSearchIndex).not.toHaveBeenCalled();
+});
+
+it('shows actual backend progress without enabling another request', () => {
+  render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn() }}>
+    <SearchPanel root="progress" status="ready" onOpenResult={vi.fn()} buildStatus={{
+      completed: 40, total: 100, error: null, message: '正在构建全局向量索引', phase: 'embedding',
+      root: 'progress', scope: 'global', started_at_ms: 1, state: 'running', updated_at_ms: 2
+    }} />
+  </ToastContext.Provider>);
+  expect(screen.getByText(/正在构建文本索引 40%/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '管理搜索索引' }).hasAttribute('disabled')).toBe(true);
 });

@@ -1,22 +1,12 @@
 import type { Editor } from '@tiptap/core';
 import {
   AlertTriangle,
-  Braces,
   CheckCircle2,
-  CheckSquare,
-  ChevronRight,
-  ClipboardPaste,
   GitBranch,
-  Heading2,
-  Heading3,
   ImagePlus,
   Info,
   Lightbulb,
-  List,
-  ListOrdered,
-  MessageSquareQuote,
   Pilcrow,
-  PlusCircle,
   SeparatorHorizontal,
   Sigma,
   Table2,
@@ -40,18 +30,17 @@ import { cn } from '@/lib/utils';
 
 import type { CalloutVariant } from '../editor/CalloutBlock';
 import { createDefaultDataTable } from '../editor/DataTableNode';
+import { noteBlockGroups, type NoteBlockTool } from '../editor/noteBlockTools';
 
 type MarkdownInsertMenuProps = {
-  anchor: { left: number; top: number } | null;
+  anchor: { left: number; top: number; mode?: 'toolbar' | 'slash'; quickActions?: string[] } | null;
   disabled: boolean;
   editor: Editor | null;
   imageBusy?: boolean;
   imageDisabled?: boolean;
   insertAt: number | null;
-  contextMenu?: boolean;
-  onClose: () => void;
+  onClose: (restoreFocus?: boolean) => void;
   onInsertImage: () => void;
-  onPaste?: () => void;
   shouldDeleteTrigger?: boolean;
 };
 
@@ -77,6 +66,15 @@ const calloutOptions: Array<{
   { variant: 'tip', label: '建议提示', title: '实践建议', icon: Lightbulb }
 ];
 
+// Match the position before typing "/" so paths, dates and code stay literal.
+export function canTriggerSlashMenu(state: Editor['state']) {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code) return false;
+  if ((state.storedMarks ?? $from.marks()).some(mark => mark.type.spec.code || mark.type.name === 'link')) return false;
+  const before = $from.nodeBefore;
+  return !before || before.type.name === 'hardBreak' || /\s$/.test(before.text ?? '');
+}
+
 export function MarkdownInsertMenu({
   anchor,
   disabled,
@@ -84,17 +82,12 @@ export function MarkdownInsertMenu({
   imageBusy = false,
   imageDisabled = false,
   insertAt,
-  contextMenu = false,
   onClose,
   onInsertImage,
-  onPaste,
   shouldDeleteTrigger = false
 }: MarkdownInsertMenuProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const [customCols, setCustomCols] = useState(3);
-  const [customRows, setCustomRows] = useState(3);
   const [customTableOpen, setCustomTableOpen] = useState(false);
-  const [componentSubmenuOpen, setComponentSubmenuOpen] = useState(false);
 
   useEffect(() => {
     if (!anchor) {
@@ -105,7 +98,8 @@ export function MarkdownInsertMenu({
       if (rootRef.current && event.target instanceof Node && rootRef.current.contains(event.target)) {
         return;
       }
-      onClose();
+      if (event.target instanceof Element && event.target.closest('[data-note-insert-trigger][aria-expanded="true"]')) return;
+      onClose(false);
     };
 
     window.addEventListener('pointerdown', closeFromPointer);
@@ -115,7 +109,6 @@ export function MarkdownInsertMenu({
   useEffect(() => {
     if (!anchor) {
       setCustomTableOpen(false);
-      setComponentSubmenuOpen(false);
     }
   }, [anchor]);
 
@@ -124,54 +117,36 @@ export function MarkdownInsertMenu({
   }
 
   const runCommand = (command: InsertCommand) => {
+    if (disabled || command.disabled) return;
     command.run();
     if (!command.keepOpen) {
       onClose();
     }
   };
 
-  const insertCustomTable = () => {
-    insertTableWithTrailingParagraph(
-      editor,
-      insertAt,
-      shouldDeleteTrigger,
-      customRows,
-      customCols
-    );
-    onClose();
-  };
-
+  const quickActions = anchor.mode === 'toolbar' ? anchor.quickActions : undefined;
+  // Block formatting uses the whole selection, just like the visible toolbar buttons.
+  const blockSelection = () => commandAt(editor, anchor.mode === 'toolbar' ? null : insertAt, shouldDeleteTrigger);
+  const blockCommands = (tools: NoteBlockTool[]): InsertCommand[] => tools
+    .filter(tool => !quickActions?.includes(tool.label))
+    .map(({ icon: Icon, label, keywords, apply }) => ({
+      icon: <Icon size={14} aria-hidden="true" />,
+      label,
+      keywords,
+      run: () => {
+        const chain = blockSelection();
+        if (chain) apply(chain).run();
+      }
+    }));
   const structureCommands: InsertCommand[] = [
     {
       icon: <Pilcrow size={14} aria-hidden="true" />,
       keywords: 'paragraph text body 正文',
       label: '正文',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.setParagraph().run()
+      run: () => blockSelection()?.setParagraph().run()
     },
-    {
-      icon: <Heading2 size={14} aria-hidden="true" />,
-      keywords: 'heading h2 title 二级标题 标题',
-      label: '二级标题',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleHeading({ level: 2 }).run()
-    },
-    {
-      icon: <Heading3 size={14} aria-hidden="true" />,
-      keywords: 'heading h3 title 三级标题 标题',
-      label: '三级标题',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleHeading({ level: 3 }).run()
-    },
-    {
-      icon: <MessageSquareQuote size={14} aria-hidden="true" />,
-      keywords: 'quote blockquote 引用',
-      label: '引用',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleBlockquote().run()
-    },
-    {
-      icon: <Braces size={14} aria-hidden="true" />,
-      keywords: 'code block 代码 代码块',
-      label: '代码块',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleCodeBlock().run()
-    },
+    ...blockCommands(noteBlockGroups.headings),
+    ...blockCommands(noteBlockGroups.blocks),
     {
       icon: <SeparatorHorizontal size={14} aria-hidden="true" />,
       keywords: 'divider rule hr 分割线',
@@ -180,28 +155,9 @@ export function MarkdownInsertMenu({
     }
   ];
 
-  const listCommands: InsertCommand[] = [
-    {
-      icon: <List size={14} aria-hidden="true" />,
-      keywords: 'bullet list ul 无序列表 列表',
-      label: '无序列表',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleBulletList().run()
-    },
-    {
-      icon: <ListOrdered size={14} aria-hidden="true" />,
-      keywords: 'ordered list ol 有序列表 编号',
-      label: '有序列表',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleOrderedList().run()
-    },
-    {
-      icon: <CheckSquare size={14} aria-hidden="true" />,
-      keywords: 'task todo checkbox 任务 待办',
-      label: '任务列表',
-      run: () => commandAt(editor, insertAt, shouldDeleteTrigger)?.toggleTaskList().run()
-    }
-  ];
+  const listCommands = blockCommands(noteBlockGroups.lists);
 
-  const contentCommands: InsertCommand[] = [
+  const mediaCommands: InsertCommand[] = [
     {
       icon: <Sigma size={14} aria-hidden="true" />,
       keywords: 'inline math latex formula 行内公式 数学',
@@ -219,8 +175,11 @@ export function MarkdownInsertMenu({
       keywords: 'mermaid diagram graph flowchart diagram 图表 流程图 架构图',
       label: 'Mermaid 图',
       run: () => insertMermaidDiagram(editor, insertAt, shouldDeleteTrigger)
-    },
-    {
+    }
+  ];
+  const showImage = !quickActions?.includes('图片');
+  if (showImage) {
+    mediaCommands.push({
       disabled: imageBusy || imageDisabled,
       icon: <ImagePlus size={14} aria-hidden="true" />,
       keywords: 'image picture media 图片',
@@ -231,167 +190,94 @@ export function MarkdownInsertMenu({
         }
         onInsertImage();
       }
-    },
-    ...calloutOptions.map((item) => ({
-      icon: <item.icon size={14} aria-hidden="true" />,
-      keywords: `callout note ${item.variant} 提示 ${item.label}`,
-      label: item.label,
-      run: () => insertCalloutBlock(editor, insertAt, shouldDeleteTrigger, item.variant)
-    }))
-  ];
+    });
+  }
+  const callouts: InsertCommand[] = calloutOptions.map((item) => ({
+    icon: <item.icon size={14} aria-hidden="true" />,
+    keywords: `callout note ${item.variant} 提示 ${item.label}`,
+    label: item.label,
+    run: () => insertCalloutBlock(editor, insertAt, shouldDeleteTrigger, item.variant)
+  }));
 
   const dataCommands: InsertCommand[] = [
     {
       icon: <Table2 size={14} aria-hidden="true" />,
       keepOpen: true,
       keywords: 'custom table rows columns 自定义 表格 行 列',
-      label: '自定义普通表格',
+      label: '普通表格',
       run: () => setCustomTableOpen(true)
     },
     {
       icon: <Table2 size={14} aria-hidden="true" />,
-      keywords: 'data table 数据表',
+      keywords: 'data table 数据表 表格 筛选 排序',
       label: '数据表',
       run: () => insertDataTableWithTrailingParagraph(editor, insertAt, shouldDeleteTrigger)
     }
   ];
 
-  const componentPicker = (
-    <Command className="rounded-md">
-      <CommandInput autoFocus={!contextMenu} placeholder="输入组件类型..." />
+  const left = anchor.mode === 'toolbar' ? `calc(${anchor.left}px - 20rem)` : `${anchor.left}px`;
+  return createPortal(
+    <div ref={rootRef} role="dialog" aria-label="插入内容" data-note-insert-menu
+      className="fixed z-[var(--z-menu)] w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg"
+      style={{
+        left: `clamp(8px, ${left}, calc(100vw - 20rem - 8px))`,
+        top: `clamp(8px, ${anchor.top}px, calc(100dvh - 32rem))`,
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (customTableOpen) setCustomTableOpen(false);
+        else onClose();
+      }}
+    >
       {customTableOpen ? (
-        <form
-          className="m-2 grid gap-2 rounded-md border bg-background p-2"
-          onSubmit={(event) => {
+        <form className="grid max-h-[calc(100dvh-1rem)] gap-3 overflow-y-auto overscroll-contain p-3"
+          onSubmit={event => {
             event.preventDefault();
-            insertCustomTable();
-          }}
-        >
-          <div className="text-xs font-medium text-foreground">自定义普通表格</div>
+            if (disabled) return;
+            const fields = new FormData(event.currentTarget);
+            insertTableWithTrailingParagraph(editor, insertAt, shouldDeleteTrigger,
+              Number(fields.get('rows')), Number(fields.get('cols')));
+            onClose();
+          }}>
+          <h3 className="text-sm font-medium">插入普通表格</h3>
           <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-1 text-xs text-muted-foreground">
-              行
-              <Input
-                className="h-7"
-                max={20}
-                min={1}
-                type="number"
-                value={customRows}
-                onChange={(event) => setCustomRows(clampTableSize(event.currentTarget.value, 20))}
-              />
+            <label className="grid gap-1 text-xs text-muted-foreground">行数
+              <Input autoFocus className="h-7" name="rows" type="number" defaultValue="3" min={1} max={20} required
+                onFocus={event => event.currentTarget.select()} />
             </label>
-            <label className="grid gap-1 text-xs text-muted-foreground">
-              列
-              <Input
-                className="h-7"
-                max={12}
-                min={1}
-                type="number"
-                value={customCols}
-                onChange={(event) => setCustomCols(clampTableSize(event.currentTarget.value, 12))}
-              />
+            <label className="grid gap-1 text-xs text-muted-foreground">列数
+              <Input className="h-7" name="cols" type="number" defaultValue="3" min={1} max={12} required
+                onFocus={event => event.currentTarget.select()} />
             </label>
           </div>
-          <div className="flex justify-end gap-1">
-            <Button
-              size="xs"
-              type="button"
-              variant="ghost"
-              onClick={() => setCustomTableOpen(false)}
-            >
-              取消
-            </Button>
-            <Button size="xs" type="submit">
-              插入
-            </Button>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">首行为表头</span>
+            <Button className="ml-auto" size="xs" type="button" variant="ghost" onClick={() => setCustomTableOpen(false)}>返回</Button>
+            <Button size="xs" type="submit" disabled={disabled}>插入表格</Button>
           </div>
         </form>
-      ) : null}
-      <CommandList className="max-h-64 overflow-y-scroll pr-1 [scrollbar-width:thin] [&::-webkit-scrollbar]:block [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-track]:bg-transparent">
-        <CommandEmpty className="py-4 text-xs text-muted-foreground">没有匹配的插入项</CommandEmpty>
-        <InsertCommandGroup commands={structureCommands} disabled={disabled} heading="结构" onRun={runCommand} />
-        <CommandSeparator />
-        <InsertCommandGroup commands={listCommands} disabled={disabled} heading="列表" onRun={runCommand} />
-        <CommandSeparator />
-        <InsertCommandGroup commands={contentCommands} disabled={disabled} heading="内容" onRun={runCommand} />
-        <CommandSeparator />
-        <InsertCommandGroup commands={dataCommands} disabled={disabled} heading="数据" onRun={runCommand} />
-      </CommandList>
-      <div className="border-t px-2 py-1 text-[11px] text-muted-foreground">滚动查看更多</div>
-    </Command>
+      ) : (
+        <Command label="插入内容" className="h-auto max-h-[min(31.5rem,calc(100dvh-1rem))] [&_[data-slot=command-input-wrapper]]:shrink-0">
+          <CommandInput autoFocus placeholder="搜索插入项…" />
+          <CommandList className="min-h-0 max-h-none overscroll-contain [scrollbar-width:thin]">
+            <CommandEmpty className="py-4 text-xs text-muted-foreground">没有匹配的插入项</CommandEmpty>
+            <InsertCommandGroup commands={[...mediaCommands, ...dataCommands]} disabled={disabled} heading={showImage ? '公式、图片与表格' : '公式、图表与表格'} onRun={runCommand} />
+            <CommandSeparator className="mx-0" />
+            <InsertCommandGroup commands={structureCommands} disabled={disabled} heading="段落" onRun={runCommand} />
+            {listCommands.length > 0 && <>
+              <CommandSeparator className="mx-0" />
+              <InsertCommandGroup commands={listCommands} disabled={disabled} heading="列表" onRun={runCommand} />
+            </>}
+            <CommandSeparator className="mx-0" />
+            <InsertCommandGroup commands={callouts} disabled={disabled} heading="提示块" onRun={runCommand} />
+          </CommandList>
+        </Command>
+      )}
+    </div>,
+    document.body
   );
-
-  const menu = contextMenu ? (
-    <div
-      ref={rootRef}
-      className="fixed z-[var(--z-menu)] w-52 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-      style={{
-        left: `clamp(8px, ${anchor.left}px, calc(100vw - 13.5rem))`,
-        top: `clamp(8px, ${anchor.top}px, calc(100vh - 8rem))`,
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <button
-        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
-        disabled={disabled || !onPaste}
-        type="button"
-        onClick={() => {
-          onPaste?.();
-          onClose();
-        }}
-      >
-        <ClipboardPaste size={14} aria-hidden="true" />
-        <span>粘贴</span>
-      </button>
-      <button
-        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
-        disabled={disabled}
-        type="button"
-        onClick={() => setComponentSubmenuOpen((open) => !open)}
-        onPointerEnter={() => setComponentSubmenuOpen(true)}
-      >
-        <PlusCircle size={14} aria-hidden="true" />
-        <span className="min-w-0 flex-1">插入组件</span>
-        <ChevronRight size={14} aria-hidden="true" />
-      </button>
-      {componentSubmenuOpen ? (
-        <div
-          className="absolute top-0 w-72 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-lg"
-          style={
-            anchor.left > window.innerWidth - 500
-              ? { right: 'calc(100% + 4px)' }
-              : { left: 'calc(100% + 4px)' }
-          }
-        >
-          {componentPicker}
-        </div>
-      ) : null}
-    </div>
-  ) : (
-    <div
-      ref={rootRef}
-      className="fixed z-40 w-72 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-lg"
-      style={{
-        left: `clamp(8px, ${anchor.left}px, calc(100vw - 18.5rem))`,
-        top: `clamp(8px, ${anchor.top}px, calc(100vh - 22rem))`,
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      {componentPicker}
-    </div>
-  );
-
-  return createPortal(menu, document.body);
 }
 
 function InsertCommandGroup({
@@ -406,10 +292,10 @@ function InsertCommandGroup({
   onRun: (command: InsertCommand) => void;
 }) {
   return (
-    <CommandGroup heading={heading}>
+    <CommandGroup heading={heading} className="py-0.5 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:grid-cols-2 [&_[cmdk-group-items]]:gap-x-1">
       {commands.map((command) => (
         <CommandItem
-          className={cn(command.disabled && 'opacity-45')}
+          className={cn('h-7 min-w-0 gap-2 px-2 text-xs [&>svg:last-child]:hidden', command.disabled && 'opacity-45')}
           disabled={disabled || command.disabled}
           key={command.label}
           value={`${command.label} ${command.keywords}`}
@@ -559,14 +445,6 @@ function insertDataTableWithTrailingParagraph(
       }
     ])
     .run();
-}
-
-function clampTableSize(value: string, max: number) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed)) {
-    return 1;
-  }
-  return Math.min(max, Math.max(1, parsed));
 }
 
 function createTableContent({

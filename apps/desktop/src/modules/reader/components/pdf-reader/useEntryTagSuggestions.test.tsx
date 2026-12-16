@@ -42,6 +42,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('useEntryTagSuggestions', () => {
+  it('reports failed saves to the combined review without discarding the selection', async () => {
+    mocks.getLlmSettings.mockResolvedValue(settings('model'));
+    mocks.analyzeEntryTags.mockResolvedValue({ recommendations: [{ path: 'topic', confidence: .9, reason: '相关', dimension: '主题', source: 'new' }], policy_version: '1' });
+    options.onApplyEntryTagPaths.mockRejectedValueOnce(new Error('未写入'));
+    const hook = renderHook(() => useEntryTagSuggestions(options));
+    await waitFor(() => expect(hook.result.current.canApply).toBe(true));
+    await act(async () => { expect(await hook.result.current.apply()).toBe(false); });
+    expect(hook.result.current.error).toContain('未写入');
+    expect(hook.result.current.showInReader).toBe(true);
+    expect(hook.result.current.canApply).toBe(true);
+    await act(async () => { expect(await hook.result.current.apply()).toBe(true); });
+    expect(hook.result.current.showInReader).toBe(false);
+  });
+
   it('hides the reader entry after confirming only some tags, while details can regenerate without restoring it', async () => {
     mocks.getLlmSettings.mockResolvedValue(settings('model'));
     mocks.analyzeEntryTags.mockResolvedValue({ recommendations: ['first', 'second'].map(path => ({ path, confidence: .9, reason: '相关', dimension: '主题', source: 'new' })), policy_version: '1' });

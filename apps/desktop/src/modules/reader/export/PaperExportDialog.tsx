@@ -36,7 +36,6 @@ export function PaperExportDialog({
   const [progress, setProgress] = useState('');
   const [inspection, setInspection] = useState<{ key: string; context: string; report: PaperExportInspection } | null>(null);
   const [inspectionPending, setInspectionPending] = useState(true);
-  const [issuesOpen, setIssuesOpen] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +50,6 @@ export function PaperExportDialog({
   const displayedReport = inspection?.context === context ? inspection.report : null;
   const checking = !report && !error;
 
-  useEffect(() => { setIssuesOpen(false); }, [open, context]);
   useEffect(() => { setPreviewIndex(null); }, [open, key]);
 
   useEffect(() => {
@@ -154,15 +152,15 @@ export function PaperExportDialog({
             <p className="text-xs text-muted-foreground">检查范围仅为当前解析结果，未对原 PDF 逐页核验。公式保留源表示；图片内文字未做 OCR 翻译核验。</p>
             {format === 'txt' ? <p className="text-xs text-muted-foreground">TXT 仅包含文字与来源说明，不包含图片；需要图片请选择 Word 或资料包。</p> : null}
             {format === 'markdown_zip' ? <p className="text-xs text-muted-foreground">资料包包含 paper.md、引用图片和检查清单，不含原 PDF、私人笔记或账号设置。</p> : null}
-            {displayedReport.issues.length > 0 ? <details open={issuesOpen} onToggle={(event) => setIssuesOpen(event.currentTarget.open)} className="rounded-md border px-3 py-2">
-              <summary className="cursor-pointer">查看 {displayedReport.issues.length} 项内容检查结果</summary>
+            {displayedReport.issues.length > 0 ? <section aria-label="内容检查结果" className="rounded-md border px-3 py-2">
+              <h4 className="font-medium">内容检查结果（{displayedReport.issues.length}）</h4>
               <ul className="mt-2 divide-y text-xs">{displayedReport.issues.map((issue, index) => <li key={`${issue.segment_uid}-${index}`} className="flex items-start gap-2 py-2">
                 <span className="min-w-0 flex-1 break-words">第 {issue.page} 页 · {issue.message}</span>
                 <Button size="xs" variant="ghost" className="shrink-0" disabled={busy || !report}
                   aria-label={`预览第 ${issue.page} 页的第 ${index + 1} 项检查内容`} aria-haspopup="dialog"
                   onClick={(event) => { previewTriggerRef.current = event.currentTarget; setPreviewIndex(index); }}>预览</Button>
               </li>)}</ul>
-            </details> : null}
+            </section> : null}
           </> : null}
           {error ? <div role="alert" className="space-y-2 text-destructive"><p className="break-words">{error}</p><Button disabled={busy} size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>重新检查</Button></div> : null}
           {busy && progress ? <p role="status" className="text-xs text-muted-foreground">{progress}</p> : null}

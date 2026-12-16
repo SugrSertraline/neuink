@@ -1,6 +1,6 @@
 import { taskProfile } from '@/shared/lib/modelRouting';
 import { getLlmSettings } from '@/shared/ipc/assistantApi';
-import { readEntryFolds, upsertEntryFolds, type FoldRecord } from '@/shared/ipc/foldingApi';
+import { readEntryFolds, upsertEntryFolds } from '@/shared/ipc/foldingApi';
 import type { SourceSegment } from '@/shared/types/domain';
 
 import { buildFoldInputs, type FoldSkipped } from './foldInput';

@@ -16,6 +16,8 @@ vi.mock('./PdfCanvasPage', () => ({
   PdfTextSelectionHighlightLayer: () => null,
 }));
 import { PdfSourcePage } from './PdfSourcePage';
+import { RecordSentenceProvider } from './recordSentenceLink';
+import { BlockNotePanel } from './BlockNotePanel';
 import { PdfViewControls, ReadingViewSession } from '../navigation/ReadingViewSession';
 import { usePdfTranslationController } from './usePdfTranslationController';
 vi.mock('../../translation/useEntryTranslationTask', () => ({ useEntryTranslationTask: () => ({ translation: null }) }));
@@ -57,8 +59,8 @@ function translationMap(source: SourceSegment, text: string) {
   return new Map([[source.uid, translation]]);
 }
 
-function setup({ text = sourceText, translated = paragraphText, geometry = true, session = false, ...overrides }:
-  Partial<Props> & { text?: string; translated?: string; geometry?: boolean; session?: boolean } = {}) {
+function setup({ text = sourceText, translated = paragraphText, geometry = true, session = false, card = false, ...overrides }:
+  Partial<Props> & { text?: string; translated?: string; geometry?: boolean; session?: boolean; card?: boolean } = {}) {
   const source: SourceSegment = { uid: 'paragraph', segment_type: 'paragraph', page_idx: 0,
     bbox: [10, 20, 650, 140], text, markdown: text };
   const props: Props = {
@@ -74,7 +76,13 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     onCloseSegmentOverlay: noop, onOpenSegmentAnnotation: noop, onOpenSegmentNote: noop,
     onOpenSourceBacklink: noop, onToggleSegment: vi.fn(), ...overrides,
   };
-  const ui = render(session ? <ReadingViewSession workspaceRoot={null} active surface={{ kind: 'pdf', entryId: 'entry' }}><SessionPage {...props} /></ReadingViewSession> : <PdfSourcePage {...props} />, { wrapper: ({ children }) => <TooltipProvider>{children}</TooltipProvider> });
+  const ui = render(session ? <ReadingViewSession workspaceRoot={null} active surface={{ kind: 'pdf', entryId: 'entry' }}><SessionPage {...props} /></ReadingViewSession> : <PdfSourcePage {...props} />, { wrapper: ({ children }) => <TooltipProvider>
+    {card ? <RecordSentenceProvider>
+      <BlockNotePanel busy={false} dirty={false} noteText="" translatedText={translated}
+        segment={source} sourceEntryId="entry" workspaceRoot={null} onNoteTextChange={noop} onSave={() => true} />
+      {children}
+    </RecordSentenceProvider> : children}
+  </TooltipProvider> });
   const hit = ui.getByTestId('pdf-page-hit-layer-0');
   vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
   const layer = document.createElement('div');
@@ -97,6 +105,78 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     update: (next: Partial<Props>) => { Object.assign(props, next); ui.rerender(<PdfSourcePage {...props} />); },
   };
 }
+
+describe('PDF and translation card sentence highlighting', () => {
+  it.each([true, false])('links both directions with preview enabled = %s and never opens a bubble', enabled => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'paragraph',
+      hoverPreviewEnabled: enabled, sentenceHoverEnabled: enabled });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    const [first, second] = ui.getAllByRole('group', { name: /译文第/ });
+    const marked = () => ui.hit.querySelector('[data-pdf-hover-sentence]');
+    fireEvent.pointerMove(first, { buttons: 0 });
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('0');
+    expect(marked()?.querySelector('span')?.style.top).toBe('3%');
+    const rangeReads = vi.spyOn(ui.layer.firstElementChild!, 'getBoundingClientRect');
+    fireEvent.pointerMove(first, { buttons: 0 });
+    fireEvent.pointerMove(second, { buttons: 0 });
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('1');
+    expect(ui.queryByText('对应原文')).toBeNull();
+    fireEvent.pointerLeave(second);
+    expect(marked()).toBeNull();
+    const cachedReads = rangeReads.mock.calls.length;
+    ui.hover();
+    expect(rangeReads.mock.calls.length).toBe(cachedReads);
+    expect(second.hasAttribute('data-highlighted')).toBe(true);
+    expect(first.hasAttribute('data-highlighted')).toBe(false);
+    expect(marked()?.querySelector('span')?.style.top).toBe('6%');
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    fireEvent.scroll(second.closest('.block-note-body')!);
+    expect(second.hasAttribute('data-highlighted')).toBe(true);
+    fireEvent.pointerLeave(ui.hit);
+    expect(second.hasAttribute('data-highlighted')).toBe(false);
+    expect(marked()).toBeNull();
+    fireEvent.focus(second);
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('1');
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '全部' }), { button: 0 });
+    expect(marked()).toBeNull();
+    if (enabled) {
+      ui.hover();
+      expect(ui.getByRole('region', { name: '片段悬停预览' })).toBeTruthy();
+    }
+  });
+
+  it('ignores a different record and never highlights an unrelated PDF paragraph', () => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'another',
+      hoverPreviewEnabled: false, sentenceHoverEnabled: false });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    const line = ui.getByRole('group', { name: '译文第 1 句' });
+    fireEvent.pointerMove(line, { buttons: 0 });
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+    fireEvent.pointerLeave(line);
+    ui.hover();
+    expect(ui.container.querySelector('[data-highlighted]')).toBeNull();
+  });
+
+  it('does not guess the corresponding sentence when the text layer is missing', () => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'paragraph', geometry: false });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    ui.hover();
+    expect(ui.container.querySelector('[data-highlighted], [data-pdf-hover-sentence]')).toBeNull();
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+  });
+});
+
+it('outlines only the pointed segment in side-card mode without opening a preview', () => {
+  const ui = setup({ hoverRegionOnly: true, hoverPreviewEnabled: false, sentenceHoverEnabled: false,
+    inlineAnnotationHoverEnabled: false, showRegions: false, hoverPreviewShowRegion: true });
+  const region = ui.hit.querySelector<HTMLElement>('[data-segment-uid]')!;
+  expect(region.style.backgroundColor).toBe('transparent');
+  ui.hover();
+  expect(region.style.backgroundColor).not.toBe('transparent');
+  expect(document.querySelector('.pdf-segment-preview')).toBeNull();
+  ui.hover(990, 990);
+  expect(region.style.backgroundColor).toBe('transparent');
+});
 
 describe('PDF sentence translation fallback', () => {
   it('does not expand an unaligned sentence into a paragraph when region highlighting is off', () => {

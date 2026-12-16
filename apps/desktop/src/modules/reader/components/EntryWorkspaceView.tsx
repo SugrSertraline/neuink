@@ -45,7 +45,6 @@ import type { LibraryEntry } from '../../library/components/LibrarySidebar';
 import type {
   MarkdownNoteTarget,
   PdfJumpRequest,
-  SidePaneState,
   SourceBacklink,
   SourceBacklinksBySegmentUid
 } from '../types';
@@ -59,7 +58,7 @@ import {
   ReaderSurfaceBody,
   readerSelectableItemClass
 } from './ReaderSurfacePrimitives';
-import { SegmentNoteEditor } from './pdf-reader/SegmentNoteEditor';
+import { SegmentNoteWorkspace } from './pdf-reader/SegmentNoteWorkspace';
 import { checkpointEditRecovery, forgetEditRecovery, recoveryAvailable, recoveryDraftKey } from '@/shared/lib/editRecovery';
 import { mergePdfAnnotationAnchorSegments } from './pdf-reader/pdfPageAnnotations';
 import { hasNoteText, logicalSegmentUid } from './pdf-reader/readerUtils';
@@ -117,8 +116,6 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     noteId: string;
   } | null;
   sourceBacklinksBySegmentUid: SourceBacklinksBySegmentUid;
-  sidePane: SidePaneState;
-  sidePaneEntry: LibraryEntry | null;
   readerPreferences: ReaderPreferences;
   tags: TagMeta[];
   trashItems: TrashItem[];
@@ -146,12 +143,10 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
   onReadPdfReader: (entryId: string, recordsOnly?: boolean) => Promise<PdfReaderResponse>;
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
-  onCloseSidePane: () => void;
   onOpenSourceLink: (target: SourceLinkOpenTarget) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onOpenSegmentNotesSurface: (segmentUid: string, mode?: 'note' | 'annotation') => void;
   onOpenAnnotationsSurface: (segmentUid: string) => void;
-  onShowAllSegmentNotes: () => void;
   onAddAssistantContext?: (
     context: AssistantContextInput,
     options?: AssistantContextAddOptions
@@ -175,7 +170,6 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     noteId: string,
     image: { alt?: string | null; id: string; markdownPath: string }
   ) => void;
-  onToggleSidePanePinned: () => void;
   onSaveMarkdownNote: (
     entryId: string,
     noteId: string,
@@ -226,8 +220,6 @@ export function EntryWorkspaceView({
   pendingSourceLinkInsertion,
   pendingNoteImageInsertion,
   sourceBacklinksBySegmentUid,
-  sidePane,
-  sidePaneEntry,
   readerPreferences,
   tags,
   trashItems,
@@ -247,12 +239,10 @@ export function EntryWorkspaceView({
   onReadPdfReader,
   onRetryPdfParse,
   onStartPdfParse,
-  onCloseSidePane,
   onOpenSourceLink,
   onOpenSourceBacklink,
   onOpenSegmentNotesSurface,
   onOpenAnnotationsSurface,
-  onShowAllSegmentNotes,
   onAddAssistantContext,
   onActiveSegmentChange,
   onReflowSegmentClick,
@@ -265,7 +255,6 @@ export function EntryWorkspaceView({
   onExportTranslationNote,
   onQueuePendingSourceLinkInsertion,
   onQueuePendingNoteImageInsertion,
-  onToggleSidePanePinned,
   onSaveMarkdownNote,
   onSaveSegmentNote,
   onSetSegmentBookmark,
@@ -321,42 +310,30 @@ export function EntryWorkspaceView({
                   entry={entry}
                   editorScopeKey={editorScopeKey}
                   workspaceRoot={workspaceRoot}
-                  markdownNoteRefreshById={markdownNoteRefreshById}
                   jumpRequest={pdfJumpRequest}
                   recordReloadKey={segmentRecordReloadKey}
                   reloadKey={pdfReaderReloadKey}
                   pairedMarkdownNoteTarget={pairedMarkdownNoteTarget}
                   sharedSegmentNoteDrafts={sharedSegmentNoteDrafts}
-	                  pendingSourceLinkInsertion={pendingSourceLinkInsertion}
-	                  pendingNoteImageInsertion={pendingNoteImageInsertion}
 	                  sourceBacklinksBySegmentUid={sourceBacklinksBySegmentUid}
-	                  sidePane={sidePane}
-                  sidePaneEntry={sidePaneEntry}
                   readerPreferences={readerPreferences}
                   onReaderPreferencesChange={onReaderPreferencesChange}
                   onApplyEntryTagPaths={onApplyEntryTagPaths}
                   onCreateMarkdownSourceLink={onCreateMarkdownSourceLink}
                   onImportMarkdownNoteSegmentAsset={onImportMarkdownNoteSegmentAsset}
-                  onReadMarkdownNote={onReadMarkdownNote}
                   onReadPdfReader={onReadPdfReader}
                   onRefreshEntries={onRefreshEntries}
                   onRetryPdfParse={onRetryPdfParse}
                   onStartPdfParse={onStartPdfParse}
-	                  onCloseSidePane={onCloseSidePane}
-	                  onOpenSourceLink={onOpenSourceLink}
                   onOpenSourceBacklink={onOpenSourceBacklink}
                   onOpenSegmentNotesSurface={onOpenSegmentNotesSurface}
                   onOpenAnnotationsSurface={onOpenAnnotationsSurface}
 	                  onAddAssistantContext={onAddAssistantContext}
                   onActiveSegmentChange={onActiveSegmentChange}
-                  onConsumePendingSourceLinkInsertion={onConsumePendingSourceLinkInsertion}
-                  onConsumePendingNoteImageInsertion={onConsumePendingNoteImageInsertion}
                   onDeleteAnnotation={onDeleteAnnotation}
                   onExportTranslationNote={onExportTranslationNote}
                   onQueuePendingSourceLinkInsertion={onQueuePendingSourceLinkInsertion}
                   onQueuePendingNoteImageInsertion={onQueuePendingNoteImageInsertion}
-                  onToggleSidePanePinned={onToggleSidePanePinned}
-                  onSaveMarkdownNote={onSaveMarkdownNote}
                   onSaveAnnotation={onSaveAnnotation}
                   onSaveSegmentNote={onSaveSegmentNote}
                   onSharedSegmentNoteDraftChange={onSharedSegmentNoteDraftChange}
@@ -386,8 +363,9 @@ export function EntryWorkspaceView({
                   workspaceRoot={workspaceRoot}
                   onReadPdfReader={onReadPdfReader}
                   onOpenSegmentNotesSurface={onOpenSegmentNotesSurface}
-                  onOpenAnnotationsSurface={onOpenAnnotationsSurface}
                   onSaveSegmentNote={onSaveSegmentNote}
+                  sharedSegmentNoteDrafts={sharedSegmentNoteDrafts}
+                  onSharedSegmentNoteDraftChange={onSharedSegmentNoteDraftChange}
                   suppressClickOverlay={splitReaderLinked}
                   syncSegmentUid={reflowSyncSegment?.segmentUid}
                   syncRequestKey={reflowSyncSegment?.requestKey}
@@ -441,10 +419,10 @@ export function EntryWorkspaceView({
                 key={`${workspaceRoot}:${entry.id}`}
                 editorScopeKey={editorScopeKey}
                 entry={entry}
-                sourceBacklinksBySegmentUid={sourceBacklinksBySegmentUid}
                 tags={tags}
                 workspaceRoot={workspaceRoot}
                 onReparsePdf={onRetryPdfParse}
+                onStartPdfParse={onStartPdfParse}
                 onFetchPdf={onFetchPdf} onAttachPdf={onAttachPdf}
                 onCreatePdfVersion={onCreatePdfVersion}
                 onImportMineruClientResult={onImportMineruClientResult}
@@ -1057,7 +1035,7 @@ function SegmentNotesOverview({
                         <div className="flex shrink-0 items-center gap-1">
                           {note ? <FileText className="text-primary" size={14} /> : null}
                           {itemAnnotations.length > 0 ? (
-                            <MessageSquareText className="text-amber-600" size={14} />
+                            <MessageSquareText className="text-warning" size={14} />
                           ) : null}
                         </div>
                       </div>
@@ -1086,7 +1064,7 @@ function SegmentNotesOverview({
 
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden">
             {pendingSegmentUid ? (
-              <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm">
+              <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-foreground shadow-sm">
                 <span className="min-w-0 flex-1">PDF 已定位到另一个片段，当前笔记还有未保存内容。</span>
                 <Button size="xs" type="button" variant="outline" onClick={() => setPendingSegmentUid(null)}>
                   保持当前
@@ -1118,22 +1096,18 @@ function SegmentNotesOverview({
                 onSelectAnnotation={locateSelectedAnnotation}
               />
             ) : (
-              <SegmentNoteEditor
+              <SegmentNoteWorkspace
                 annotationCount={selectedAnnotations.length}
                 busy={busy}
-                className="h-full border-l-0"
                 dirty={dirty}
                 noteText={draft}
                 pdfDocument={pdfDocument}
                 segment={selectedSegment}
-                showCloseButton={false}
-                sourceInitiallyExpanded={false}
                 highlightSelections={selectedAnnotations.flatMap((annotation) =>
                   annotation.text_selection ? [annotation.text_selection] : []
                 )}
                 sourceEntryId={entry.id}
                 workspaceRoot={workspaceRoot}
-                onClose={() => undefined}
                 onModeChange={(mode) => changeDetailMode(mode === 'segment' ? 'note' : 'annotation')}
                 onNoteTextChange={(value) => {
                   liveNote.current.draft = value;
@@ -1142,7 +1116,7 @@ function SegmentNotesOverview({
                     onSharedDraftChange(selectedLogicalUid, value);
                   }
                 }}
-                onSave={() => void save()}
+                onSave={save}
                 onDelete={noteBySegmentUid.has(selectedLogicalUid ?? '') ? deleteNote : undefined}
               />
             )}

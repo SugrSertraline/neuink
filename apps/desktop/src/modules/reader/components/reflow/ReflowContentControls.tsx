@@ -1,7 +1,6 @@
 import { Check, RotateCcw } from 'lucide-react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Switch } from '@/components/ui/switch';
 import { type ReflowComponentKey, type ReflowContentPreference, type ReflowContentOverrides } from '@/shared/lib/reflowContentPreferences';
 import { SegmentMenuButton } from '../SegmentMenuButton';
 
@@ -11,8 +10,8 @@ const layers = [
     { key: 'translation' as const, label: '翻译' },
   ];
 
-export function ReflowContentControls({ component, label, value, disabled, onChange, showTranslationView = true }: {
-  showTranslationView?: boolean; component: ReflowComponentKey; label: string; value: ReflowContentPreference; disabled: boolean;
+export function ReflowContentControls({ label, value, disabled, onChange }: {
+  label: string; value: ReflowContentPreference; disabled: boolean;
   onChange: (patch: ReflowContentOverrides) => void;
 }) {
   return <div className="grid grid-cols-3 gap-1 border-l-2 border-border pl-2" role="group" aria-label={`${label}内容显示`}>
@@ -22,11 +21,6 @@ export function ReflowContentControls({ component, label, value, disabled, onCha
         onCheckedChange={checked => onChange({ [layer.key]: checked === true })} />
       <span className="flex-1">{layer.label}</span>
     </label>)}
-    {showTranslationView && component === 'paragraph' ? <label className="col-span-3 flex items-center justify-between gap-2 text-xs">
-      逐句对照
-      <Switch aria-label="正文逐句对照" disabled={disabled} checked={value.translationView === 'sentences'}
-        onCheckedChange={checked => onChange({ translationView: checked ? 'sentences' : 'paragraph' })} />
-    </label> : null}
   </div>;
 }
 

@@ -32,15 +32,36 @@ export function usePdfVisualDetail(pdf: PDFDocumentProxy, entryId: string, works
   }, [segment, close]);
   return { segment, close, cancelClick, clickCandidate,
     open: (next: SourceSegment) => { cancelClick(); if (!disabled && isVisualSegment(next)) setSegment(next); },
-    deferClick: (action: () => void) => {
+    deferClick: (action: () => void, delay = 500, preview?: () => void, origin?: { x: number; y: number }) => {
       if (timer.current !== null) clearTimeout(timer.current);
       stopWatching.current?.();
       // Only the pending gesture subscribes; hundreds of PDF pages must not add scroll listeners.
-      const events = ['blur', 'scroll', 'pointerdown', 'keydown', 'neuink:reader-surface-change'];
+      const finish = () => { cancelClick(); action(); };
+      const nextPointer = (event: PointerEvent) => {
+        // A separate click on the card or another segment confirms the first click.
+        if (preview && origin && event.button === 0 &&
+            Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8 &&
+            (event.target as Element | null)?.closest?.('.app-floating-segment-panel, [data-testid^="pdf-page-hit-layer-"]')) {
+          finish();
+        } else cancelClick();
+      };
+      window.addEventListener('pointerdown', nextPointer, true);
+      // Restoring the reading anchor after preview zoom can itself emit scroll.
+      const onScroll = (event: Event) => {
+        if (preview && event.target instanceof Element && event.target.matches('[data-reader-scroll]') &&
+            event.target.querySelector('[data-pdf-document-stage][data-motion-until]')) return;
+        cancelClick();
+      };
+      window.addEventListener('scroll', onScroll, true);
+      const events = ['blur', 'wheel', 'keydown', 'neuink:reader-surface-change'];
       events.forEach(event => window.addEventListener(event, cancelClick, true));
-      stopWatching.current = () => events.forEach(event => window.removeEventListener(event, cancelClick, true));
-      // Leave the native double-click window free of note popovers and layout changes.
-      timer.current = setTimeout(() => { cancelClick(); action(); }, 500);
+      stopWatching.current = () => {
+        window.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('pointerdown', nextPointer, true);
+        events.forEach(event => window.removeEventListener(event, cancelClick, true));
+        preview?.();
+      };
+      timer.current = setTimeout(finish, delay);
     },
   };
 }

@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); window.getSelection()?.removeAllRanges(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-function setup(segment = figure, options: { suppressRegions?: boolean; altClickOpensNote?: boolean } = {}) {
+function setup(segment = figure, options: { suppressRegions?: boolean; altClickOpensNote?: boolean; clickOpensRecord?: boolean; onPreviewRecord?: () => () => void } = {}) {
   const toggle = vi.fn(), note = vi.fn();
   const props = { activeAnnotationId: null, annotationsBySegmentUid: new Map(), flashSegmentUid: null,
     hoveredSegmentUid: null, hoverPreviewEnabled: false, hoverPreviewShowRegion: false, hoverPreviewShowOriginal: false,
@@ -53,6 +53,25 @@ function doubleClick(hit: HTMLElement, extra: MouseEventInit = {}) {
 }
 
 describe('PDF figure/table detail gesture', () => {
+  it('opens exactly one note on Alt + click in modifier mode without also toggling the segment', () => {
+    const { hit, toggle, note } = setup({ ...figure, segment_type: 'paragraph' }, { altClickOpensNote: true });
+    click(hit, 1, { altKey: true });
+    expect(note).toHaveBeenCalledOnce();
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it('accepts the first region click immediately and ignores a burst until quiet', () => {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { hit, toggle } = setup({ ...figure, segment_type: 'paragraph' }, { clickOpensRecord: true });
+    click(hit);
+    expect(toggle).toHaveBeenCalledOnce();
+    for (let i = 0; i < 20; i++) { now += 40; click(hit); }
+    expect(toggle).toHaveBeenCalledOnce();
+    now += 200;
+    click(hit);
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
   it('opens a figure without first opening its single-click note, closes outside and restores focus without navigation', async () => {
     const { hit, toggle } = setup();
     doubleClick(hit);
@@ -82,6 +101,57 @@ describe('PDF figure/table detail gesture', () => {
     act(() => vi.advanceTimersByTime(510));
     expect(toggle).toHaveBeenCalledOnce();
   });
+  it('shows a figure card immediately and removes the preview on double-click without committing', () => {
+    const dismiss = vi.fn();
+    const preview = vi.fn(() => dismiss);
+    const { hit, toggle } = setup(figure, { clickOpensRecord: true, onPreviewRecord: preview });
+    click(hit);
+    expect(preview).toHaveBeenCalledOnce();
+    expect(toggle).not.toHaveBeenCalled();
+    click(hit, 2);
+    expect(dismiss).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(550));
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it('opens records from a single text click but leaves double-click, drag selection and scroll alone', () => {
+    vi.useFakeTimers();
+    const dismiss = vi.fn();
+    const preview = vi.fn(() => dismiss);
+    const { hit, toggle } = setup({ ...figure, segment_type: 'paragraph' }, { clickOpensRecord: true, onPreviewRecord: preview });
+    const layer = document.createElement('div');
+    layer.className = 'pdf-text-layer';
+    const text = document.createElement('span');
+    text.textContent = 'Select a word';
+    layer.append(text);
+    hit.append(layer);
+    click(text);
+    expect(preview).toHaveBeenCalledOnce();
+    const viewport = document.createElement('div');
+    viewport.dataset.readerScroll = '';
+    viewport.innerHTML = '<div data-pdf-document-stage data-motion-until="500"></div>';
+    document.body.append(viewport);
+    fireEvent.scroll(viewport);
+    viewport.remove();
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(toggle).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(260));
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(toggle).toHaveBeenCalledOnce();
+    doubleClick(text);
+    act(() => vi.advanceTimersByTime(550));
+    expect(toggle).toHaveBeenCalledOnce();
+    fireEvent.pointerDown(text, { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(text, { buttons: 1, clientX: 330, clientY: 300 });
+    fireEvent.pointerUp(text, { button: 0, clientX: 330, clientY: 300 });
+    fireEvent.click(text, { button: 0, detail: 1, clientX: 330, clientY: 300 });
+    act(() => vi.advanceTimersByTime(550));
+    click(text);
+    fireEvent.scroll(window);
+    act(() => vi.advanceTimersByTime(550));
+    expect(toggle).toHaveBeenCalledOnce();
+  });
+
   it('preserves text double-click selection and never magnifies paragraphs or modified clicks', () => {
     const { hit, toggle } = setup({ ...figure, segment_type: 'paragraph' });
     doubleClick(hit);

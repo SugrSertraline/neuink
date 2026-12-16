@@ -1,31 +1,22 @@
+import { CompactReaderSearch, PageNavigationControls, ReaderControlsRow, ReaderSearchControls } from '../ReaderControlsRow';
+import { ReaderTaskActions, ToolbarTooltip } from '../ReaderTaskActions';
 import { EntryFieldRecommendations } from '../EntryFieldRecommendations';
 import type { SourceSegment } from '@/shared/types/domain';
-import { HoverContentSwitch } from './HoverContentSwitch';
+import { ReadingModeControls } from '../ReadingModeControls';
 import {
   Columns2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Download,
-  Eye,
   ExternalLink,
   FolderOpen,
-  FileText,
   ListChecks,
   Loader2,
   MoreHorizontal,
   Pause,
   Play,
-  Search,
   RotateCcw,
-  X
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,20 +25,17 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Switch } from '@/components/ui/switch';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { EntryTranslation } from '@/shared/ipc/workspaceApi';
 import type { ReaderPreferences } from '@/shared/lib/readerPreferences';
 import type { TagRecommendation } from '@/shared/ipc/assistantApi';
 
 import type { LibraryEntry } from '../../../library/components/LibrarySidebar';
 import { StatusBadge } from '../EntryDisplay';
-import { EntryContentHeader } from '../EntryContentHeader';
+import { EntryContentHeader, ReaderDocumentHeading } from '../EntryContentHeader';
 import { useReadingSession } from '../../parallel-reading/ReadingSessionContext';
 import { PdfReadingModeControl } from './PdfReadingModeControl';
 import { PdfViewControls } from '../navigation/ReadingViewSession';
 import { PdfZoomControls } from './PdfZoomControls';
-import { PdfPreviewSizeControls } from './PdfPreviewSizeControls';
 import { RecommendedTagControls } from './RecommendedTagControls';
 import { EntryTitleConsistency } from '../EntryTitleConsistency';
 
@@ -104,6 +92,7 @@ export function ReaderToolbar({
   reparseBusy = false,
   onZoomIn,
   onZoomOut,
+  onResetCards,
   onZoomReset,
   onCenterPage
 }: {
@@ -136,7 +125,7 @@ export function ReaderToolbar({
   searchMatchCount?: number;
   searchQuery?: string;
   searchStatus?: 'idle' | 'searching' | 'ready' | 'error';
-  onApplyRecommendedTags: () => void;
+  onApplyRecommendedTags: () => void | Promise<boolean | void>;
   onDismissRecommendedTags: () => void;
   onRecommendedTagToggle: (tag: TagRecommendation) => void;
   onTagSuggestionsOpenChange: (open: boolean) => void;
@@ -159,6 +148,7 @@ export function ReaderToolbar({
   reparseBusy?: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onResetCards?: () => void;
   onZoomReset: () => void;
   onCenterPage?: () => void;
 }) {
@@ -167,9 +157,12 @@ export function ReaderToolbar({
   const hasTranslation = Boolean(
     translation?.segments.some((segment) => segment.status === 'translated')
   );
+  const dual = pageCount > 1 && (effectivePageDisplayMode ?? readerPreferences.pageDisplayMode) === 'dual';
+  const displayLabel = pageCount === 1 ? '当前 PDF 只有一页' : dual ? '切换为单页' : '切换为双页';
+  const toggleDisplay = () => onReaderPreferencesChange({ ...readerPreferences, pageDisplayMode: dual ? 'single' : 'dual' });
   const pageNavigation = <>{navigation}<PageNavigationControls currentPage={currentPage} pageCount={pageCount}
-    pageStep={(effectivePageDisplayMode ?? readerPreferences.pageDisplayMode) === 'dual' ? 2 : 1} onCurrentPageChange={onCurrentPageChange} /></>;
-  const searchControls = <PdfSearchControls activeMatchNumber={searchActiveMatchNumber} matchCount={searchMatchCount}
+    pageStep={dual ? 2 : 1} onCurrentPageChange={onCurrentPageChange} /></>;
+  const searchControls = <ReaderSearchControls activeMatchNumber={searchActiveMatchNumber} matchCount={searchMatchCount}
     query={searchQuery} status={searchStatus} onNext={onSearchNext} onPrevious={onSearchPrevious} onQueryChange={onSearchQueryChange} />;
   const overflowMenu = (compact = false) => <ReaderToolbarOverflowMenu compact={compact} hasTranslation={hasTranslation}
     parseStatus={entry.status} parsed={entry.status === 'Parsed'} reparseBusy={reparseBusy} translationBusy={translationBusy}
@@ -179,14 +172,25 @@ export function ReaderToolbar({
     onResumeTranslation={onResumeTranslation} translationPaused={translationPaused}
     onRetryPdfParse={onRetryPdfParse} onRevealPdf={onRevealPdf} onStartPdfParse={onStartPdfParse} />;
 
-  const fieldControls = entry.status === 'Parsed' && workspaceRoot && onRefreshEntries
-    ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} segments={paperSegments} refresh={onRefreshEntries} />
-    : null;
-  const tagControls = showTagSuggestionsInReader && entry.status === 'Parsed' && (onGenerateRecommendedTags || recommendedTags.length > 0 || tagSuggestionBusy || tagSuggestionError)
-    ? <RecommendedTagControls busy={tagSuggestionBusy} open={tagSuggestionsOpen} error={tagSuggestionError} appliedPaths={entry.tags}
-      recommendedTags={recommendedTags} selectedRecommendedTagPaths={selectedRecommendedTagPaths} onApply={onApplyRecommendedTags}
-      onDismiss={onDismissRecommendedTags} onOpenChange={onTagSuggestionsOpenChange} onToggleTag={onRecommendedTagToggle}
-      onGenerate={onGenerateRecommendedTags} disabledReason={tagSuggestionDisabledReason} generatedAt={tagSuggestionGeneratedAt} phase={tagSuggestionPhase} /> : null;
+  const tagProps = {
+    busy: tagSuggestionBusy, open: tagSuggestionsOpen, error: tagSuggestionError, appliedPaths: entry.tags,
+    recommendedTags, selectedRecommendedTagPaths, onApply: onApplyRecommendedTags,
+    onDismiss: onDismissRecommendedTags, onOpenChange: onTagSuggestionsOpenChange, onToggleTag: onRecommendedTagToggle,
+    onGenerate: onGenerateRecommendedTags, disabledReason: tagSuggestionDisabledReason,
+    generatedAt: tagSuggestionGeneratedAt, phase: tagSuggestionPhase,
+  };
+  const recommendations = entry.status !== 'Parsed' ? null
+    : workspaceRoot && onRefreshEntries && !entry.sourceInfo?.kinds.length
+      ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} segments={paperSegments}
+          refresh={onRefreshEntries} tags={showTagSuggestionsInReader ? tagProps : undefined} />
+      : showTagSuggestionsInReader && (onGenerateRecommendedTags || recommendedTags.length > 0 || tagSuggestionBusy || tagSuggestionError)
+        ? <RecommendedTagControls {...tagProps} /> : null;
+
+  const resetCards = onResetCards && (
+    <Button size="icon-sm" variant="ghost" aria-label="重置侧卡布局" title="重置全部侧卡位置和 PDF 缩放" onClick={onResetCards}>
+      <RotateCcw size={14} aria-hidden="true" />
+    </Button>
+  );
 
   // The parallel-reading frame already owns the title and PDF/reflow switch.
   if (readingSession) return <div data-guide="pdf-tools" aria-label="PDF 阅读工具" data-reader-compact-toolbar className="flex min-h-9 min-w-0 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
@@ -194,24 +198,22 @@ export function ReaderToolbar({
     <div className="min-w-0 flex-1" />
     <PdfViewControls />
     <PdfReadingModeControl preferences={readerPreferences} onChange={onReaderPreferencesChange} />
+    {resetCards}
     <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
-    {tagControls}{fieldControls}
+    {recommendations}
     <Popover>
-      <PopoverTrigger asChild><Button size="sm" variant="outline" className="px-2 text-xs" aria-label="阅读显示" title="调整单页/双页与悬停预览">显示</Button></PopoverTrigger>
+      <PopoverTrigger asChild><Button size="sm" variant="outline" className="px-2 text-xs" aria-label="阅读显示" title="调整单页、双页与阅读方式">显示</Button></PopoverTrigger>
       <PopoverContent viewportAligned align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-3 text-xs">
         <p className="text-muted-foreground">按住空格并用鼠标左键拖动 PDF；Ctrl＋滚轮可按 1% 缩放。</p>
-        <Button size="sm" variant="outline" onClick={() => onReaderPreferencesChange({ ...readerPreferences, pageDisplayMode: readerPreferences.pageDisplayMode === 'dual' ? 'single' : 'dual' })}>
-          {readerPreferences.pageDisplayMode === 'dual' ? '切换为单页' : '切换为双页'}
+        <Button size="sm" variant="outline" disabled={pageCount < 2} aria-pressed={dual} onClick={toggleDisplay}>
+          {displayLabel}
         </Button>
-        <HoverPreviewControls preferences={readerPreferences} onChange={onReaderPreferencesChange} />
+        <ReadingModeControls preferences={readerPreferences} onChange={onReaderPreferencesChange} />
         <p className="break-words text-muted-foreground">{entry.pdfFileName} · {segmentCount} 个区域</p>
         <StatusBadge status={entry.status} />
       </PopoverContent>
     </Popover>
-    <Popover>
-      <PopoverTrigger asChild><Button size="sm" variant={searchQuery ? 'secondary' : 'outline'} className="px-2 text-xs" aria-label="查找 PDF 文字" title="查找当前 PDF 中的文字">查找</Button></PopoverTrigger>
-      <PopoverContent viewportAligned align="end" className="w-80 max-w-[calc(100vw-2rem)] space-y-2 p-3"><p className="text-xs font-medium">查找当前 PDF</p>{searchControls}</PopoverContent>
-    </Popover>
+    <CompactReaderSearch surface="PDF" active={Boolean(searchQuery)}>{searchControls}</CompactReaderSearch>
     {overflowMenu(true)}
     {translationBusy ? <span className="sr-only" role="status">{translationMessage || '正在翻译'}</span> : null}
   </div>;
@@ -219,13 +221,10 @@ export function ReaderToolbar({
     <div data-guide="pdf-tools" className="pdf-reader-toolbar border-b bg-background">
       <EntryContentHeader
         className="border-b-0"
-        contentTitle={<div className="pdf-reader-document-heading">
-          <div className="flex min-w-0 items-center gap-2"><FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 truncate" title={entry.title}>{entry.title}</span>
-            {onRefreshEntries ? <EntryTitleConsistency entryId={entry.id} entryTitle={entry.title}
-              pdfFileName={entry.pdfFileName} parsed={entry.status === 'Parsed'} root={workspaceRoot ?? null}
-              reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} /> : null}
-          </div>
-          <div className="pdf-reader-document-meta flex min-w-0 items-center gap-2 text-xs font-normal text-muted-foreground">
+        contentTitle={<ReaderDocumentHeading title={entry.title} action={onRefreshEntries ?
+          <EntryTitleConsistency entryId={entry.id} entryTitle={entry.title}
+            pdfFileName={entry.pdfFileName} parsed={entry.status === 'Parsed'} root={workspaceRoot ?? null}
+            reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} /> : null}>
             <span className="shrink-0" title={entry.pdfFileName ?? undefined}>PDF 内容</span><span className="shrink-0">{segmentCount} 个区域</span><StatusBadge status={entry.status} />
             {translationBusy ? (
               <span
@@ -237,58 +236,16 @@ export function ReaderToolbar({
                 <span className="truncate">{translationMessage || '正在翻译'}</span>
               </span>
             ) : null}
-          </div>
-        </div>}
+        </ReaderDocumentHeading>}
         entryTitle={entry.title}
         showEntryTitle={false}
       >
-        {translationBusy ? (
-          <ToolbarTooltip content="暂停当前翻译任务">
-          <Button disabled={Boolean(translationStopPending)} aria-label="暂停翻译" className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" type="button" variant="outline" onClick={onPauseTranslation}>
-            <Pause size={14} aria-hidden="true" />
-            <span className="pdf-reader-toolbar-label">暂停</span>
-          </Button>
-          </ToolbarTooltip>
-        ) : null}
-
-        {translationPaused && onResumeTranslation ? <Button disabled={Boolean(translationStopPending)} className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" aria-label="继续翻译" title="继续翻译" onClick={onResumeTranslation}><Play size={14} aria-hidden="true" /><span className="pdf-reader-toolbar-label">继续翻译</span></Button> : null}
-        {(translationBusy || translationPaused) && onCancelTranslation ? <Button disabled={Boolean(translationStopPending)} className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" variant="outline" aria-label="取消翻译" title="取消翻译" onClick={onCancelTranslation}><X size={14} aria-hidden="true" /><span className="pdf-reader-toolbar-label">取消翻译</span></Button> : null}
-
-        {onExportPaper && segmentCount > 0 ? (
-          <ToolbarTooltip content="导出解析全文、中文译稿或中英对照，支持 Word、TXT 和图片资料包">
-            <Button aria-label="导出论文内容" className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" type="button" variant="outline" onClick={onExportPaper}>
-              <Download size={14} aria-hidden="true" /><span className="pdf-reader-toolbar-label">导出</span>
-            </Button>
-          </ToolbarTooltip>
-        ) : null}
-        {!onExportPaper && !translationBusy && hasTranslation ? (
-          <ToolbarTooltip content="导出当前条目的译文笔记">
-          <Button aria-label="导出译文笔记" className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" type="button" variant="outline" onClick={onExportTranslation}>
-            <Download size={14} aria-hidden="true" />
-            <span className="pdf-reader-toolbar-label">导出</span>
-          </Button>
-          </ToolbarTooltip>
-        ) : null}
-
-        {entry.status === 'Parsed' ? (
-          <ToolbarTooltip content="打开翻译任务，选择片段并开始或继续翻译">
-          <Button
-            aria-label={translationBusy ? '翻译任务进行中' : '翻译任务'}
-            className="pdf-reader-toolbar-overflow-action shrink-0"
-            size="sm"
-            type="button"
-            variant={translationBusy ? 'secondary' : 'outline'}
-            onClick={onOpenTranslationTask}
-          >
-            <ListChecks size={14} aria-hidden="true" />
-            <span className="pdf-reader-toolbar-label">
-              {translationBusy ? '翻译任务进行中' : '翻译任务'}
-            </span>
-          </Button>
-          </ToolbarTooltip>
-        ) : null}
-
-
+        <ReaderTaskActions translationBusy={translationBusy} translationPaused={translationPaused}
+          translationStopPending={Boolean(translationStopPending)} onPauseTranslation={onPauseTranslation}
+          onResumeTranslation={onResumeTranslation} onCancelTranslation={onCancelTranslation}
+          onExportPaper={segmentCount > 0 ? onExportPaper : undefined}
+          onExportTranslation={hasTranslation && !onExportPaper ? onExportTranslation : undefined}
+          onOpenTranslationTask={entry.status === 'Parsed' ? onOpenTranslationTask : undefined} />
         {(entry.status === 'Not started' || entry.status === 'Canceled') && onStartPdfParse ? (
           <ToolbarTooltip content="原 PDF 已可阅读；开始解析后将增加片段、重排和证据能力">
             <Button
@@ -323,51 +280,37 @@ export function ReaderToolbar({
           </ToolbarTooltip>
         ) : null}
 
-        {tagControls}{fieldControls}
+        {recommendations}
 
         {overflowMenu()}
       </EntryContentHeader>
 
-      <div data-material="reader-toolbar-row" className="pdf-reader-controls-row border-t bg-muted/20 text-xs text-muted-foreground">
-        <div className="pdf-reader-display-controls" role="group" aria-label="PDF 阅读显示">
+      <ReaderControlsRow label="PDF" navigation={pageNavigation} search={searchControls} display={<>
+        <div className="reader-display-options">
           <PdfViewControls />
-          <HoverPreviewControls
+          <ReadingModeControls
             preferences={readerPreferences}
             onChange={onReaderPreferencesChange}
           />
           <PdfReadingModeControl preferences={readerPreferences} onChange={onReaderPreferencesChange} />
           <Button
             className="shrink-0"
-            aria-label={readerPreferences.pageDisplayMode === 'dual' ? '切换为单页' : '切换为双页'}
+            aria-label={displayLabel}
+            aria-pressed={dual}
+            disabled={pageCount < 2}
             size="icon-sm"
-            title={readerPreferences.pageDisplayMode === 'dual' ? '切换为单页' : '切换为双页'}
+            title={displayLabel}
             type="button"
-            variant={readerPreferences.pageDisplayMode === 'dual' ? 'secondary' : 'outline'}
-            onClick={() =>
-              onReaderPreferencesChange({
-                ...readerPreferences,
-                pageDisplayMode:
-                  readerPreferences.pageDisplayMode === 'dual' ? 'single' : 'dual',
-              })
-            }
+            variant={dual ? 'secondary' : 'outline'}
+            onClick={toggleDisplay}
           >
             <Columns2 size={14} aria-hidden="true" />
           </Button>
-          <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
         </div>
-        <div className="pdf-reader-page-controls" role="group" aria-label="PDF 阅读导航">{pageNavigation}</div>
-        <div className="pdf-reader-search">{searchControls}</div>
-      </div>
+          {resetCards}
+          <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
+        </>} />
     </div>
-  );
-}
-
-function ToolbarTooltip({ content, children }: { content: string; children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>{content}</TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -475,288 +418,5 @@ function ReaderToolbarOverflowMenu({
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-function PageNavigationControls({
-  currentPage,
-  pageCount,
-  pageStep,
-  onCurrentPageChange
-}: {
-  currentPage: number;
-  pageCount: number;
-  pageStep: 1 | 2;
-  onCurrentPageChange?: (pageNumber: number) => void;
-}) {
-  const [pageDraft, setPageDraft] = useState(String(currentPage));
-  useEffect(() => setPageDraft(String(currentPage)), [currentPage]);
-
-  const parsedDraftPage = Number.parseInt(pageDraft, 10);
-  const navigationPage = Number.isFinite(parsedDraftPage)
-    ? Math.min(pageCount, Math.max(1, parsedDraftPage))
-    : currentPage;
-  const spreadStartPage = Math.floor((navigationPage - 1) / pageStep) * pageStep + 1;
-  const requestPage = (pageNumber: number) => {
-    const clampedPage = Math.min(pageCount, Math.max(1, pageNumber));
-    setPageDraft(String(clampedPage));
-    onCurrentPageChange?.(clampedPage);
-  };
-
-  const commitPage = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const nextPage = Number.parseInt(pageDraft, 10);
-    if (!Number.isFinite(nextPage)) {
-      setPageDraft(String(currentPage));
-      return;
-    }
-    requestPage(nextPage);
-  };
-
-  return (
-    <form aria-label="PDF 页码导航" className="flex shrink-0 items-center gap-1" onSubmit={commitPage}>
-      <Button
-        aria-label="上一页"
-        disabled={currentPage <= 1}
-        size="icon-xs"
-        title="上一页"
-        type="button"
-        variant="outline"
-        onClick={() => requestPage(spreadStartPage - pageStep)}
-      >
-        <ChevronLeft size={13} aria-hidden="true" />
-      </Button>
-      <Input
-        aria-label="当前页码"
-        className="h-6 w-9 px-1 text-center text-xs tabular-nums"
-        autoComplete="off"
-        inputMode="numeric"
-        pattern="[0-9]*"
-        type="text"
-        value={pageDraft}
-        onBlur={() => {
-          const nextPage = Number.parseInt(pageDraft, 10);
-          if (Number.isFinite(nextPage) && pageDraft !== String(currentPage)) {
-            requestPage(nextPage);
-          } else if (!Number.isFinite(nextPage)) {
-            setPageDraft(String(currentPage));
-          }
-        }}
-        onChange={(event) => {
-          const nextDraft = event.target.value.replace(/\D/g, '');
-          setPageDraft(nextDraft);
-        }}
-      />
-      <span className="shrink-0 tabular-nums">/ {pageCount}</span>
-      <Button
-        aria-label="下一页"
-        disabled={spreadStartPage + pageStep > pageCount}
-        size="icon-xs"
-        title="下一页"
-        type="button"
-        variant="outline"
-        onClick={() => requestPage(spreadStartPage + pageStep)}
-      >
-        <ChevronRight size={13} aria-hidden="true" />
-      </Button>
-    </form>
-  );
-}
-
-function PdfSearchControls({
-  activeMatchNumber,
-  matchCount,
-  query,
-  status,
-  onNext,
-  onPrevious,
-  onQueryChange
-}: {
-  activeMatchNumber: number;
-  matchCount: number;
-  query: string;
-  status: 'idle' | 'searching' | 'ready' | 'error';
-  onNext?: () => void;
-  onPrevious?: () => void;
-  onQueryChange?: (query: string) => void;
-}) {
-  const hasMatches = matchCount > 0;
-  const resultLabel = status === 'searching'
-    ? '查找中'
-    : query && status === 'ready'
-      ? hasMatches
-        ? `${activeMatchNumber}/${matchCount}`
-        : '无匹配'
-      : status === 'error'
-        ? '查找失败'
-        : '';
-
-  return (
-    <form
-      aria-label="PDF 文内查找"
-      className="ml-auto flex min-w-0 items-center gap-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onNext?.();
-      }}
-    >
-      <div className="relative min-w-28 max-w-48 flex-1">
-        <Search data-slot="search-input-icon" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" size={13} aria-hidden="true" />
-        <Input
-          aria-label="在当前 PDF 中查找"
-          className="h-7 w-full pl-7 pr-7 text-xs"
-          placeholder="查找文字"
-          type="search"
-          value={query}
-          onChange={(event) => onQueryChange?.(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              onQueryChange?.('');
-            }
-            if (event.key === 'Enter' && event.shiftKey) {
-              event.preventDefault();
-              onPrevious?.();
-            }
-          }}
-        />
-        {query ? (
-          <Button
-            aria-label="清除查找"
-            className="absolute right-0.5 top-0.5"
-            size="icon-xs"
-            title="清除查找"
-            type="button"
-            variant="ghost"
-            onClick={() => onQueryChange?.('')}
-          >
-            {status === 'searching' ? <Loader2 className="animate-spin" size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}
-          </Button>
-        ) : null}
-      </div>
-      <span aria-live="polite" className={resultLabel ? 'shrink-0 text-center text-[11px] tabular-nums' : 'sr-only'}>
-        {resultLabel}
-      </span>
-      <Button aria-label="上一个匹配" disabled={!hasMatches} size="icon-xs" title="上一个匹配（Shift+Enter）" type="button" variant="outline" onClick={onPrevious}>
-        <ChevronUp size={13} aria-hidden="true" />
-      </Button>
-      <Button aria-label="下一个匹配" disabled={!hasMatches} size="icon-xs" title="下一个匹配（Enter）" type="submit" variant="outline">
-        <ChevronDown size={13} aria-hidden="true" />
-      </Button>
-    </form>
-  );
-}
-
-export function HoverPreviewControls({
-  preferences,
-  onChange,
-  mode = 'pdf'
-}: {
-  preferences: ReaderPreferences;
-  onChange: (preferences: ReaderPreferences) => void;
-  mode?: 'pdf' | 'reflow';
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const enabled =
-    mode === 'pdf'
-      ? preferences.hoverPreviewEnabled
-      : preferences.reflowHoverSourceEnabled;
-  const active = enabled || preferences.paperReferenceHoverEnabled ||
-    (mode === 'pdf' && (preferences.inlineAnnotationHoverEnabled || preferences.pdfSentenceHoverEnabled));
-  const update = (changes: Partial<ReaderPreferences>) => {
-    onChange({ ...preferences, ...changes });
-  };
-
-  return (
-    <Popover open={expanded} onOpenChange={setExpanded}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="悬停配置"
-          className="shrink-0"
-          aria-pressed={active}
-          size="sm"
-          title="配置原文、译文粒度与批注悬停"
-          type="button"
-          variant={active ? 'secondary' : 'outline'}
-        >
-          <Eye size={14} aria-hidden="true" />
-          <span className="pdf-reader-toolbar-label">悬停配置</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto overscroll-contain p-2.5 duration-0"
-        side="bottom"
-        sideOffset={8}
-      >
-        <div
-          aria-label="悬停配置"
-          role="dialog"
-        >
-          <div className="mb-2">
-            <p className="font-medium">悬停配置</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">设置会同步保存到阅读偏好。</p>
-          </div>
-          <div className="grid gap-3">
-            <section aria-label={mode === 'pdf' ? 'PDF 片段悬停' : '重排悬停'}>
-              <p className="px-2 text-xs font-medium text-muted-foreground">{mode === 'pdf' ? 'PDF 片段' : '重排内容'}</p>
-              <HoverPreviewToggle checked={enabled} label="启用悬停预览" onClick={() => update(
-                mode === 'pdf' ? { hoverPreviewEnabled: !enabled } : { reflowHoverSourceEnabled: !enabled })} />
-              <div className="ml-2 grid gap-0.5 border-l pl-2">
-                {mode === 'pdf' ? <HoverPreviewToggle checked={preferences.hoverPreviewShowRegion} disabled={!enabled}
-                  label="区域高亮" onClick={() => update({ hoverPreviewShowRegion: !preferences.hoverPreviewShowRegion })} /> : null}
-                <HoverContentSwitch label="解析后原文" checked={preferences.hoverPreviewShowOriginal} disabled={!enabled}
-                  sentence={preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowOriginal}
-                  onVisibilityChange={checked => update({ hoverPreviewShowOriginal: checked })}
-                  onSentenceChange={mode === 'pdf' ? checked => update({ pdfSentenceHoverEnabled: true,
-                    pdfSentenceHoverShowTranslation: preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowTranslation,
-                    pdfSentenceHoverShowOriginal: checked }) : undefined} />
-                <HoverContentSwitch label="译文" checked={preferences.hoverPreviewShowTranslation} disabled={!enabled}
-                  sentence={preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowTranslation}
-                  onVisibilityChange={checked => update({ hoverPreviewShowTranslation: checked })}
-                  onSentenceChange={mode === 'pdf' ? checked => update({ pdfSentenceHoverEnabled: true,
-                    pdfSentenceHoverShowOriginal: preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowOriginal,
-                    pdfSentenceHoverShowTranslation: checked }) : undefined} />
-                <HoverPreviewToggle checked={preferences.hoverPreviewShowNote} disabled={!enabled}
-                  label="片段笔记" onClick={() => update({ hoverPreviewShowNote: !preferences.hoverPreviewShowNote })} />
-                <HoverPreviewToggle checked={preferences.hoverPreviewShowAnnotation} disabled={!enabled}
-                  label="悬停批注" onClick={() => update({ hoverPreviewShowAnnotation: !preferences.hoverPreviewShowAnnotation })} />
-              </div>
-            </section>
-            {mode === 'pdf' && <PdfPreviewSizeControls preferences={preferences} onChange={onChange} />}
-            <section aria-label="其他悬停" className="border-t pt-2">
-              {mode === 'pdf' ? <HoverPreviewToggle checked={preferences.inlineAnnotationHoverEnabled}
-                label="行内批注" onClick={() => update({ inlineAnnotationHoverEnabled: !preferences.inlineAnnotationHoverEnabled })} /> : null}
-              <HoverPreviewToggle checked={preferences.paperReferenceHoverEnabled} label="文内引用悬停"
-                onClick={() => update({ paperReferenceHoverEnabled: !preferences.paperReferenceHoverEnabled })} />
-            </section>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function HoverPreviewToggle({
-  checked,
-  disabled = false,
-  label,
-  onClick
-}: {
-  checked: boolean;
-  disabled?: boolean;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <label className="flex min-h-8 items-center justify-between rounded-md px-2 text-sm hover:bg-muted has-[:disabled]:opacity-50">
-      <span>{label}</span>
-      <Switch
-        checked={checked}
-        disabled={disabled}
-        aria-label={label}
-        onCheckedChange={onClick}
-      />
-    </label>
   );
 }

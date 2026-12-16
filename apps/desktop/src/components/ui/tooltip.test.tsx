@@ -36,7 +36,10 @@ describe('Tooltip', () => {
     fireEvent.pointerEnter(trigger);
     fireEvent.pointerMove(trigger);
     expect(screen.getByRole('tooltip', { hidden: true })).toBeTruthy();
-    expect(screen.getByRole('tooltip', { hidden: true })).toBeTruthy();
+    const bubble = document.querySelector('[data-slot="tooltip-content"]')!;
+    expect(bubble.classList.contains('bg-popover')).toBe(true);
+    expect(bubble.classList.contains('text-popover-foreground')).toBe(true);
+    expect(bubble.querySelector('svg')?.classList.contains('fill-popover')).toBe(true);
     expect(document.querySelector('[data-slot="overlay-viewport"]')?.className).toContain('z-[var(--z-tooltip)]');
     fireEvent.pointerDown(trigger, { buttons: 1 });
     fireEvent.pointerUp(trigger);

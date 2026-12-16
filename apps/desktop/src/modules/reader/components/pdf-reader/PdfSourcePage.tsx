@@ -1,9 +1,10 @@
+import { useClickBurst } from '@/shared/hooks/useClickBurst';
 import { TextSelect } from 'lucide-react';
 import { TooltipIconButton } from '@/shared/components/TooltipIconButton';
 import { PdfReferenceLayer } from '../navigation/PdfReferenceLayer';
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { AssistantContextAddOptions } from '@/shared/types/assistant';
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -38,9 +39,9 @@ import { SegmentActionMenu } from "./SegmentActionMenu";
 import { PdfVisualDetail } from './PdfVisualDetail';
 import { isVisualSegment, usePdfVisualDetail } from './usePdfVisualDetail';
 import { SegmentRegion } from "./SegmentRegion";
-import { logicalSegmentUid } from "./readerUtils";
+import { logicalSegmentUid, segmentRegionStyle } from "./readerUtils";
 import { requiresListItemChoice } from '@/shared/lib/listItemSegments';
-import type { PageSegments } from "./types";
+import type { PageSegments, SegmentRegionItem } from "./types";
 import { PdfAnnotationTabs } from './PdfAnnotationTabs';
 import { PdfBlockDragPreview } from './PdfBlockDragPreview';
 import { annotationPaperProps } from '@/modules/annotations/annotationPaper';
@@ -49,18 +50,21 @@ import { layoutTranslatedParagraphs } from './translationLayout';
 import { pdfOriginalContentWindows } from './PdfTranslationPageMask';
 import { pdfSentenceGeometry, sentenceAtPoint, translatedSentenceGeometry, type PdfSentenceGeometry } from './pdfSentenceHover';
 import { pdfSentencePreview, type PdfSentenceHover } from './pdfSentencePreview';
-import { PaperTextPreview } from '../navigation/PaperReferences';
-import { pdfPreviewTextMetrics } from './pdfPreviewTypography';
+import { useRecordSentences } from './recordSentenceLink';
+import { PdfSentenceHighlight, RecordSentenceHighlight } from './PdfSentenceHighlight';
 
 const EMPTY_ANNOTATIONS: Annotation[] = [];
 
 function PdfSourcePageImpl({
+  recordAnchors,
   openedPanel, openedPanelSegmentUid,
+  clickOpensRecord = false,
   activeAnnotationId = null,
   autoTranslateTextSelection = false,
   flashSegmentUid,
   hoveredSegmentUid,
   hoverPreviewEnabled,
+  hoverRegionOnly = false,
   hoverPreviewFontSize = 100,
   hoverPreviewSize = 100,
   hoverPreviewShowRegion,
@@ -106,6 +110,7 @@ function PdfSourcePageImpl({
   onCloseSegmentOverlay,
   onCreateTextSelectionAnnotation,
   onTranslateTextSelection,
+  onPreviewRecord,
   onToggleSegment,
   sentenceLinkEnabled = false,
   sentenceHoverEnabled = false,
@@ -113,11 +118,14 @@ function PdfSourcePageImpl({
 }: {
   openedPanel?: 'segment' | 'annotation';
   openedPanelSegmentUid?: string;
+  recordAnchors?: ReadonlySet<string>;
+  clickOpensRecord?: boolean;
   activeAnnotationId?: string | null;
   autoTranslateTextSelection?: boolean;
   flashSegmentUid: string | null;
   hoveredSegmentUid: string | null;
   hoverPreviewEnabled: boolean;
+  hoverRegionOnly?: boolean;
   hoverPreviewFontSize?: PdfHoverPreviewFontSize;
   hoverPreviewSize?: PdfHoverPreviewSize;
   hoverPreviewShowRegion: boolean;
@@ -163,12 +171,12 @@ function PdfSourcePageImpl({
   onCloseSegmentOverlay: () => void;
   onCreateTextSelectionAnnotation?: ApplyTextSelectionAnnotation;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
+  onPreviewRecord?: (segment: SourceSegment, origin: { x: number; y: number }) => (() => void) | undefined;
   onToggleSegment: (segment: SourceSegment, sentenceIndex?: number) => void;
   sentenceLinkEnabled?: boolean;
   sentenceHoverEnabled?: boolean;
   altClickOpensNote?: boolean;
 }) {
-  const hoverTextMetrics = pdfPreviewTextMetrics(hoverPreviewFontSize);
   const originalContentWindows = useMemo(
     () => translationVisible && translationMode === 'replace' && sourcePage.regions.length > 0
       ? pdfOriginalContentWindows(sourcePage)
@@ -185,6 +193,18 @@ function PdfSourcePageImpl({
   // is reading content and must remain visible throughout the size change.
   const renderSegmentLayer = !suppressRegions ||
     (renderEnabled && translationVisible && translationMode === 'replace');
+  // Match recordSource's first region per open card. Only expose source IDs:
+  // reading position and the navigation rail must not sample a partial segment list.
+  const anchorRegions = useMemo(() => {
+    if (renderSegmentLayer || !recordAnchors) return null;
+    const boxes = new Map<string, SegmentRegionItem['bbox']>();
+    for (const { segment, sourceSegment, bbox } of page.regions) {
+      for (const uid of [segment.uid, sourceSegment.uid]) {
+        if (recordAnchors.has(uid) && !boxes.has(uid)) boxes.set(uid, bbox);
+      }
+    }
+    return Array.from(boxes);
+  }, [page.regions, recordAnchors, renderSegmentLayer]);
   const pointerDownRef = useRef<{
     selectingText: boolean;
     startedOnTextLayer: boolean;
@@ -198,7 +218,6 @@ function PdfSourcePageImpl({
     segmentTop: number;
     segmentBottom: number;
   } | null>(null);
-  const [recordRegionId, setRecordRegionId] = useState<string | null>(null);
   const [previewRegionId, setPreviewRegionId] = useState<string | null>(null);
   const [hoveredAnnotation, setHoveredAnnotation] = useState<{
     annotation: Annotation;
@@ -217,15 +236,20 @@ function PdfSourcePageImpl({
   } | null>(null);
   const hitLayerRef = useRef<HTMLDivElement | null>(null);
   const visualDetail = usePdfVisualDetail(pdfDocument, sourceEntryId, workspaceRoot, suppressRegions);
+  const { record, focus: focusRecordSentence } = useRecordSentences(
+    openedPanel === 'segment' && !suppressRegions && !(translationVisible && translationMode === 'replace')
+      ? openedPanelSegmentUid : undefined);
+  const linkedRegion = record && page.regions.find(({ sourceSegment }) =>
+    logicalSegmentUid(sourceSegment) === record.uid && (sourceSegment.markdown || sourceSegment.text) === record.source);
   const sentencePreview = useMemo(() => {
     const host = hitLayerRef.current;
-    if (!hoveredSentence || !host) return null;
+    if (!hoveredSentence || !host || hoveredSentence.regionId === linkedRegion?.id) return null;
     const region = page.regions.find(item => item.id === hoveredSentence.regionId);
     if (!region) return null;
     return pdfSentencePreview(hoveredSentence, region,
       (translationBySegmentUid.get(region.segment.uid) ??
         translationBySegmentUid.get(region.sourceSegment.uid))?.translated_text, pdfPageContentRect(host));
-  }, [hoveredSentence, page.regions, translationBySegmentUid]);
+  }, [hoveredSentence, page.regions, translationBySegmentUid, linkedRegion]);
   // Sentence and paragraph modes share one preview, so original and translation
   // can use different granularities without competing hover panels.
   const paragraphFallback = sentenceHoverEnabled && hoverPreviewEnabled ? sentencePreview : null;
@@ -266,6 +290,7 @@ function PdfSourcePageImpl({
   const previewPointerInsideRef = useRef(false);
   const previewClearTimerRef = useRef<number | null>(null);
   const hoverAnimationFrameRef = useRef<number | null>(null);
+  const repeatedCard = useClickBurst();
   const pendingHoverSampleRef = useRef<{
     buttons: number;
     clientX: number;
@@ -298,7 +323,7 @@ function PdfSourcePageImpl({
     }
     if (!sentenceHoverEnabled || suppressRegions) setHoveredSentence(null);
     if (!inlineAnnotationHoverEnabled || suppressRegions) setHoveredAnnotation(null);
-  }, [hoverPreviewEnabled, inlineAnnotationHoverEnabled, sentenceHoverEnabled, suppressRegions]);
+  }, [hoverRegionOnly, hoverPreviewEnabled, inlineAnnotationHoverEnabled, sentenceHoverEnabled, suppressRegions]);
 
   useEffect(() => {
     if (hoverAnimationFrameRef.current !== null) window.cancelAnimationFrame(hoverAnimationFrameRef.current);
@@ -410,7 +435,7 @@ function PdfSourcePageImpl({
   };
 
   const clearHoveredRegion = () => {
-    setRecordRegionId(null);
+    focusRecordSentence(null);
     if (hoveredGroupUidRef.current !== null) {
       hoveredGroupUidRef.current = null;
       setLocalHoveredGroupUid(null);
@@ -422,8 +447,22 @@ function PdfSourcePageImpl({
     setHoveredSentence(null);
   };
 
+  const sourceSentences = useCallback((element: HTMLDivElement, region: PageSegments['regions'][number], pageRect: DOMRect) => {
+    const layer = element.querySelector<HTMLElement>('.pdf-text-layer');
+    if (!layer?.firstChild || !pageRect.width || !pageRect.height) return null;
+    const cache = sentenceCacheRef.current;
+    if (cache.firstChild !== layer.firstChild || cache.pageWidth !== pageWidth) {
+      cache.firstChild = layer.firstChild;
+      cache.pageWidth = pageWidth;
+      cache.regions.clear();
+    }
+    const cacheKey = `${region.id}:${region.bbox.join(',')}:${region.sourceSegment.markdown || region.sourceSegment.text}`;
+    if (!cache.regions.has(cacheKey)) cache.regions.set(cacheKey, pdfSentenceGeometry(layer, region, pageRect));
+    return cache.regions.get(cacheKey) ?? null;
+  }, [pageWidth]);
+
   const sentencesForRegion = (element: HTMLDivElement, region: PageSegments['regions'][number], pageRect: DOMRect) => {
-    if (!sentenceLinkEnabled && !sentenceHoverEnabled) return null;
+    if (!sentenceLinkEnabled && !sentenceHoverEnabled && region !== linkedRegion) return null;
     if (translationVisible && translationMode === 'replace') {
       const layer = Array.from(element.querySelectorAll<HTMLElement>('[data-pdf-translation-region]'))
         .find(node => node.dataset.pdfTranslationRegion === region.id);
@@ -441,21 +480,13 @@ function PdfSourcePageImpl({
       translatedSentenceCacheRef.current.set(layer, { key, geometry });
       return geometry;
     }
-    const layer = element.querySelector<HTMLElement>('.pdf-text-layer');
-    if (!layer?.firstChild) return null;
-    const cache = sentenceCacheRef.current;
-    if (cache.firstChild !== layer.firstChild || cache.pageWidth !== pageWidth) {
-      cache.firstChild = layer.firstChild;
-      cache.pageWidth = pageWidth;
-      cache.regions.clear();
-    }
-    const cacheKey = `${region.id}:${region.bbox.join(',')}:${region.sourceSegment.markdown ?? region.sourceSegment.text}`;
-    if (!cache.regions.has(cacheKey)) cache.regions.set(cacheKey, pdfSentenceGeometry(layer, region, pageRect));
-    return cache.regions.get(cacheKey) ?? null;
+    return sourceSentences(element, region, pageRect);
   };
 
   useHoverDismiss((event) => {
-    if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('[data-sentence-select], [data-block-action]')) return;
+    if (event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('[data-sentence-select]')) return;
+    if (event.type === 'scroll' && record?.active && event.target instanceof Element &&
+        event.target.matches('.block-note-body') && event.target.querySelector('[data-record-sentences]')) return;
     cancelListPreviewClear();
     previewPointerInsideRef.current = false;
     if (hoverAnimationFrameRef.current !== null) {
@@ -464,7 +495,7 @@ function PdfSourcePageImpl({
     }
     pendingHoverSampleRef.current = null;
     clearHoveredRegion();
-  }, hoverPreviewEnabled || sentenceHoverEnabled || inlineAnnotationHoverEnabled || Boolean(onAddAssistantContext));
+  }, hoverRegionOnly || hoverPreviewEnabled || sentenceHoverEnabled || inlineAnnotationHoverEnabled || Boolean(onAddAssistantContext || linkedRegion));
 
   const updateHoveredSegmentAtPoint = (
     element: HTMLDivElement,
@@ -472,7 +503,7 @@ function PdfSourcePageImpl({
     clientY: number,
     buttons: number,
   ) => {
-    if (suppressRegions || (!hoverPreviewEnabled && !sentenceHoverEnabled && !inlineAnnotationHoverEnabled && !onAddAssistantContext) || hoverInteractionBlocked(sentenceHoverEnabled)) {
+    if (suppressRegions || (!hoverRegionOnly && !hoverPreviewEnabled && !sentenceHoverEnabled && !inlineAnnotationHoverEnabled && !onAddAssistantContext && !linkedRegion) || hoverInteractionBlocked(sentenceHoverEnabled)) {
       clearHoveredRegion();
       return;
     }
@@ -491,7 +522,7 @@ function PdfSourcePageImpl({
       ? findPdfAnnotationAtPoint(pageTextSelectionAnnotations, hitLayerRect, clientX, clientY)
       : null;
     if (annotationHit) {
-      setRecordRegionId(null);
+      focusRecordSentence(null);
       cancelListPreviewClear();
       hoveredGroupUidRef.current = null;
       previewRegionIdRef.current = null;
@@ -513,7 +544,7 @@ function PdfSourcePageImpl({
       return;
     }
     setHoveredAnnotation((current) => current === null ? current : null);
-    if (!hoverPreviewEnabled && !sentenceHoverEnabled && !onAddAssistantContext) {
+    if (!hoverRegionOnly && !hoverPreviewEnabled && !sentenceHoverEnabled && !onAddAssistantContext && !linkedRegion) {
       clearHoveredRegion();
       return;
     }
@@ -524,28 +555,45 @@ function PdfSourcePageImpl({
       hitLayerRect,
     );
 
-    setRecordRegionId(buttons === 0 ? region?.id ?? null : null);
     const nextGroupUid = region?.hoverGroupUid ?? null;
-    const sentenceRects = sentenceHoverEnabled && region && buttons === 0
+    if (hoverRegionOnly && !blockDrag.ctrlHeld && !linkedRegion) {
+      // No preview anchor or sentence measurement for a plain region highlight.
+      const next = buttons === 0 ? nextGroupUid : null;
+      if (hoveredGroupUidRef.current !== next) {
+        hoveredGroupUidRef.current = next;
+        setLocalHoveredGroupUid(next);
+      }
+      if (previewRegionIdRef.current !== null) {
+        previewRegionIdRef.current = null;
+        setPreviewRegionId(null);
+        setPreviewPosition(null);
+      }
+      return;
+    }
+    const linked = Boolean(linkedRegion && region === linkedRegion && !blockDrag.ctrlHeld);
+    if (!linked) focusRecordSentence(null);
+    const sentenceRects = (sentenceHoverEnabled || (linked && record?.pairs)) && region && buttons === 0
       ? sentencesForRegion(element, region, hitLayerRect) : null;
     // Allow crossing from a failed sentence to its scrollable paragraph preview.
     if (buttons === 0 && !region && (previewRegionIdRef.current !== null || paragraphFallback)) {
       clearListPreviewAfterPointerExit();
       return;
     }
-    if (sentenceHoverEnabled && region?.sourceSegment.segment_type === 'paragraph') {
+    if ((sentenceHoverEnabled || linked) && region?.sourceSegment.segment_type === 'paragraph') {
       const sentence = sentenceAtPoint(sentenceRects ?? [], hitLayerRect, clientX, clientY);
-      if (buttons === 0 && !sentence && sentenceRects?.length && hoveredSentence?.regionId === region.id &&
+      if (linked) focusRecordSentence(sentence?.linkedSentenceIndex ?? null);
+      if (!linked && buttons === 0 && !sentence && sentenceRects?.length && hoveredSentence?.regionId === region.id &&
           ((sentenceSelectionEnabled && hoveredSentence.sentence?.textRange) || !paragraphFallback?.source || (sentenceHoverShowTranslation && !paragraphFallback.translation))) {
         clearListPreviewAfterPointerExit();
         return;
       }
-      hoveredGroupUidRef.current = null;
+      hoveredGroupUidRef.current = hoverRegionOnly ? nextGroupUid : null;
       previewRegionIdRef.current = null;
-      setLocalHoveredGroupUid(null);
+      setLocalHoveredGroupUid(hoveredGroupUidRef.current);
       setPreviewRegionId(null);
       setPreviewPosition(null);
-      const next = buttons === 0 && (sentence || !sentenceRects?.length) ? { regionId: region.id, sentence, point: { x: clientX, y: clientY } } : null;
+      const next = buttons === 0 && (!linked || sentenceSelectionEnabled) && (sentence || !sentenceRects?.length)
+        ? { regionId: region.id, sentence, point: { x: clientX, y: clientY } } : null;
       setHoveredSentence(current => current?.regionId === next?.regionId && current?.sentence === next?.sentence ? current : next);
       return;
     }
@@ -582,7 +630,7 @@ function PdfSourcePageImpl({
   };
 
   const updateHoveredSegment = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select], [data-block-action]')) return;
+    if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select]')) return;
     blockDrag.trackModifier(event);
     updateHoveredSegmentAtPoint(
       event.currentTarget,
@@ -712,10 +760,16 @@ function PdfSourcePageImpl({
       return;
     }
 
+    // Preview the whole layout while the click is still provisional.
+    const stageRecord = (commit: () => void, delay: number) => {
+      const origin = { x: event.clientX, y: event.clientY };
+      const dismiss = clickOpensRecord ? onPreviewRecord?.(segment, origin) : undefined;
+      visualDetail.deferClick(commit, delay, dismiss, origin);
+    };
     if (isVisualSegment(segment) && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
       visualDetail.clickCandidate.current = segment.uid;
       if (event.detail < 2 && !hasPdfTextSelection(event.currentTarget.querySelector('.pdf-text-layer'))) {
-        visualDetail.deferClick(() => onToggleSegment(segment));
+        stageRecord(() => onToggleSegment(segment), 500);
       }
       return;
     }
@@ -726,9 +780,20 @@ function PdfSourcePageImpl({
     } else {
       const sentence = sentenceLinkEnabled && region ? sentenceAtPoint(sentencesForRegion(event.currentTarget, region, pdfPageContentRect(event.currentTarget)) ?? [],
         pdfPageContentRect(event.currentTarget), event.clientX, event.clientY) : null;
-      if (sentence?.linkedSentenceIndex !== null && sentence?.linkedSentenceIndex !== undefined)
-        onToggleSegment(segment, sentence.linkedSentenceIndex);
-      else onToggleSegment(segment);
+      const select = () => {
+        if (sentence?.linkedSentenceIndex !== null && sentence?.linkedSentenceIndex !== undefined)
+          onToggleSegment(segment, sentence.linkedSentenceIndex);
+        else onToggleSegment(segment);
+      };
+      // Defer persistence until the double-click window closes.
+      if (clickOpensRecord && pointerDown.startedOnTextLayer && event.detail > 0) {
+        if (event.detail === 1) stageRecord(select, 240);
+      } else {
+        // Native text selection and figure double-click have separate gesture handlers.
+        if (clickOpensRecord && event.detail > 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+            repeatedCard(JSON.stringify([sourceEntryId, segment.uid, sentence?.linkedSentenceIndex]))) return;
+        select();
+      }
     }
   };
 
@@ -803,6 +868,7 @@ function PdfSourcePageImpl({
       className="grid min-w-0 shrink-0 gap-1.5"
       style={{ width: pageWidth }}
       data-pdf-page-index={page.pageIdx}
+      data-record-motion-page={renderEnabled || undefined}
       id={`pdf-page-${page.pageIdx}`}
     >
       <div className="pdf-page-caption flex items-center justify-between gap-2 px-1">
@@ -810,7 +876,7 @@ function PdfSourcePageImpl({
         <PdfAnnotationTabs page={page} annotations={annotationsBySegmentUid} onOpen={onOpenSegmentAnnotation} visible={renderPriority === 'visible'} />
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {blockDragEnabled ? <span className="mr-2">Ctrl + 拖动片段到聊天框</span> : null}
-          {page.segments.length} regions
+          {page.segments.length} 个区域
         </span>
       </div>
 
@@ -861,7 +927,6 @@ function PdfSourcePageImpl({
         }}
         onPointerEnter={updateHoveredSegment}
         onPointerLeave={() => {
-          setRecordRegionId(null);
           if (hoverAnimationFrameRef.current !== null) {
             window.cancelAnimationFrame(hoverAnimationFrameRef.current);
             hoverAnimationFrameRef.current = null;
@@ -880,7 +945,7 @@ function PdfSourcePageImpl({
             event.stopPropagation();
             return;
           }
-          if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select], [data-block-action]')) return;
+          if ((event.target as Element).closest('[data-hover-surface], [data-sentence-select]')) return;
           if ((event.target as Element).closest('[data-paper-reference]')) { clearHoveredRegion(); return; }
           blockDrag.trackModifier(event);
           const pointerDown = pointerDownRef.current;
@@ -904,13 +969,14 @@ function PdfSourcePageImpl({
             event.stopPropagation();
             return;
           }
-          if ((event.target as Element).closest('[data-paper-reference], [data-hover-surface], [data-sentence-select], [data-block-action]')) return;
+          if ((event.target as Element).closest('[data-paper-reference], [data-hover-surface], [data-sentence-select]')) return;
           if (event.button !== 0) {
             return;
           }
           textSelection.finish();
         }}
         onPointerCancel={event => {
+          focusRecordSentence(null);
           visualDetail.cancelClick();
           blockDrag.pointerHandlers.onPointerCancel(event);
           textSelection.clear();
@@ -949,12 +1015,10 @@ function PdfSourcePageImpl({
         ) : null}
 
 
-        {hoveredSentence?.sentence && !suppressRegions ? (
-          <div className="pointer-events-none absolute inset-0 z-[3]" aria-hidden="true" data-pdf-hover-sentence={hoveredSentence.sentence.index}>
-            {hoveredSentence.sentence.rects.map(([left, top, right, bottom], index) => <span key={index}
-              className="absolute rounded-sm bg-primary/15 ring-1 ring-primary/35"
-              style={{ left: `${left / 10}%`, top: `${top / 10}%`, width: `${(right - left) / 10}%`, height: `${(bottom - top) / 10}%` }} />)}
-          </div>
+        {record?.active && linkedRegion ? (
+          <RecordSentenceHighlight pair={record.active} region={linkedRegion} host={hitLayerRef} measure={sourceSentences} />
+        ) : hoveredSentence?.sentence && hoveredSentence.regionId !== linkedRegion?.id && !suppressRegions ? (
+          <PdfSentenceHighlight index={hoveredSentence.sentence.index} rects={hoveredSentence.sentence.rects} />
         ) : null}
 
         {sentenceSelectionEnabled && hoveredSentence?.sentence?.textRange && !suppressRegions && !blockDrag.dragItem ? (
@@ -998,6 +1062,10 @@ function PdfSourcePageImpl({
 
         <PdfBlockDragPreview item={blockDragItem} preview={blockDrag.preview} />
 
+        {anchorRegions?.map(([uid, bbox]) => (
+          <div key={uid} aria-hidden="true" className="pointer-events-none absolute"
+            data-source-segment-uid={uid} style={segmentRegionStyle(bbox)} />
+        ))}
         {renderSegmentLayer ? (
           <div className="pointer-events-none absolute inset-0 z-[2]">
             {page.regions.map((region) => {
@@ -1013,7 +1081,8 @@ function PdfSourcePageImpl({
                   }
                   hasNote={notesBySegmentUid.has(region.segment.uid)}
 	                  hovered={
-	                    hoverPreviewEnabled &&
+                      hoverRegionOnly ? localHoveredGroupUid === region.hoverGroupUid :
+                      hoverPreviewEnabled &&
 	                    (Boolean(fallback) || (
 	                    !(sentenceHoverEnabled && region.sourceSegment.segment_type === 'paragraph') &&
 	                    hoveredSentence?.regionId !== region.id &&
@@ -1030,7 +1099,7 @@ function PdfSourcePageImpl({
 	                  }
 	                  sourceSegmentUid={region.sourceSegment.uid}
                   previewPosition={
-                    hoverPreviewEnabled && !blockDrag.ctrlHeld && !blockDrag.dragItem
+                    hoverPreviewEnabled && region !== linkedRegion && !blockDrag.ctrlHeld && !blockDrag.dragItem
                       ? (fallback ? { x: fallback.anchor.x, segmentRight: fallback.anchor.right, segmentTop: fallback.anchor.top, segmentBottom: fallback.anchor.bottom } : previewRegionId === region.id ? previewPosition : null)
                       : null
                   }
@@ -1086,14 +1155,6 @@ function PdfSourcePageImpl({
                   replacementFontSize={pageWidth * 9 / 595}
                   translationVisible={translationVisible}
                   workspaceRoot={workspaceRoot}
-                  onOpenNote={onOpenSegmentNote}
-                  recordActionVisible={recordRegionId === region.id}
-                  openedPanel={openedPanelSegmentUid === region.segment.uid || openedPanelSegmentUid === region.sourceSegment.uid || openedPanelSegmentUid === logicalSegmentUid(region.segment) ? openedPanel : undefined}
-                  onAddSourceLink={
-                    onAddSourceLink
-                      ? () => onAddSourceLink(region.segment)
-                      : undefined
-                  }
                   onPreviewPointerEnter={() => {
                     previewPointerInsideRef.current = true;
                     cancelListPreviewClear();
@@ -1119,76 +1180,27 @@ function PdfSourcePageImpl({
           </div>
         ) : null}
         {actionMenu ? (
-	            <SegmentActionMenu
-              unifiedRecords
-	            canAddSourceLink={Boolean(onAddSourceLink)}
-	            canCopyContent={Boolean(onCopyContent)}
-	            canCopySourceLink={Boolean(onCopySourceLink)}
-	            canInsertSegmentImage={Boolean(onInsertSegmentImage)}
-	            position={actionMenu.position}
-	            segment={actionMenu.segment}
-	            wholeListSegment={actionMenu.wholeListSegment}
-	            sourceBacklinks={sourceBacklinksForSegment(actionMenu.segment, sourceBacklinksBySegmentUid)}
-	            onOpenSourceBacklink={onOpenSourceBacklink}
+          <SegmentActionMenu
+            canAddSourceLink={Boolean(onAddSourceLink)}
+            canCopyContent={Boolean(onCopyContent)}
+            canCopySourceLink={Boolean(onCopySourceLink)}
+            canInsertSegmentImage={Boolean(onInsertSegmentImage)}
+            position={actionMenu.position}
+            segment={actionMenu.segment}
+            wholeListSegment={actionMenu.wholeListSegment}
+            sourceBacklinks={sourceBacklinksForSegment(actionMenu.segment, sourceBacklinksBySegmentUid)}
+            onOpenSourceBacklink={onOpenSourceBacklink}
             onOpenVisualDetail={openVisualDetail}
-	            onAddAssistantContext={
-              onAddAssistantContext
-                ? (segment) => {
-                    clearFloatingSegmentUi();
-                    onAddAssistantContext(segment);
-                  }
-                : undefined
-            }
-            onAddSourceLink={
-              onAddSourceLink
-                ? (segment) => {
-                    clearFloatingSegmentUi();
-                    onAddSourceLink(segment);
-                  }
-                : undefined
-            }
-            onCopySourceLink={
-              onCopySourceLink
-                ? (segment) => {
-                    clearFloatingSegmentUi();
-                    onCopySourceLink(segment);
-                  }
-                : undefined
-            }
-	            onCopyContent={
-	              onCopyContent
-	                ? (segment) => {
-	                    clearFloatingSegmentUi();
-	                    onCopyContent(segment);
-	                  }
-	                : undefined
-	            }
-            onInsertSegmentImage={
-              onInsertSegmentImage
-                ? (segment) => {
-                    clearFloatingSegmentUi();
-                    onInsertSegmentImage(segment);
-                  }
-                : undefined
-            }
-            onTranslateSegment={
-              onTranslateSegment
-                ? (segment) => {
-                    clearFloatingSegmentUi();
-                    onTranslateSegment(segment);
-                  }
-                : undefined
-            }
-            onOpenSegmentAnnotation={(segment) => {
-              clearFloatingSegmentUi();
-              onOpenSegmentAnnotation(segment);
-            }}
-            onOpenSegmentNote={(segment) => {
-              clearFloatingSegmentUi();
-              onOpenSegmentNote(segment);
-            }}
+            onAddAssistantContext={onAddAssistantContext}
+            onAddSourceLink={onAddSourceLink}
+            onCopySourceLink={onCopySourceLink}
+            onCopyContent={onCopyContent}
+            onInsertSegmentImage={onInsertSegmentImage}
+            onTranslateSegment={onTranslateSegment}
+            onOpenSegmentAnnotation={onOpenSegmentAnnotation}
+            onOpenSegmentNote={onOpenSegmentNote}
             onOpenSegmentWorkspace={onOpenSegmentWorkspace}
-            onClose={() => clearFloatingSegmentUi()}
+            onClose={clearFloatingSegmentUi}
           />
         ) : null}
         {onCreateTextSelectionAnnotation || onTranslateTextSelection || onAddAssistantContext ? (
@@ -1339,15 +1351,6 @@ export function findPdfAnnotationAtPoint(
     }
   }
   return closest;
-}
-
-function intersectionArea(
-  left: readonly [number, number, number, number],
-  right: readonly [number, number, number, number],
-) {
-  const width = Math.max(0, Math.min(left[2], right[2]) - Math.max(left[0], right[0]));
-  const height = Math.max(0, Math.min(left[3], right[3]) - Math.max(left[1], right[1]));
-  return width * height;
 }
 
 function regionArea(bbox: readonly [number, number, number, number]) {

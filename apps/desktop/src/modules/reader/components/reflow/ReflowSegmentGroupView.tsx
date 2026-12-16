@@ -1,15 +1,17 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { foldDisplayTranslationLanguage, foldTranslationKey } from '../../folding/foldTranslations';
 import { InteractiveListContent, ListItemInteractionProvider } from './InteractiveListContent';
 import { findSourceSegment, listItemAddress, requiresListItemChoice } from '@/shared/lib/listItemSegments';
 import { isPdfBlockDragControl, usePdfBlockDrag } from '../pdf-reader/usePdfBlockDrag';
 import { PdfBlockDragPreview } from '../pdf-reader/PdfBlockDragPreview';
 import { PaperTextPreview as SourceSnapshotPreview } from '../navigation/PaperReferences';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BilingualHeading } from '../BilingualHeading';
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { createPortal } from "react-dom";
 import { EyeOff, Link2, MessageCircle, StickyNote } from "lucide-react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useParagraphTools } from './ReflowStudy';
 
 import { Badge } from "@/components/ui/badge";
 import { useFoldReaderContext } from '../../folding/FoldReaderContext';
@@ -19,23 +21,17 @@ import type { FoldLevel } from '../../folding/useFoldReader';
 import { SegmentFoldControls } from '../../folding/SegmentFoldControls';
 import { FOLD_GESTURE_HINT, useFoldLevelGesture } from '../../folding/useFoldLevelGesture';
 import { foldViewsForSource } from '../../folding/foldViews';
-import { buildFoldInputs } from '../../folding/foldInput';
+import { foldSourceIssue } from '../../folding/foldInput';
 import { FoldTranslationButton } from '../../folding/FoldTranslationButton';
 import { hoverInteractionBlocked } from '@/components/ui/hover-interactions';
 import { cn } from "@/lib/utils";
-import {
-  resolveMineruAssetUrl,
-} from "@/shared/components/SourceSnapshotPreview";
-import { useToast } from "@/shared/hooks/useToast";
 import type { TranslatedSegment } from "@/shared/ipc/workspaceApi";
 import { reflowTextSizeScale } from "@/shared/lib/readerPreferences";
 import type { Annotation, SegmentBlockNote, SourceSegment } from "@/shared/types/domain";
 
 import {
   logicalSegmentUid,
-  groupSegmentsByPage,
-  inferPageCount,
-  segmentDisplayLabel,
+  segmentDisplayLabel
 } from "../pdf-reader/readerUtils";
 import { SegmentActionMenu } from "../pdf-reader/SegmentActionMenu";
 import { useParagraphTranslation } from './ParagraphTranslationContext';
@@ -47,23 +43,11 @@ import { useReflowSegmentPreferences } from './ReflowSegmentPreferences';
 import { ReflowSegmentContentActions, ReflowSegmentViewControls } from './ReflowContentControls';
 import { ReflowContentLayers, parsedReflowMarkdown } from './ReflowContentLayers';
 import type { ParagraphTranslation } from '@/shared/ipc/paragraphTranslationApi';
-import { SegmentRail } from "../pdf-reader/SegmentRail";
-import { SegmentRailLayout } from "../pdf-reader/SegmentRailLayout";
-import { PDF_RAIL_WIDTH } from "../pdf-reader/readerConstants";
 import type { SourceBacklinksBySegmentUid } from "../../types";
 import type { SourceBacklink } from "../../types";
 import {
-  buildReflowSegmentGroups,
-  type ReflowSegmentGroup,
+  type ReflowSegmentGroup
 } from "./buildReflowBlocks";
-import {
-  readCachedPdfSegmentSnapshot,
-  warmCachedPdfSegmentSnapshot,
-} from "./pdfSourceSnapshot";
-import {
-  buildReflowGroupIndex,
-  estimateReflowGroupSize,
-} from "./reflowVirtualization";
 
 export type ReflowTranslationMode = "source" | "translation" | "bilingual" | "sentences";
 
@@ -101,6 +85,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   onActivateSegment,
   altClickOpensNote = false,
   onOpenSegmentAnnotation,
+  onOpenSegmentWorkspace,
   onOpenSegmentNote,
   onPreviewChange,
   onRequirePdfDocument,
@@ -137,6 +122,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   ) => void;
   altClickOpensNote?: boolean;
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
+  onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
   onOpenSegmentNote: (segment: SourceSegment) => void;
   onPreviewChange: (next: ReflowPreviewPointerState | null) => void;
   onRequirePdfDocument: () => void;
@@ -150,23 +136,22 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
 }) {
   const componentPreferences = useReflowComponentPreferences();
   const fold = useFoldReaderContext();
+  const tools = useParagraphTools(segmentGroup, () => onPreviewChange(null));
   const paragraphTranslation = useParagraphTranslation(segmentGroup.body);
   const segmentPreferences = useReflowSegmentPreferences(logicalSegmentUid(segmentGroup.body));
   const componentKey = reflowComponentKeyForGroup(segmentGroup);
   const componentContent = componentPreferences.content?.[componentKey];
-  const resolvedContent = resolveReflowContent(componentKey, reflowTranslationMode, {
-    ...componentContent,
-  }, segmentPreferences.override);
-  const foldActive = Boolean(fold && fold.level !== 'off' && segmentPreferences.override?.translationView !== 'sentences');
+  const resolvedContent = resolveReflowContent(componentKey, reflowTranslationMode, componentContent, segmentPreferences.override);
+  const foldActive = Boolean(componentKey === 'paragraph' && fold && fold.level !== 'off' && segmentPreferences.override?.translationView !== 'sentences');
   const content = foldActive ? { ...resolvedContent, translationView: 'paragraph' as const } : resolvedContent;
   const foldRecord = segmentGroup.body.segment_type === 'paragraph' ? fold?.records[segmentGroup.body.uid] : undefined;
   const foldLevel = foldActive ? (fold?.overrides[segmentGroup.body.uid] ?? fold?.level ?? 'off') : 'off';
   const foldViews = useMemo(() => foldActive && foldRecord ? foldViewsForSource(foldRecord, segmentGroup.body.text) : null,
     [foldActive, foldRecord, segmentGroup.body.text]);
-  const foldInput = useMemo(() => foldActive && segmentGroup.body.segment_type === 'paragraph'
-    ? buildFoldInputs([segmentGroup.body]) : null, [foldActive, segmentGroup.body]);
-  const foldEligible = Boolean(foldInput?.batches.length);
-  const foldTooShort = foldInput?.skipped[0]?.reason === 'too_short';
+  const foldIssue = useMemo(() => foldActive ? foldSourceIssue(segmentGroup.body) : 'unsupported',
+    [foldActive, segmentGroup.body]);
+  const foldEligible = foldIssue === null;
+  const foldTooShort = foldIssue === 'too_short';
   // A new minimum does not discard results the reader already generated.
   const foldAvailable = Boolean((foldEligible || foldTooShort) && foldViews && foldLevel !== 'off');
   const foldedContent = foldAvailable && foldRecord && foldLevel !== 'off'
@@ -197,9 +182,10 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
     const uid = target instanceof Element ? target.closest<HTMLElement>('[data-reflow-list-item]')?.dataset.reflowListItem : undefined;
     return (uid && findSourceSegment(segmentGroup.segments, uid)) || segmentGroup.body;
   };
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [isHiding, setIsHiding] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
-  const foldGestureEnabled = foldAvailable && !isHiding && !menuPosition;
+  const foldGestureEnabled = foldAvailable && !isHiding && !menuPosition && !tools.peek;
   const foldGestureRef = useFoldLevelGesture({
     enabled: foldGestureEnabled, level: foldLevel, scope: `${workspaceRoot}:${entryId}:${segmentGroup.body.uid}`,
     onChange: level => fold?.setOverride(segmentGroup.body.uid, level), onInteraction: () => onPreviewChange(null)
@@ -224,16 +210,16 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       return;
     }
 
-    warmReflowPreviewAssets({
-      entryId,
-      markdown: segment.markdown ?? segment.text,
-      pdfDocument,
-      relatedImagePath,
-      segment,
-      workspaceRoot,
-    });
-    if (!pdfDocument && segment.bbox) {
-      onRequirePdfDocument();
+    if (componentKey !== 'figure') {
+      warmReflowPreviewAssets({
+        entryId,
+        markdown: segment.markdown ?? segment.text,
+        pdfDocument,
+        relatedImagePath,
+        segment,
+        workspaceRoot,
+      });
+      if (!pdfDocument && segment.bbox) onRequirePdfDocument();
     }
     onPreviewChange({
       position: { x: event.clientX, y: event.clientY },
@@ -258,11 +244,13 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       dragUid: blockDrag.dragItem?.segment.uid, translations: translationBySegmentUid }}>
     <section
       ref={foldGestureRef}
+      onBlur={tools.blur}
       aria-description={foldGestureEnabled ? FOLD_GESTURE_HINT : undefined}
       aria-keyshortcuts={foldGestureEnabled ? 'Control+ArrowUp Control+ArrowDown' : undefined}
       className={cn(
         "group reflow-segment relative min-w-0 scroll-mt-3 border-b border-border/65 px-2 py-4 outline-none transition-[background-color,opacity,transform] duration-200",
         isHeading && "border-t pt-9 pb-3",
+        tools.dim && !flashed && !tools.peek && "opacity-40 focus-within:opacity-100",
         active && !sentenceLinked && focusedSentenceIndex === undefined && "bg-primary/5",
         flashed && !sentenceLinked && focusedSentenceIndex === undefined && "segment-navigation-highlight",
         isHiding && "-translate-x-2 scale-[0.99] opacity-0",
@@ -272,6 +260,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       tabIndex={0}
       {...blockDrag.pointerHandlers}
       onPointerDownCapture={event => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         const segment = targetSegment(event.target);
         if (event.button === 0 && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !isPdfBlockDragControl(event.target) && requiresListItemChoice(segment)) {
           event.preventDefault(); event.stopPropagation(); onPreviewChange(null);
@@ -309,6 +298,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget && !(event.target as HTMLElement).hasAttribute('data-reflow-list-item')) return;
+        if (event.target === event.currentTarget) tools.keyDown(event);
         if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault();
           const bounds = (event.target as HTMLElement).getBoundingClientRect();
@@ -331,7 +321,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       onMouseMove={
         hoverPreviewEnabled
           ? (event) => {
-              if (segmentGroup.body.segment_type === "list") {
+              if (tools.peek || segmentGroup.body.segment_type === "list") {
                 onPreviewChange(null);
                 return;
               }
@@ -364,13 +354,17 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
             {segmentDisplayLabel(segmentGroup.body)}
           </Badge>
           <span className="shrink-0 whitespace-nowrap">第 {segmentGroup.body.page_idx + 1} 页</span>
+          {tools.buttons}
           {componentKey === 'paragraph' && <ReflowSegmentViewControls
             value={segmentPreferences.override?.translationView ?? 'inherit'} onInteraction={() => onPreviewChange(null)}
             onChange={view => segmentPreferences.update(view === 'inherit' ? { translationView: undefined }
               : { translationView: view })} />}
           {foldActive && segmentGroup.body.segment_type === 'paragraph' && <SegmentFoldControls
             value={fold?.overrides[segmentGroup.body.uid] ?? 'inherit'} globalLevel={fold?.level ?? 'off'}
-            eligible={foldEligible || foldAvailable} available={foldAvailable} generating={fold?.running || !fold?.root || fold?.loadState !== 'ready'} onGenerate={() => { fold?.start([segmentGroup.body]); }} onChange={value => fold?.setOverride(segmentGroup.body.uid, value)}
+            eligible={foldEligible || foldAvailable} available={foldAvailable}
+            generating={fold?.running && fold.task?.progress?.activeSegmentUids?.includes(segmentGroup.body.uid)}
+            disabled={fold?.running || !fold?.root || fold?.loadState !== 'ready'}
+            onGenerate={() => { fold?.start([segmentGroup.body]); }} onChange={value => fold?.setOverride(segmentGroup.body.uid, value)}
             onInteraction={() => onPreviewChange(null)} />}
           <div className="ml-auto flex shrink-0 items-center gap-1.5" data-reflow-metadata-trailing>
           {hasNote ? (
@@ -395,9 +389,9 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           </div>
         </div>
 
-          <div data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
+          <div {...tools.hoverHandlers} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
           <ReflowGroupContent
-            content={content}
+            content={tools.peek ? { parsed: true, translation: false, image: false, translationView: 'paragraph' } : content}
             paragraphRecord={paragraphTranslation.record}
             focusedSentenceIndex={focusedSentenceIndex}
             onEnhance={paragraphTranslation.context?.ready ? () => {
@@ -418,7 +412,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
             workspaceRoot={workspaceRoot}
             onPreviewChange={onPreviewChange}
             onRequirePdfDocument={onRequirePdfDocument}
-            foldedContent={foldedContent}
+            foldedContent={tools.peek ? undefined : foldedContent}
             globalFoldLevel={fold?.level}
             foldedTranslationMissing={Boolean(foldAvailable && foldLevel !== 'full')}
             foldedTranslation={foldTranslation?.translated_text}
@@ -427,12 +421,18 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
               <FoldTranslationButton key={`${segmentGroup.body.uid}:${foldLevel}`} root={workspaceRoot} entryId={entryId} title={fold.title} record={foldRecord} level={foldLevel} /> : undefined}
           />
           </div>
-          {foldAvailable && foldRecord && foldLevel !== 'full' ? <details className="mt-2 text-xs text-muted-foreground" onClick={event => event.stopPropagation()}>
-            <summary className="cursor-pointer">查看原文依据</summary>
+          {foldAvailable && foldRecord && foldLevel !== 'full' ? <ContentPreviewDialog className="mt-2" label="查看原文依据" title="原文依据">
             <div className="mt-1 space-y-1">{foldRecord.brief.map((sentence, index) =>
               <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid}>{sentence}</div>)}</div>
-            {foldEligible ? <button type="button" className="mt-1 text-primary underline" disabled={fold?.running} onClick={event => { event.stopPropagation(); fold?.start([segmentGroup.body], true); }}>重新生成本段</button> : null}
-          </details> : null}
+            {foldEligible ? <button type="button" className="mt-1 text-primary underline" disabled={fold?.running} onClick={event => { event.stopPropagation(); setConfirmRegenerate(true); }}>重新生成本段</button> : null}
+            {confirmRegenerate && <DestructiveActionDialog open title="重新生成本段详略？"
+              description="当前段落已有的详略和对应译文会被新结果替换。"
+              confirmLabel="重新生成" disabled={fold?.running}
+              onCancel={() => setConfirmRegenerate(false)}
+              onConfirm={() => {
+                if (fold?.start([segmentGroup.body], true)) setConfirmRegenerate(false);
+              }} />}
+          </ContentPreviewDialog> : null}
       </div>
       {menuPosition ? (
         <SegmentActionMenu
@@ -449,18 +449,19 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           }
           onClose={() => setMenuPosition(null)}
           onOpenSegmentAnnotation={onOpenSegmentAnnotation}
+          onOpenSegmentWorkspace={onOpenSegmentWorkspace}
           onOpenSegmentNote={onOpenSegmentNote}
           onAddSourceLink={onAddSourceLink}
           onCopyContent={onCopyContent}
           onCopySourceLink={onCopySourceLink}
           onAddAssistantContext={onAddAssistantContext}
-          onTranslateSegment={onTranslateSegment}
-          displayActions={listItemAddress(menuSegment.uid) ? undefined : <ReflowSegmentContentActions component={componentKey} value={content} overridden={Boolean(segmentPreferences.override)}
+          onTranslateSegment={componentKey === 'figure' ? undefined : onTranslateSegment}
+          displayActions={componentKey === 'figure' || listItemAddress(menuSegment.uid) ? undefined : <ReflowSegmentContentActions component={componentKey} value={content} overridden={Boolean(segmentPreferences.override)}
             onChange={patch => {
               segmentPreferences.update(patch);
               setMenuPosition(null);
             }} />}
-          translationActions={paragraphTranslation.context ? <ParagraphTranslationActions segment={segmentGroup.body} close={() => setMenuPosition(null)}
+          translationActions={componentKey !== 'figure' && paragraphTranslation.context ? <ParagraphTranslationActions segment={segmentGroup.body} close={() => setMenuPosition(null)}
             hasDocumentTranslation={hasMatchingDocumentTranslation(segmentGroup.body, translationBySegmentUid.get(segmentGroup.body.uid))}
             viewControls={false} onTranslate={view => { segmentPreferences.update({ translation: true, translationView: view ?? 'sentences' }); }} /> : undefined}
           onHideSegment={listItemAddress(menuSegment.uid) ? undefined : onHideSegment}
@@ -527,7 +528,15 @@ function ReflowGroupContent({
   const savedTranslation = hasMatchingDocumentTranslation(segment, documentTranslation)
     ? documentTranslation?.translated_text
     : paragraphRecord?.paragraph.status === 'succeeded' ? paragraphRecord.paragraph.value : null;
-  const pairedContent = segment.segment_type !== 'paragraph' ? undefined : content.translationView === 'sentences'
+  const headingSource = segment.segment_type === 'heading' && content.parsed && content.translation
+    ? parsedReflowMarkdown(segment) : '';
+  const pairedContent = headingSource && savedTranslation?.trim()
+    ? <div className={headingClassName(segment)}>
+        <BilingualHeading source={headingSource} translation={savedTranslation}
+          renderText={markdown => <SourceSnapshotPreview allowScroll={false} markdown={markdown} segmentType="heading"
+            sourceEntryId={entryId} workspaceRoot={workspaceRoot} />} />
+      </div>
+    : segment.segment_type === 'paragraph' && content.translationView === 'sentences'
     ? <SentenceAlignedTranslationContent source={segment.markdown ?? segment.text} savedTranslation={savedTranslation}
         showOriginal={content.parsed} showTranslation={content.translation} entryId={entryId} workspaceRoot={workspaceRoot}
         segmentUid={segment.uid} focusedSentenceIndex={focusedSentenceIndex}
@@ -550,7 +559,7 @@ function ReflowGroupContent({
         parsedContent={foldedContent ?? (isVisualReflowComponent(reflowComponentKeyForGroup(segmentGroup)) ? undefined : <TextReflowContent
           entryId={entryId} hoverPreviewEnabled={hoverPreviewEnabled} onPreviewChange={onPreviewChange} pdfDocument={pdfDocument}
           reflowTranslationMode="source" relatedImagePath={null}
-          segment={{ ...segmentGroup.body, markdown: parsedReflowMarkdown(segmentGroup.body.markdown ?? segmentGroup.body.text) }}
+          segment={{ ...segmentGroup.body, markdown: parsedReflowMarkdown(segmentGroup.body) }}
           translatedText={null} workspaceRoot={workspaceRoot} />)}
         translationContent={foldedTranslationMissing && foldedTranslation && !/[*_`]|\]\(|<[^>]+>/.test(foldedTranslation) ? <FoldTranslatedParagraph text={foldedTranslation} globalLevel={globalFoldLevel} label={foldedTranslationLabel} /> : isVisualReflowComponent(reflowComponentKeyForGroup(segmentGroup)) ? undefined : <TextReflowContent
           entryId={entryId} hoverPreviewEnabled={hoverPreviewEnabled} onPreviewChange={onPreviewChange} pdfDocument={pdfDocument}
@@ -631,8 +640,8 @@ function TextReflowContent({
   translatedText: string | null;
   workspaceRoot: string | null;
 }) {
-  const componentPreferences = useReflowComponentPreferences();
   const text = segment.markdown ?? segment.text;
+  const { imageClickToOpen } = useReflowComponentPreferences();
 
   if (segment.segment_type === "heading") {
     return (
@@ -706,6 +715,7 @@ function TextReflowContent({
       <div className="min-w-0 border-l-2 border-muted-foreground/25 pl-3 text-[0.875em] text-muted-foreground">
         <SourceSnapshotPreview
           allowScroll={false}
+          imageDetailEnabled={imageClickToOpen}
           compact
           markdown={displayTextForMode(
             text,
@@ -853,7 +863,6 @@ function RoleText({
 
 function SegmentText({
   entryId,
-  imageDetailEnabled = false,
   imageSize = 'standard',
   originalText,
   reflowTranslationMode,
@@ -863,7 +872,6 @@ function SegmentText({
   workspaceRoot,
 }: {
   entryId: string;
-  imageDetailEnabled?: boolean;
   imageSize?: 'compact' | 'standard' | 'large' | 'full';
   originalText: string;
   reflowTranslationMode: ReflowTranslationMode;
@@ -872,7 +880,7 @@ function SegmentText({
   translatedText: string | null;
   workspaceRoot: string | null;
 }) {
-  const componentPreferences = useReflowComponentPreferences();
+  const { imageClickToOpen: imageDetailEnabled } = useReflowComponentPreferences();
   if (reflowTranslationMode === "translation") {
     return (
       <SourceSnapshotPreview
@@ -906,6 +914,7 @@ function SegmentText({
         <div className="min-w-0 border-t pt-2 text-[0.95em] text-muted-foreground">
           <SourceSnapshotPreview
             allowScroll={false}
+            imageDetailEnabled={imageDetailEnabled}
             markdown={translatedText}
             segmentType={segment.segment_type}
             sourceEntryId={entryId || null}

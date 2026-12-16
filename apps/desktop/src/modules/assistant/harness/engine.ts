@@ -27,7 +27,6 @@ import type {
   AssistantEntryMetaTarget,
   AssistantImageAttachment,
   AssistantNoteProposal,
-  AssistantTaskPlan,
   AssistantTaskState
 } from '@/shared/types/assistant';
 import {
@@ -122,7 +121,6 @@ async function executeAssistantHarness(options: RunAssistantHarnessOptions): Pro
     currentNote,
     currentSegment,
     currentSurface,
-    mentionScope,
     tagMentionScopes,
     onCreateEntry,
     onAnswerReset,

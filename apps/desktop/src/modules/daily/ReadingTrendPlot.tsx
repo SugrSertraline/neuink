@@ -1,6 +1,6 @@
 import { useId, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
-import { readingChartCeiling, readingDayLabel, readingCandleLabel, type ReadingChartMode, type ReadingDay } from './readingTrend';
+import { readingChartCeiling, readingDayLabel, type ReadingChartMode, type ReadingDay } from './readingTrend';
 import type { ChartHintAnchor } from './ReadingChartTooltip';
 import { ReadingChartBead, ReadingChartMaterial, ReadingChartPrism } from './ReadingChartMaterial';
 
@@ -70,8 +70,7 @@ export function ReadingTrendPlot({ days, mode, date, inspected, onInspect, onSel
       {!preview && <div className="ml-9 mt-2 flex justify-between text-xs text-muted-foreground" aria-hidden="true"><span>{days[0].label}</span><span>{days[days.length - 1].label}</span></div>}
     </div>;
   }
-  const candle = mode === 'candle';
-  const ceiling = readingChartCeiling(days, candle);
+  const ceiling = readingChartCeiling(days);
   const width = 840, top = 8, bottom = height - 8;
   const y = (value: number) => bottom - value / ceiling * (bottom - top);
   const count = days.length;
@@ -106,27 +105,11 @@ export function ReadingTrendPlot({ days, mode, date, inspected, onInspect, onSel
               {!preview && days.map((day, index) => dimensional ? <ReadingChartBead key={day.date} id={materialId} x={x(index)} y={y(day.activeMs)} radius={Math.min(5, slot * 0.23)} active={day.date === inspected} />
                 : <ellipse key={day.date} cx={x(index)} cy={y(day.activeMs)} rx={Math.min(4, slot * 0.2)} ry={day.date === inspected ? 3.5 : 2} fill="var(--chart-1)" />)}
             </> : null}
-            {candle ? days.map((day, index) => {
-              const values = day.candle;
-              if (!values) return day.activeMs > 0 ? <line key={day.date} x1={x(index) - slot * 0.2} x2={x(index) + slot * 0.2} y1={bottom} y2={bottom} stroke="var(--muted-foreground)" strokeDasharray="2 2" vectorEffect="non-scaling-stroke" /> : null;
-              const rising = values.close >= values.open;
-              const color = rising ? 'var(--chart-1)' : 'var(--chart-3)';
-              const bodyWidth = Math.min(32, slot * 0.5);
-              return <g key={day.date}>
-                <line x1={x(index)} x2={x(index)} y1={y(values.high)} y2={y(values.low)} stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                {dimensional && <line className="reading-chart-depth" x1={x(index) - 0.5} x2={x(index) - 0.5} y1={y(values.high)} y2={y(values.low)} stroke="var(--atelier-chart-highlight)" strokeWidth="0.6" vectorEffect="non-scaling-stroke" />}
-                {values.close === values.open ? <line x1={x(index) - bodyWidth / 2} x2={x(index) + bodyWidth / 2} y1={y(values.open)} y2={y(values.open)} stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                  : dimensional ? <ReadingChartPrism id={materialId} x={x(index) - bodyWidth / 2} y={y(Math.max(values.open, values.close))}
-                    width={bodyWidth} height={Math.abs(y(values.open) - y(values.close))} depth={depth} tone={rising ? 'copper' : 'patina'} hollow={!rising} />
-                  : <rect x={x(index) - bodyWidth / 2} y={y(Math.max(values.open, values.close))} width={bodyWidth} height={Math.abs(y(values.open) - y(values.close))}
-                      fill={rising ? color : 'var(--card)'} stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-              </g>;
-            }) : null}
             </g>
           </svg>
           {!preview && <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }} role="group"
-            aria-label={candle ? '每日阅读 K 线' : '每日阅读时长'} onKeyDown={event => navigatePoints(event, false)}>
-            {days.map(day => <Point key={day.date} label={candle ? readingCandleLabel(day) : readingDayLabel(day)} active={inspected === day.date} selected={day.date === date}
+            aria-label="每日阅读时长" onKeyDown={event => navigatePoints(event, false)}>
+            {days.map(day => <Point key={day.date} label={readingDayLabel(day)} active={inspected === day.date} selected={day.date === date}
               hintId={hintId} onInspect={(source, anchor) => onInspect(day.date, source, anchor)} onSelect={() => onSelectDate(day.date)} className="hover:bg-accent/30" />)}
           </div>}
         </div>

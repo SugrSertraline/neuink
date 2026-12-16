@@ -175,6 +175,8 @@ export function useReaderPreviewVisible(key: string | null, openDelay = 0) {
       setVisibleKey(key);
       return;
     }
+    // Moving straight between paragraphs can skip the null key. A return must wait again.
+    setVisibleKey(null);
     pending.current = window.setTimeout(() => {
       pending.current = null;
       if (!hoverInteractionBlocked()) setVisibleKey(key);

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import { cloneElement } from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,22 +15,37 @@ describe('PDF segment preview layout', () => {
     expect(long.contentStyle.columnCount).toBe(1);
   });
 
-  it('offers one records button on hover without selecting the block', () => {
-    const open = vi.fn(), toggle = vi.fn();
+  it('opens from the segment itself with no floating records button', () => {
+    const toggle = vi.fn();
     const region = <SegmentRegion active={false} flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
       pageIdx={0} previewPosition={null} previewAnnotations={[]} previewNote={null}
       previewShowOriginal={false} previewShowTranslation={false} previewShowNote={false} previewShowAnnotation={false} previewShowRegion={false}
       regionBbox={[100, 100, 800, 300]} regionId="note-hover" segment={{ uid: 'note-hover', markdown: null, segment_type: 'paragraph', page_idx: 0, text: 'Text', bbox: [100, 100, 800, 300] }}
       showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
-      onOpenNote={open} onToggleSegment={toggle} />;
+      onToggleSegment={toggle} />;
     const ui = render(region);
-    fireEvent.click(ui.getByRole('button', { name: '打开片段记录' }));
-    expect(open).toHaveBeenCalledOnce();
-    expect(toggle).not.toHaveBeenCalled();
-    ui.rerender(cloneElement(region, { openedPanel: 'segment' }));
     expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
-    ui.rerender(cloneElement(region, { openedPanel: 'annotation' }));
-    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
+    const block = ui.getByRole('button');
+    fireEvent.click(block);
+    expect(toggle).toHaveBeenCalledOnce();
+    fireEvent.keyDown(block, { key: 'Enter' });
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
+  it('pairs short bilingual headings in the PDF preview without replacing the PDF', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    const view = render(<SegmentRegion active flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
+      pageIdx={0} previewPosition={{ x: 100, segmentTop: 100, segmentBottom: 150 }} previewAnnotations={[]} previewNote={null}
+      previewShowOriginal previewShowTranslation previewShowNote={false} previewShowAnnotation={false} previewShowRegion
+      regionBbox={[100, 100, 800, 300]} regionId="title" segment={{ uid: 'title', segment_type: 'heading', page_idx: 0, markdown: null, text: '引言', bbox: [100, 100, 800, 300] }}
+      showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translationMode="hover" translationStatus="succeeded" translationVisible workspaceRoot={null}
+      onToggleSegment={vi.fn()}
+      translatedSegment={{ segment_uid: 'title', page_idx: 0, segment_type: 'heading', source_hash: 'h', source_text: '引言',
+        translated_text: 'Introduction', status: 'translated', error: null, updated_at: '' }} />);
+    const heading = await view.findByRole('group', { name: '双语标题' });
+    expect(Array.from(heading.children, child => child.textContent)).toEqual(['Introduction', '引言']);
+    expect(view.queryByText('解析后原文')).toBeNull();
+    expect(view.queryByText('译文')).toBeNull();
   });
 
   it('lets paragraph previews receive pointers and scroll without closing or selecting the source', async () => {
@@ -198,7 +212,7 @@ describe('PDF segment preview layout', () => {
     expect(document.body.textContent).toContain('Note and annotation preview content');
   });
 
-  it('places note and annotation actions on opposite sides outside the block', () => {
+  it('keeps the backlink indicator outside the block without a hover action', () => {
     render(
       <SegmentRegion
         active
@@ -235,13 +249,11 @@ describe('PDF segment preview layout', () => {
         translationStatus={null}
         translationVisible={false}
         workspaceRoot={null}
-        onOpenNote={vi.fn()}
-        onAddSourceLink={vi.fn()}
         onToggleSegment={vi.fn()}
       />
     );
 
-    expect((document.querySelector('[data-block-action="records"]') as HTMLElement).style.right).toBe('calc(100% + 6px)');
+    expect(document.querySelector('[data-block-action="records"]')).toBeNull();
     expect(document.querySelector('[title="1 个笔记引用"]')?.className).toContain('-translate-x-full');
   });
 

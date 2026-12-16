@@ -31,7 +31,7 @@ it('requires an explicit search and candidate selection', async () => {
   expect(apply).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '填充空白' }));
   expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: paper.id }));
-  expect(screen.getByText(/已填充 2 项/)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 it('shows network failures without modifying the entry', async () => {
   vi.mocked(runResearchTool).mockRejectedValue(new Error('网络不可用'));

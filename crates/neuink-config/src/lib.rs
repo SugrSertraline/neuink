@@ -93,6 +93,7 @@ pub enum SelectionTranslationProvider {
     Deepl,
     QwenMt,
     Niutrans,
+    NiutransNeu,
 }
 
 // Migrate only persisted settings; removed providers remain invalid IPC input.

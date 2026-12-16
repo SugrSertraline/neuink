@@ -60,9 +60,9 @@ function Harness({ target }: { target?: SettingsNavigationTarget }) {
   const [reader, setReader] = useState(readStoredReaderPreferences);
   return <TooltipProvider><ToastContext.Provider value={{ notify: vi.fn(() => 'toast'), dismiss: vi.fn() }}><SettingsPanel
     onOpenMineruClientGuide={openMineruClientGuide}
-    navigationTarget={target} parserEndpoint="http://localhost:18000" parserApiKey="" readerPreferences={reader} onReaderPreferencesChange={setReader}
+    navigationTarget={target} parserEndpoint="neuink-account" readerPreferences={reader} onReaderPreferencesChange={setReader}
     themePreset="blue" themePresets={APP_THEME_PRESETS} uiScale={1} onThemePresetChange={vi.fn()} onUiScaleChange={vi.fn()}
-    onParserApiKeyChange={vi.fn()} onParserEndpointChange={vi.fn()} workspaceRoot="fixture" />
+    onParserEndpointChange={vi.fn()} workspaceRoot="fixture" />
   </ToastContext.Provider></TooltipProvider>;
 }
 
@@ -125,6 +125,39 @@ describe('settings information architecture and navigation', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
+  it('shares PDF controls and keeps highlight available in side-card mode without a popup', async () => {
+    render(<Harness target={{ id: 'reader-mode', nonce: 1 }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '侧卡精读' }));
+    const preview = screen.getByRole('switch', { name: 'PDF 片段悬停' });
+    expect(preview.closest('details')).toBeNull();
+    expect(preview.getAttribute('aria-checked')).toBe('false');
+    const highlight = screen.getByRole('switch', { name: '区域高亮' });
+    expect(highlight.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(highlight);
+    expect(highlight.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: '译文逐句显示' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(preview);
+    expect(screen.getByRole('switch', { name: '译文逐句显示' }).hasAttribute('disabled')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '专注阅读' }));
+    expect(screen.getByRole('switch', { name: '区域高亮' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps a custom plan unless deletion is explicitly confirmed', async () => {
+    render(<Harness target={{ id: 'reader-mode', nonce: 1 }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '新建方案' }));
+    fireEvent.change(screen.getByLabelText('新方案名称'), { target: { value: '双语精读' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建并使用' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除当前方案' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除阅读方案' });
+    expect(within(dialog).getByText('双语精读')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.getByRole('button', { name: '双语精读' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '删除当前方案' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '双语精读' })).toBeNull());
+    expect(screen.getByRole('button', { name: '侧卡精读' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('keeps reader-only preview sizes and reflow display out of settings', async () => {
     render(<Harness target={{ id: 'reader-preview', nonce: 1 }} />);
     await screen.findByRole('switch', { name: 'PDF 片段悬停' });
@@ -144,9 +177,8 @@ describe('settings information architecture and navigation', () => {
     expect(openMineruClientGuide).toHaveBeenCalledOnce();
   });
   it('focuses service, client import, and shared auto-parse search targets', async () => {
-    const view = render(<Harness target={{ id: 'parser-service', nonce: 1 }} />);
-    const endpoint = await screen.findByRole('textbox', { name: 'MinerU URL' });
-    await waitFor(() => expect(document.activeElement).toBe(endpoint));
+    const view = render(<Harness target={{ id: 'parser-mineru-official', nonce: 1 }} />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('MinerU API Token')));
     view.rerender(<Harness target={{ id: 'parser-zip', nonce: 3 }} />);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '查看客户端导入图文教程' })));
     fireEvent.change(screen.getByRole('textbox', { name: '搜索设置' }), { target: { value: '导入 PDF 后自动解析' } });
@@ -198,7 +230,8 @@ describe('settings information architecture and navigation', () => {
     expect(screen.getByRole('heading', { name: '基础检索' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '可选服务' })).toBeTruthy();
     const retrievalPage = screen.getByRole('heading', { name: '基础检索' }).closest('[role=tabpanel]');
-    expect(retrievalPage?.querySelectorAll('.settings-service')).toHaveLength(3);
+    const sections = Array.from(retrievalPage!.querySelectorAll('.settings-service'), item => item.getAttribute('aria-label'));
+    expect(sections).toEqual(['Tavily', '刊会评级', 'Sciverse', '深度研究 · Research']);
   });
   it('selects incomplete providers, shows their models, and requires an explicit protocol before syncing or saving', async () => {
     vi.mocked(loadPublicModelCatalog).mockResolvedValue({ ...catalog, models: [{ id: 'remote-chat', providerId: 'remote-demo', providerName: 'Remote Demo' }] });
@@ -297,12 +330,14 @@ describe('settings information architecture and navigation', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: '界面缩放' })).toBe(document.activeElement));
     expect(await screen.findByText(/模型配置加载失败/)).toBeTruthy();
   });
-  it('retains shared preview content when PDF preview is off but reflow preview is on', async () => {
+  it('keeps PDF preview content disabled independently of reflow', async () => {
     render(<Harness target={{ id: 'reader-preview', nonce: 1 }} />);
     const pdf = await screen.findByRole('switch', { name: 'PDF 片段悬停' });
-    fireEvent.click(pdf);
-    const original = screen.getByRole('checkbox', { name: '解析后原文' });
-    expect(original.hasAttribute('disabled')).toBe(false);
+    if (pdf.getAttribute('aria-checked') === 'true') fireEvent.click(pdf);
+    const reflow = screen.getByRole('switch', { name: '重排悬停预览' });
+    if (reflow.getAttribute('aria-checked') !== 'true') fireEvent.click(reflow);
+    const original = screen.getByRole('switch', { name: '解析后原文' });
+    expect(original.hasAttribute('disabled')).toBe(true);
     fireEvent.click(screen.getByRole('switch', { name: '重排悬停预览' }));
     expect(original.hasAttribute('disabled')).toBe(true);
     expect(original.getAttribute('aria-checked')).toBe('true');
@@ -310,16 +345,16 @@ describe('settings information architecture and navigation', () => {
   it('finds and changes the entry PDF preference without changing other reader settings', async () => {
     render(<Harness />);
     fireEvent.change(screen.getByRole('textbox', { name: '搜索设置' }), { target: { value: '默认打开PDF' } });
-    fireEvent.click(screen.getByRole('button', { name: /有 PDF 时直接打开 PDF 设置/ }));
-    const toggle = await screen.findByRole('switch', { name: '有 PDF 时直接打开 PDF' });
+    fireEvent.click(screen.getByRole('button', { name: /打开条目时直接阅读 设置/ }));
+    const toggle = await screen.findByRole('switch', { name: '打开条目时直接阅读' });
     await waitFor(() => expect(document.activeElement).toBe(toggle));
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole('switch', { name: 'PDF 片段悬停' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: '侧卡精读' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '翻译' }));
     fireEvent.click(screen.getByRole('button', { name: '阅读与批注' }));
-    expect(screen.getByRole('switch', { name: '有 PDF 时直接打开 PDF' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: '打开条目时直接阅读' }).getAttribute('aria-checked')).toBe('false');
   });
   it('never saves a model on cancel, and keeps failed edits open for retry', async () => {
     render(<Harness target={{ id: 'models-connections', nonce: 1 }} />);
@@ -417,7 +452,8 @@ it('saves global, category and explicit model choices without modifying the tran
   mocks.getLlmSettings.mockResolvedValueOnce({ ...llm, profiles: [...llm.profiles, { ...llm.profiles[0], id: 'fast', name: '轻量连接' }] });
   render(<Harness target={{ id: 'models-task-title', nonce: 1 }} />);
   const title = await screen.findByRole('combobox', { name: '论文标题核对' });
-  await waitFor(() => expect(title.closest('details')?.open).toBe(true));
+  expect(title.closest('details')).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(title));
   const change = async (name: string, option: string) => {
     fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });
     fireEvent.click(await screen.findByRole('option', { name: option }));
@@ -440,5 +476,5 @@ it('shows the resolved automatic processing path, including a document override'
     auto_translate_pdf: true, segment_types: ['paragraph'] } });
   render(<Harness target={{ id: 'parser-auto', nonce: 1 }} />);
   fireEvent.click(await screen.findByRole('switch', { name: '导入 PDF 后自动解析' }));
-  await screen.findByText('导入 PDF → 自建 MinerU → 测试连接 翻译');
+  await screen.findByText('导入 PDF → NeuInk 账号解析 → 测试连接 翻译');
 });

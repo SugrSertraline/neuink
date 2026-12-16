@@ -24,6 +24,31 @@ it('rejects a title that is absent from the parsed page', () => {
     .toThrow('无法在解析文字中核实');
 });
 
+it('checks underscores against the printed heading without a model, even for a typed filename', async () => {
+  const paper = { ...inspection, entry_title: 'A_Reliable__Paper＿Title', pdf_file_name: 'A Reliable Paper Title.PDF' };
+  const before = vi.mocked(getLlmSettings).mock.calls.length;
+  expect(await reviewTitleConsistency(paper)).toMatchObject({ status: 'mismatch', suggestedTitle: 'A Reliable Paper Title',
+    entryMismatch: true, pdfMismatch: false, reason: expect.stringContaining('下划线') });
+  expect(await reviewTitleConsistency({ ...paper, evidence: ['A Reliable', 'Paper Title', 'An Author'] }))
+    .toMatchObject({ status: 'mismatch', suggestedTitle: 'A Reliable Paper Title', entryMismatch: true });
+  expect(await reviewTitleConsistency({ ...paper, confirmed: true })).toBeNull();
+  expect(vi.mocked(getLlmSettings).mock.calls.length).toBe(before);
+});
+
+it('uses the printed separator when a model echoes the filename or removes a real underscore', () => {
+  expect(parseTitleReview({ status: 'match', paper_title: 'A_Reliable_Paper_Title' }, {
+    ...inspection, entry_title: 'A Reliable Paper Title', pdf_file_name: 'A_Reliable_Paper_Title.pdf'
+  })).toMatchObject({ entryMismatch: false, pdfMismatch: true, suggestedPdfFileName: 'A Reliable Paper Title.pdf' });
+  const technical = { ...inspection, entry_title: 'Model_v2 in NLP', pdf_file_name: 'Model_v2 in NLP.pdf', evidence: ['Model_v2 in NLP'] };
+  expect(parseTitleReview({ status: 'match', paper_title: 'Model v2 in NLP' }, technical)).toBeNull();
+  expect(parseTitleReview({ status: 'match', paper_title: 'Model v2 in NLP' }, {
+    ...technical, evidence: ['Model_v2', 'in NLP']
+  })).toBeNull();
+  expect(parseTitleReview({ status: 'match', paper_title: 'Model v2 in NLP' }, {
+    ...technical, evidence: ['Journal Name. Model_v2 in NLP. An Author.']
+  })).toMatchObject({ status: 'uncertain' });
+});
+
 it('keeps uncertain title checks visible but hides a definite match', () => {
   expect(parseTitleReview({ status: 'uncertain', paper_title: '', reason: '首页没有清晰标题。' }, inspection))
     .toEqual({ status: 'uncertain', reason: '首页没有清晰标题。' });

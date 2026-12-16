@@ -5,7 +5,7 @@ import { translationServices } from '../translationServices';
 import { tierId, type ModelTier, type ModelRouting } from '@/shared/lib/modelRouting';
 import type { TranslationServiceProvider } from '@/shared/ipc/selectionTranslationApi';
 import { useSettingsAutosave } from '../useSettingsAutosave';
-import { SettingsDisclosure, SettingsGroup, SettingSelect, SettingSwitch } from './SettingsPrimitives';
+import { SettingsServiceSection, SettingsGroup, SettingSelect, SettingSwitch } from './SettingsPrimitives';
 
 const kinds: { id: TranslationKind; label: string; description: string }[] = [
   { id: 'word', label: '单词释义来源', description: '单个英文词；开启本地词库优先时，仅未收录的词使用此来源。' },
@@ -81,7 +81,7 @@ export function TranslationSourcesSettings({ active, profiles, defaultProfileId,
     </SettingsGroup>
     {children?.(effective('selection'), effective('document'), Boolean(saved))}
     <div className="settings-connections">
-    <SettingsDisclosure id="translation-sources" title="按场景指定翻译来源"
+    <SettingsServiceSection id="translation-sources" title="按场景指定翻译来源"
       status={!saved ? '尚未就绪' : overrides.length ? overrides.length + ' 项单独指定' : '全部跟随默认'}>
     {saved && <fieldset className="min-w-0" disabled={save.recovery.blocked}>
       <SettingSwitch label="单词优先使用本地词库" checked={draft.local_dictionary_first}
@@ -104,7 +104,7 @@ export function TranslationSourcesSettings({ active, profiles, defaultProfileId,
       {unavailable && <p role="alert" className="text-xs text-warning">模型连接尚未加载，可配置专用翻译服务；模型来源请在连接恢复后核对。</p>}
       <p className="mt-2 text-xs text-muted-foreground">更改后用于新发起的翻译；已有译文不会自动重译，暂停任务继续使用原翻译来源。悬停预览与双语显示读取已保存译文。</p>
     </fieldset>}
-    </SettingsDisclosure>
+    </SettingsServiceSection>
     </div>
   </>;
 }

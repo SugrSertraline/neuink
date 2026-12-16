@@ -37,10 +37,14 @@ export function useMarkdownNoteSession({ editorScopeKey, editor, editorRef, entr
   const originalTitle = useRef(fallbackTitle);
   const suppressTitleBlur = useRef(false);
   const owner = useRef('note-view-' + crypto.randomUUID()).current;
-  const recoveryPayload = session.recoverySnapshot();
-  const recovery = useEditRecovery({ root: workspaceRoot, dirty: state.dirty, ready: !state.loading && !state.loadFailed,
-    draft: recoveryPayload ? { key: recoveryDraftKey('note', entryId, noteId), kind: 'note', label: state.title,
-      ownerId: entryId, targetId: noteId, scopeKey: editorScopeKey ?? `note:${entryId}:${noteId}`, payload: recoveryPayload } : null,
+  // Recovery broadcasts rerender all views. Only a new note state should schedule
+  // a checkpoint, otherwise two scopes can continually overwrite each other's draft.
+  const draft = useMemo(() => {
+    const payload = session.recoverySnapshot();
+    return payload ? { key: recoveryDraftKey('note', entryId, noteId), kind: 'note' as const, label: state.title,
+      ownerId: entryId, targetId: noteId, scopeKey: editorScopeKey ?? `note:${entryId}:${noteId}`, payload } : null;
+  }, [session, state, entryId, noteId, editorScopeKey]);
+  const recovery = useEditRecovery({ root: workspaceRoot, dirty: state.dirty, ready: !state.loading && !state.loadFailed, draft,
     restore: draft => session.restoreRecovery(draft.payload) });
   const recoveryRef = useRef(recovery); recoveryRef.current = recovery;
 
@@ -67,7 +71,7 @@ export function useMarkdownNoteSession({ editorScopeKey, editor, editorRef, entr
     if (!options.quiet) {
       const current = session.getSnapshot();
       if (success) notify({ tone: 'success', title: '笔记已保存', description: current.title });
-      else if (current.error) notify({ tone: 'danger', title: '保存失败', description: current.error });
+      else if (current.error) notify({ tone: 'danger', title: current.conflict || current.conflictReadFailed ? '版本冲突' : '保存失败', description: current.error });
     }
     return success;
   };
@@ -122,6 +126,7 @@ export function useMarkdownNoteSession({ editorScopeKey, editor, editorRef, entr
     cancelTitleEdit: () => { suppressTitleBlur.current = true; session.setTitle(originalTitle.current); setTitleEditing(false); },
     changeVersion: state.version,
     conflict: state.conflict,
+    conflictReadFailed: state.conflictReadFailed,
     dirty: state.dirty,
     draftTitle: state.title,
     error: state.error,

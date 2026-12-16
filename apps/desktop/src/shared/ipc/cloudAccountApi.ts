@@ -66,7 +66,6 @@ export type AccountRequest =
 export function cloudAccount<T>(request: AccountRequest): Promise<T> {
   const titles: Partial<Record<AccountRequest['action'], string>> = {
     connect: '连接同步服务器',
-    sync_cloud_contents: '读取云端内容',
     storage_cleanup: '清理云端旧版本', sync_rebaseline: '重新核对同步资料',
     sync_resolve: '处理同步冲突', sync_merge_note: '合并同步笔记',
     sync_resolve_deletion_group: '处理同步删除冲突', recovery_retry: '恢复资料库写入',

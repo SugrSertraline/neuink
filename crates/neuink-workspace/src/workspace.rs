@@ -1160,12 +1160,15 @@ impl Workspace {
             &[".md"],
             &["_layout.pdf", "_span.pdf"],
         )?;
-        promote_first_matching_file(
-            output_dir,
-            &output_dir.join("paper_middle.json"),
-            &["_middle.json"],
-            &[],
-        )?;
+        // Official MinerU ZIPs use layout.json. Keep the reader's canonical name
+        // and prefer local *_middle.json when both are in the same archive.
+        let middle = output_dir.join("paper_middle.json");
+        promote_first_matching_file(output_dir, &middle, &["_middle.json"], &[])?;
+        if !middle.exists() {
+            if let Some(layout) = find_first_matching_file(output_dir, |name| name == "layout.json")? {
+                atomic_write(middle, &fs::read(layout)?)?;
+            }
+        }
         promote_first_matching_file(
             output_dir,
             &output_dir.join("paper_model.json"),
@@ -1651,7 +1654,10 @@ fn promote_first_matching_file(
     include_suffixes: &[&str],
     exclude_suffixes: &[&str],
 ) -> Result<(), WorkspaceError> {
-    let Some(source) = find_first_matching_file(root, include_suffixes, exclude_suffixes)? else {
+    let Some(source) = find_first_matching_file(root, |name| {
+        include_suffixes.iter().any(|suffix| name.ends_with(suffix))
+            && !exclude_suffixes.iter().any(|suffix| name.ends_with(suffix))
+    })? else {
         return Ok(());
     };
 
@@ -1669,8 +1675,7 @@ fn promote_first_matching_file(
 
 fn find_first_matching_file(
     root: &std::path::Path,
-    include_suffixes: &[&str],
-    exclude_suffixes: &[&str],
+    matches: impl Fn(&str) -> bool,
 ) -> Result<Option<PathBuf>, WorkspaceError> {
     let mut stack = vec![root.to_path_buf()];
 
@@ -1685,16 +1690,7 @@ fn find_first_matching_file(
             let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if exclude_suffixes
-                .iter()
-                .any(|suffix| file_name.ends_with(suffix))
-            {
-                continue;
-            }
-            if include_suffixes
-                .iter()
-                .any(|suffix| file_name.ends_with(suffix))
-            {
+            if matches(file_name) {
                 return Ok(Some(path));
             }
         }

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { ToastProvider } from '@/shared/components/ToastProvider';
 import { UnsavedWindowDialog, type UnsavedEditor } from '@/app/UnsavedWindowDialog';
 import { useRecoveryCenter } from '@/app/useRecoveryCenter';
-import { SegmentNoteEditor } from '@/modules/reader/components/pdf-reader/SegmentNoteEditor';
+import { SegmentNoteWorkspace } from '@/modules/reader/components/pdf-reader/SegmentNoteWorkspace';
 import { recoveryDraftKey } from '@/shared/lib/editRecovery';
 import type { EditRecoveryDraft } from '@/shared/ipc/editRecoveryApi';
 import type { SourceSegment } from '@/shared/types/domain';
@@ -54,8 +54,8 @@ function DemoNoteEditor() {
     recovery: () => ({ root: 'recovery-showcase', key: recoveryDraftKey('segment-note', 'example', 's1') }),
     save: async () => { setSaved(live.current.text); return true; }, discard: () => setText(live.current.saved)
   }), []);
-  return <SegmentNoteEditor annotationCount={0} busy={false} dirty={text !== saved} noteText={text} segment={segment} sourceEntryId="example" workspaceRoot="recovery-showcase"
-    showCloseButton={false} showModeSwitch={false} onClose={() => {}} onModeChange={() => {}} onNoteTextChange={setText} onSave={() => { setSaved(text); return true; }} />;
+  return <SegmentNoteWorkspace annotationCount={0} busy={false} dirty={text !== saved} noteText={text} segment={segment} sourceEntryId="example" workspaceRoot="recovery-showcase"
+    onModeChange={() => {}} onNoteTextChange={setText} onSave={() => { setSaved(text); return true; }} />;
 }
 function Preview() {
   const [targets, setTargets] = useState<UnsavedEditor[] | null>(null);

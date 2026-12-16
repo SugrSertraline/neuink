@@ -64,7 +64,7 @@ impl SyncClient {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.retryable.fetch_max(
-            if status == 429 || (status >= 500 && status != 507) {
+            if matches!(status, 408 | 425 | 429) || (status >= 500 && status != 507) {
                 1
             } else {
                 2

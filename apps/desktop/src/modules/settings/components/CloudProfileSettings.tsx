@@ -1,7 +1,7 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Loader2, UserRound } from 'lucide-react';
 import { CloudAvatarEditor } from './CloudAvatarEditor';
-import { CloudStorageCleanup } from './CloudStorageCleanup';
 import { Button } from '@/components/ui/button';
 import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
@@ -16,7 +16,7 @@ const fields = [
 const size = (bytes: number) => `${(bytes / 1073741824).toFixed(2)} GB`;
 
 /** Owns the editable draft; the shared dialog owns editing scroll and keyboard focus. */
-export function CloudProfileSettings({ account }: { account: CloudAccount }) {
+export function CloudProfileSettings({ account, storageRevision }: { account: CloudAccount; storageRevision?: number }) {
   const owner = useId();
   const [editing, setEditing] = useState(false);
   const baseline = useRef<CloudProfile | null>(null);
@@ -27,6 +27,7 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
   const [storageAttempt, setStorageAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const announce = useActionNotice(setMessage);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -62,14 +63,14 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
       .then(value => { if (valid) setStorage(value); })
       .catch(() => { if (valid) { setStorageFailed(true); setStorage(null); } });
     return () => { valid = false; };
-  }, [storageAttempt]);
+  }, [storageAttempt, storageRevision]);
   async function save() {
     if (!profile || busy || recovery.blocked) return false;
     setBusy(true); setMessage(''); setError(false);
     try {
       const result = await cloudAccount<{profile_revision:number}>({ action: 'save_profile', profile });
       baseline.current = { ...profile, profile_revision: result.profile_revision };
-      recovery.discard(); setProfile(baseline.current); setDirty(false); setRemote(null); setEditing(false); setMessage('个人资料已保存。'); return true;
+      recovery.discard(); setProfile(baseline.current); setDirty(false); setRemote(null); setEditing(false); announce('个人资料已保存。'); return true;
     } catch (caught) { setError(true); setMessage(typeof caught === 'string' ? caught : '保存失败，修改仍保留在当前页面。'); return false; }
     finally { setBusy(false); }
   }
@@ -89,7 +90,6 @@ export function CloudProfileSettings({ account }: { account: CloudAccount }) {
     {storage ? <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">云端空间 <span className="ml-2 font-normal tabular-nums text-muted-foreground">{size(storage.used_bytes)} / {size(storage.quota)}</span></p>
-        <CloudStorageCleanup onCleaned={() => setStorageAttempt(n => n + 1)} />
       </div>
       <progress aria-label="云端空间使用量" className="block h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary" max={Math.max(storage.quota, 1)} value={Math.min(storage.used_bytes, Math.max(storage.quota, 1))} />
       <p className="leading-5 text-muted-foreground">可用 {size(storage.available_bytes)} · 附件 {size(storage.file_bytes)} · 正文与历史 {size(storage.metadata_bytes)} · 预留 {size(storage.reserved_bytes)}</p>

@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { resolveColumnOrder, useEntryLibraryColumnOrder } from './useEntryLibraryColumnOrder';
-import { ENTRY_LIBRARY_COLUMNS, fieldColumnId } from './LibraryPaperTable';
+import { libraryColumns } from './LibraryPaperTable';
 import type { EntryLibraryColumnId } from './useEntryLibraryColumnWidths';
 
 type DropHint = { id: EntryLibraryColumnId; after: boolean };
@@ -14,7 +14,7 @@ export function LibraryColumnSettingsDialog({ root, fields, visible, pins, onCol
   root?: string | null; fields: readonly string[]; visible: ReadonlySet<EntryLibraryColumnId>; pins: ReadonlySet<'left' | 'right'>;
   onColumnChange: (column: EntryLibraryColumnId, visible: boolean) => void; onPinChange: (edge: 'left' | 'right', pinned: boolean) => void;
 }) {
-  const columns = [...ENTRY_LIBRARY_COLUMNS.filter(column => column.id !== 'actions'), ...fields.map(name => ({ id: fieldColumnId(name, root), label: name })), ...ENTRY_LIBRARY_COLUMNS.filter(column => column.id === 'actions')];
+  const columns = libraryColumns(fields, root);
   const movable = columns.map(column => column.id).filter(id => id !== 'title' && id !== 'actions');
   const { order, move } = useEntryLibraryColumnOrder(root, movable);
   const ordered = resolveColumnOrder(columns, order);

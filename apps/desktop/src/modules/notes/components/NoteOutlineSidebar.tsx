@@ -31,8 +31,7 @@ export function NoteOutlineSidebar({ editor, scrollRef, disabled = false }: {
   const [showElements, setShowElements] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
-  const [snapshot, setSnapshot] = useState(() => editor && !editor.isDestroyed
-    ? { document: editor.state.doc, items: collectNoteOutline(editor.state.doc) } : null);
+  const [snapshot, setSnapshot] = useState<{ document: Editor['state']['doc']; items: NoteOutlineItem[] } | null>(null);
 
   useEffect(() => {
     setOpen(false);
@@ -44,7 +43,10 @@ export function NoteOutlineSidebar({ editor, scrollRef, disabled = false }: {
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed || !open || disabled) return;
+    if (!editor || editor.isDestroyed || !open || disabled) {
+      setSnapshot(null);
+      return;
+    }
     const refresh = () => setSnapshot({ document: editor.state.doc, items: collectNoteOutline(editor.state.doc) });
     const onTransaction = ({ transaction }: { transaction: { docChanged: boolean } }) => {
       if (transaction.docChanged) { refresh(); setError(''); }
@@ -100,11 +102,11 @@ export function NoteOutlineSidebar({ editor, scrollRef, disabled = false }: {
             toggleRef.current?.focus({ preventScroll: true });
           }
         }}>
-        <div className="flex h-9 shrink-0 items-center gap-2 px-1">
+        <div className="flex h-8 shrink-0 items-center gap-1 px-px">
           <Button ref={toggleRef} aria-label={toggleLabel} title={toggleLabel} aria-controls={panelId} aria-expanded={expanded}
-            className="size-7 shrink-0 p-0" disabled={disabled || !editor || editor.isDestroyed} size="sm" type="button"
+            className="size-6 shrink-0 p-0" disabled={disabled || !editor || editor.isDestroyed} size="icon-xs" type="button"
             variant="ghost" onClick={() => { setOpen(value => !value); setError(''); }}>
-            {expanded ? <PanelLeftClose size={15} aria-hidden="true" /> : <ListTree size={15} aria-hidden="true" />}
+            {expanded ? <PanelLeftClose className="size-3.5" aria-hidden="true" /> : <ListTree className="size-3.5" aria-hidden="true" />}
           </Button>
           {expanded ? <h2 id={titleId} className="truncate text-[13px] font-medium">笔记目录</h2> : null}
         </div>
@@ -123,10 +125,10 @@ export function NoteOutlineSidebar({ editor, scrollRef, disabled = false }: {
             onKeyDown={navigateRows}>
             {items.length ? <ol className="m-0 list-none p-0">
               {items.map(item => <li key={`${item.position}:${item.kind}`}>
-                <Button type="button" size="sm" variant="ghost" data-outline-position={item.position}
+                <Button type="button" size="xs" variant="ghost" data-outline-position={item.position}
                   aria-label={`定位${outlineType(item)}：${item.label}`} title={`${outlineType(item)}：${item.label}`}
-                  className="h-auto min-h-8 w-full justify-start gap-2 py-1 text-left font-normal"
-                  style={{ paddingLeft: 8 + Math.min(item.depth, 8) * 12 }} onClick={() => locate(item)}>
+                  className="h-6 w-full justify-start gap-1.5 px-1 text-left font-normal"
+                  style={{ paddingLeft: 5 + Math.min(item.depth, 8) * 8 }} onClick={() => locate(item)}>
                   <span aria-hidden="true" className="shrink-0 text-[11px] text-muted-foreground">
                     {item.headingLevel ? `H${item.headingLevel}` : ELEMENT_NAMES[item.kind] ?? '元素'}
                   </span>

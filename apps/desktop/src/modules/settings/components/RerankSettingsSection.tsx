@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useEffect, useState } from 'react';
 import {
   getRerankSettings,
@@ -13,6 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
 import { SettingsGroup, SettingRow, SettingSelect } from './SettingsPrimitives';
 
 type SimpleRerankBackend = 'off' | 'local' | 'api';
@@ -38,6 +40,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
   const [draft, setDraft] = useState<RerankSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const announce = useActionNotice(setNotice);
   const [busy, setBusy] = useState(false);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installedModels, setInstalledModels] = useState<InstalledRerankModel[]>([]);
@@ -70,7 +73,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
   }, [active, saved]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || backendFromSettings(draft) !== 'local') return;
     let cancelled = false;
     void loadModels().catch(() => {
       if (!cancelled) {
@@ -81,7 +84,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, draft?.mode, draft?.transport]);
 
   const persist = async (next: RerankSettings) => {
     setDraft(next);
@@ -121,7 +124,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
     try {
       await installRecommendedRerankModel(id);
       await loadModels();
-      setNotice('重排模型已下载并验证，可在上方选择启用。');
+      announce('重排模型已下载并验证，可在上方选择启用。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause) || '未能安装重排模型。');
     } finally {
@@ -136,11 +139,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
   const modelMissing = isLocal && saved !== null && !saved.model_present;
 
   return (
-    <SettingsGroup
-      id="tools-rerank"
-      title="Reranker"
-      description="对初筛候选做交叉编码重排，提升精准度；模型不可用时自动保持原检索排序。"
-    >
+    <SettingsGroup id="tools-rerank">
       {error && <p role="alert" className="mt-2 text-xs leading-5 text-destructive">{error}</p>}
       <SettingSelect
         id="tools-rerank-backend"
@@ -211,16 +210,18 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
                   if (current) void persist(current);
                 }}
               />
-              <Input
+              <ServiceKeyInput
                 aria-label="重排 API 密钥"
+                serviceName="重排服务"
                 className="w-full min-w-0 font-mono text-xs"
                 disabled={busy}
-                type="password"
-                placeholder={saved?.has_api_key ? '已保存（留空保持不变）' : '粘贴 API 密钥'}
+                stored={saved?.has_api_key && current?.api_endpoint === saved.api_endpoint
+                  ? { service: 'rerank', endpoint: saved.api_endpoint ?? '' } : undefined}
+                placeholder="粘贴 API 密钥"
                 value={current?.api_key ?? ''}
-                onChange={(event) => setDraft({ ...current!, api_key: event.target.value })}
-                onBlur={() => {
-                  if (current) void persist(current);
+                onChange={(event) => setDraft({ ...current!, api_key: event.target.value || undefined })}
+                onLeave={() => {
+                  if (current?.api_key?.trim()) void persist(current);
                 }}
               />
             </div>
@@ -270,7 +271,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
       {saved && (
         <p className="mt-1 text-xs leading-5 text-muted-foreground" data-testid="rerank-model-status">
           {backend === 'off'
-            ? '当前未启用 Reranker。'
+            ? '当前未启用结果重排。'
             : isApi
               ? saved.api_endpoint
                 ? `当前使用远程 API：${saved.api_model ?? saved.api_endpoint}`
@@ -286,7 +287,7 @@ export function RerankSettingsSection({ active }: { active: boolean }) {
         </p>
       )}
 
-      {!isApi && recommendedModels.length > 0 && (
+      {isLocal && recommendedModels.length > 0 && (
         <div className="mt-3 overflow-hidden rounded-md border border-border">
           <div className="bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">
             可下载的本地重排模型

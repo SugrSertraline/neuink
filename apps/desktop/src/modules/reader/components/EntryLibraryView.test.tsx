@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as cloudApi from '@/shared/ipc/cloudAccountApi';
 import * as trashApi from '@/shared/ipc/workspaceApi';
 import * as tagApi from '@/shared/ipc/tagReadingApi';
 import * as catalogApi from '@/shared/ipc/noteCatalogApi';
@@ -162,6 +163,50 @@ it('allows header sorting in recent entries and keeps resizing separate from sor
   fireEvent.click(screen.getByRole('option', { name: '最近访问' }));
   expect(rowOrder()).toEqual(['b', 'a']);
   expect(screen.getByRole('columnheader', { name: '标题' }).getAttribute('aria-sort')).toBe('none');
+});
+
+it('opens the server inventory in place and restores the same filtered paper table', async () => {
+  const read = vi.spyOn(cloudApi, 'cloudAccount').mockResolvedValue({
+    items: [{ id: 'entry:other', kind: 'entry', title: '仅云端的论文', fields: {}, resources: [], deleted: false }],
+    attachment_count: 0, attachment_bytes: 0,
+  });
+  renderLibrary({ workspaceRoot: 'workspace' });
+  const table = screen.getByRole('table', { name: '论文列表' });
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索条目' }), { target: { value: '可视' } });
+  expect(read).not.toHaveBeenCalledWith({ action: 'sync_cloud_contents', root: 'workspace' });
+  fireEvent.click(screen.getByRole('radio', { name: '云端' }));
+  await screen.findByText('仅云端的论文');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('table', { name: '论文列表' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '创建条目' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '返回条目库' }));
+  expect(screen.getByRole('table', { name: '论文列表' })).toBe(table);
+  expect(screen.getByRole('textbox', { name: '搜索条目' })).toHaveProperty('value', '可视');
+  expect(read.mock.calls.filter(([request]) => request.action === 'sync_cloud_contents')).toHaveLength(1);
+});
+
+it('prioritizes reading and populated publication fields by default', () => {
+  renderLibrary({ entries: [{ ...entry, fields: { 发表年份: '2025', '期刊／会议名称': 'Example' } }] });
+  const names = screen.getAllByRole('columnheader').map(cell => cell.getAttribute('aria-label'));
+  expect(names.slice(0, 7)).toEqual(['标题', '标签', '解析状态', '阅读进度', '发表年份', '期刊／会议名称', '云端状态']);
+  expect(names).not.toContain('文件');
+  expect(names).not.toContain('阅读时长');
+  expect(names[names.length - 1]).toBe('操作');
+});
+
+it('uses matching outlined commands in the library header while keeping create primary', () => {
+  const { rerenderLibrary } = renderLibrary({ workspaceRoot: 'workspace', onOpenRelations: vi.fn(),
+    librarySourceSync: { root: 'workspace', running: false, current: '', completed: 0, total: 0, imported: 0,
+      unresolved: 0, changedEntryIds: [], changes: [], issues: [], scanVersion: 1, truncated: false,
+      error: null, refresh: vi.fn(), acknowledge: vi.fn() } });
+  for (const name of ['标签管理', '属性管理', '关系图', '检查 Zotero 和 MinerU 来源', '阅读统计', '已隐藏 0']) {
+    const action = screen.getByRole('button', { name });
+    expect(action.getAttribute('data-variant')).toBe('outline');
+    expect(action.getAttribute('data-size')).toBe('default');
+  }
+  expect(screen.getByRole('button', { name: '创建条目' }).getAttribute('data-variant')).toBe('default');
+  rerenderLibrary({ status: 'loading' });
+  expect(screen.getByRole('button', { name: '标签管理' }).hasAttribute('disabled')).toBe(true);
 });
 
 it('opens the independent relations page from the library header without selecting a paper', () => {
@@ -647,8 +692,9 @@ describe('EntryLibraryView pinned columns', () => {
     const table = screen.getByRole('table');
     const headers = within(table).getAllByRole('columnheader');
     const cells = within(table).getAllByRole('cell');
-    expect(headers.map((cell) => cell.dataset.pinned)).toEqual(['left', ...Array(9).fill(undefined), 'right']);
-    expect(cells.map((cell) => cell.dataset.pinned)).toEqual(['left', ...Array(9).fill(undefined), 'right']);
+    expect(headers).toHaveLength(9);
+    expect(headers.map((cell) => cell.dataset.pinned)).toEqual(['left', ...Array(7).fill(undefined), 'right']);
+    expect(cells.map((cell) => cell.dataset.pinned)).toEqual(['left', ...Array(7).fill(undefined), 'right']);
     expect(headers.every(cell => cell.classList.contains('border-r-border/20'))).toBe(true);
     expect(cells.every(cell => cell.classList.contains('border-r-border/20'))).toBe(true);
     expect(headers[0].className).toContain('sticky');
@@ -671,10 +717,12 @@ describe('EntryLibraryView pinned columns', () => {
     expect(table.className).toContain('table-fixed');
     expect(table.className).not.toContain('w-max');
     expect(table.className).not.toContain('min-w-full');
-    expect(table.style.width).toBe('max(100%, 1964px)');
-    expect(table.style.minWidth).toBe('1964px');
+    const cols = Array.from(table.querySelectorAll('col'));
+    expect(cols).toHaveLength(headers.length);
+    const totalWidth = cols.reduce((sum, col) => sum + parseFloat(col.style.width), 0);
+    expect(table.style.width).toBe(`max(100%, ${totalWidth}px)`);
+    expect(table.style.minWidth).toBe(`${totalWidth}px`);
     expect(table.style.maxWidth).toBe('none');
-    expect(table.querySelectorAll('col')).toHaveLength(11);
     expect(table.querySelector('col')?.style.maxWidth).toBe('420px');
     expect(cells[0].className).toContain('overflow-hidden');
   });
@@ -789,6 +837,36 @@ describe('EntryLibraryView pinned columns', () => {
     });
   });
 
+  it('lets the action column scroll in a split pane and restores the pin on widening', () => {
+    renderLibrary();
+    const table = screen.getByRole('table');
+    const shell = table.closest<HTMLElement>('.entry-library-table-shell')!;
+    const resize = (width: number) => {
+      Object.defineProperty(shell, 'clientWidth', { configurable: true, value: width });
+      fireEvent(window, new Event('resize'));
+    };
+    resize(460);
+    expect(within(table).getByRole('columnheader', { name: '标题' }).dataset.pinned).toBe('left');
+    expect(table.querySelectorAll('[data-pinned="right"]')).toHaveLength(0);
+    expect(shell.style.getPropertyValue('--library-scroll-right')).toBe('0px');
+    resize(900);
+    expect(within(table).getByRole('columnheader', { name: '操作' }).dataset.pinned).toBe('right');
+    expect(shell.style.getPropertyValue('--library-scroll-right')).toBe('160px');
+  });
+
+  it('honors hiding source and cloud on the first column edit after reopening', () => {
+    const view = renderLibrary();
+    fireEvent.click(screen.getByRole('button', { name: '表头' }));
+    for (const name of ['显示云端状态列', '显示来源列']) {
+      fireEvent.click(screen.getByRole('checkbox', { name }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    view.unmount();
+    renderLibrary();
+    expect(screen.queryByRole('columnheader', { name: '云端状态' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: '来源' })).toBeNull();
+  });
+
   it('checks saved widths when hiding tag navigation', () => {
     window.localStorage.setItem('neuink.entryLibraryLayout', 'tag-folders');
     window.localStorage.setItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify({ title: 900 }));
@@ -832,10 +910,9 @@ describe('EntryLibraryView pinned columns', () => {
     const dialog = screen.getByRole('dialog', { name: '表头设置' });
     expect(within(dialog).queryByRole('button', { name: '上移标题列' })).toBeNull();
     expect(within(dialog).queryByRole('button', { name: '下移操作列' })).toBeNull();
-    // Source is first in the complete list, so move it past all columns before 标签.
-    for (let i = 0; i < 5; i++) fireEvent.click(within(dialog).getByRole('button', { name: '下移来源列' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '来源列移到最前' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '完成' }));
-    expect(within(table).getAllByRole('columnheader').map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '标签', '来源', '操作']);
+    expect(within(table).getAllByRole('columnheader').map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '来源', '标签', '操作']);
     expect(within(table).getAllByRole('columnheader')[0].dataset.pinned).toBe('left');
   });
 
@@ -852,10 +929,10 @@ describe('EntryLibraryView pinned columns', () => {
     const body = dialog.querySelector<HTMLElement>('[data-slot="dialog-body"]')!;
     vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 500, top: 50, bottom: 500, height: 450 } as DOMRect);
     fireEvent.pointerDown(within(dialog).getByRole('button', { name: '拖动标签列' }), { button: 0, pointerId: 7, clientX: 30, clientY: 220 });
-    fireEvent.pointerMove(window, { pointerId: 7, clientX: 30, clientY: 105 });
-    fireEvent.pointerUp(window, { pointerId: 7, clientX: 30, clientY: 105 });
+    fireEvent.pointerMove(window, { pointerId: 7, clientX: 30, clientY: 135 });
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 30, clientY: 135 });
     fireEvent.click(within(dialog).getByRole('button', { name: '完成' }));
-    expect(within(table).getAllByRole('columnheader').map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '标签', '来源', '操作']);
+    expect(within(table).getAllByRole('columnheader').map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '来源', '标签', '操作']);
     expect(table.querySelector('[draggable="true"]')).toBeNull();
   });
   it.each(['pointercancel', 'Escape', 'blur'])('cancels pointer reordering on %s', reason => {
@@ -868,12 +945,12 @@ describe('EntryLibraryView pinned columns', () => {
     vi.spyOn(body, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 500, top: 50, bottom: 500, height: 450 } as DOMRect);
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 500, top: 100, bottom: 140, height: 40 } as DOMRect);
     fireEvent.pointerDown(within(dialog).getByRole('button', { name: '拖动标签列' }), { button: 0, pointerId: 7, clientX: 30, clientY: 220 });
-    fireEvent.pointerMove(window, { pointerId: 7, clientX: 30, clientY: 105 });
+    fireEvent.pointerMove(window, { pointerId: 7, clientX: 30, clientY: 135 });
     if (reason === 'pointercancel') fireEvent.pointerCancel(window, { pointerId: 7 });
     else if (reason === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
     else fireEvent.blur(window);
-    fireEvent.pointerUp(window, { pointerId: 7, clientX: 30, clientY: 105 });
-    expect(within(table).getAllByRole('columnheader', { hidden: true }).map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '来源', '标签', '操作']);
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 30, clientY: 135 });
+    expect(within(table).getAllByRole('columnheader', { hidden: true }).map(cell => cell.getAttribute('aria-label'))).toEqual(['标题', '标签', '来源', '操作']);
   });
 
   it('moves a column to the first and last movable position', () => {
@@ -939,7 +1016,7 @@ describe('EntryLibraryView pinned columns', () => {
   ])('keeps the $status message spanning all visible columns without pinning it', ({ status, text }) => {
     renderLibrary({ entries: [], status });
     const message = screen.getByText(text);
-    expect(message.getAttribute('colspan')).toBe('11');
+    expect(message.getAttribute('colspan')).toBe(String(screen.getAllByRole('columnheader').length));
     expect(message.dataset.pinned).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@ import { modelTaskOutputTokens } from '@/modules/assistant/sdk/contextBudget';
 import { readIdeationDraft, type IdeationDraftSummary, type PaperCard } from '@/shared/ipc/ideationApi';
 import { ResearchPlanError } from './researchPlan';
 import { waitForAbort } from './generateCards';
-import { confirmedMethod, isMethod, sectionForKind, type WorksheetSection } from './researchWorksheet';
+import { isMethod, sectionForKind, type WorksheetSection } from './researchWorksheet';
 export type MethodRecommendation = { cardId: string; relation: 'complement' | 'alternative'; reason: string; combination: string; caution: string };
 export type MethodAdvice = { recommendations: MethodRecommendation[]; gap: string; plan: string };
 const eligible = (card: PaperCard, section: WorksheetSection = 'method') => card.origin !== 'ai_draft' && !card.id.startsWith('local-idea-') && sectionForKind(card.kind) === section;

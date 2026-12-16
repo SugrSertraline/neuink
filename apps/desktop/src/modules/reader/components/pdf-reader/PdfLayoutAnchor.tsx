@@ -3,11 +3,59 @@ import type { ReadingPosition } from '../navigation/ReadingNavigation';
 import { capturePdfReadingPosition, restorePdfReadingPosition } from '../navigation/pdfReadingPosition';
 import { capturePdfZoomAnchor, restorePdfZoomAnchor, type PdfZoomAnchor, type PdfZoomScroll } from './pdfViewportLayout';
 
-type Props = { scrollRef: RefObject<HTMLDivElement>; documentKey?: string; pageWidth: number; zoom: number; bookMode: boolean; leftInset?: number; children: ReactNode };
+type Props = { recordLayout?: 'left' | 'right' | 'both'; scrollRef: RefObject<HTMLDivElement>; documentKey?: string; pageWidth: number; zoom: number; bookMode: boolean; leftInset?: number; children: ReactNode };
 type LayoutSnapshot = { zoom: PdfZoomAnchor } | { reading: ReadingPosition } | null;
 
 /** Capture BEFORE React changes page geometry; effect cleanup is already too late. */
 export class PdfLayoutAnchor extends Component<Props, Record<string, never>, LayoutSnapshot> {
+  private before = new Map<string, DOMRect>();
+  private motions: Animation[] = [];
+
+  private captureCards(previous: Props) {
+    const viewport = this.props.scrollRef.current;
+    this.before.clear();
+    if (previous.recordLayout === this.props.recordLayout && previous.documentKey === this.props.documentKey &&
+        previous.pageWidth === this.props.pageWidth) return;
+    if (viewport && previous.documentKey === this.props.documentKey && previous.recordLayout !== this.props.recordLayout &&
+        !this.props.bookMode && !previous.bookMode && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      for (const page of viewport.querySelectorAll<HTMLElement>('[data-record-motion-page]')) {
+        this.before.set(page.id, page.getBoundingClientRect());
+      }
+    }
+    this.motions.forEach(animation => animation.cancel());
+    this.motions = [];
+  }
+
+  private animateCards(viewport: HTMLElement, previous: Props) {
+    if (!this.before.size) return;
+    const closing = !this.props.recordLayout || previous.recordLayout === 'both';
+    const duration = closing ? 100 : 160;
+    const scale = viewport.getBoundingClientRect().width / viewport.offsetWidth || 1;
+    // Animate painted pages without changing the PDF.js raster width on every frame.
+    const pages = Array.from(viewport.querySelectorAll<HTMLElement>('[data-record-motion-page]'),
+      page => ({ page, from: this.before.get(page.id), to: page.getBoundingClientRect() }));
+    this.before.clear();
+    for (const { page, from, to } of pages) {
+      if (!from?.width || !to.width || !page.animate) continue;
+      const pageScale = page.offsetWidth ? to.width / page.offsetWidth : scale;
+      const dx = (from.left - to.left) / pageScale;
+      const dy = (from.top - to.top) / pageScale;
+      this.motions.push(page.animate([
+        { transformOrigin: '0 0', transform: `translate(${dx}px,${dy}px) scale(${from.width / to.width})` },
+        { transformOrigin: '0 0', transform: 'none' },
+      ], { duration, easing: 'cubic-bezier(.22,.75,.32,1)' }));
+    }
+    const stage = viewport.querySelector<HTMLElement>('[data-pdf-document-stage]');
+    const first = this.motions[0];
+    if (!stage || !first) return;
+    stage.dataset.motionUntil = String(performance.now() + duration);
+    stage.dispatchEvent(new Event('record-layout'));
+    first.onfinish = () => {
+      delete stage.dataset.motionUntil;
+      stage.dispatchEvent(new Event('record-layout-end'));
+    };
+  }
+
   private zoomScroll: PdfZoomScroll | null = null;
   private zoomAnchor: PdfZoomAnchor | null = null;
   private releaseAnchor: (() => void) | null = null;
@@ -69,10 +117,11 @@ export class PdfLayoutAnchor extends Component<Props, Record<string, never>, Lay
   }
 
   getSnapshotBeforeUpdate(previous: Props) {
+    this.captureCards(previous);
     if (previous.documentKey !== this.props.documentKey || previous.bookMode !== this.props.bookMode || previous.leftInset !== this.props.leftInset) {
       this.cancelZoomAnchor(); return null;
     }
-    if (previous.zoom !== this.props.zoom) {
+    if (previous.zoom !== this.props.zoom && previous.recordLayout === this.props.recordLayout) {
       const container = this.props.scrollRef.current;
       if (container && this.zoomScroll && (Math.abs(container.scrollLeft - this.zoomScroll.left) > 1 || Math.abs(container.scrollTop - this.zoomScroll.top) > 1)) this.cancelZoomAnchor();
       const zoom = this.zoomAnchor ?? capturePdfZoomAnchor(container, previous.leftInset ?? 0);
@@ -89,10 +138,11 @@ export class PdfLayoutAnchor extends Component<Props, Record<string, never>, Lay
   componentDidUpdate(_previous: Props, _state: Record<string, never>, snapshot: LayoutSnapshot) {
     const container = this.props.scrollRef.current;
     if (this.zoomAnchor && !container?.contains(this.zoomAnchor.paper)) this.cancelZoomAnchor();
-    if (!snapshot || !container) return;
-    if ('zoom' in snapshot) this.restoreZoomAnchor();
-    else restorePdfReadingPosition(container, snapshot.reading);
+    if (!container) return;
+    if (snapshot && 'zoom' in snapshot) this.restoreZoomAnchor();
+    else if (snapshot) restorePdfReadingPosition(container, snapshot.reading);
+    this.animateCards(container, _previous);
   }
-  componentWillUnmount() { this.cancelZoomAnchor(); }
+  componentWillUnmount() { this.motions.forEach(animation => animation.cancel()); this.cancelZoomAnchor(); }
   render() { return this.props.children; }
 }

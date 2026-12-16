@@ -5,7 +5,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SETTINGS_CATALOG, SETTINGS_CATEGORIES, searchSettings, settingsCategory, type SettingDefinition, type SettingsNavigationTarget, type SettingsTab } from '../settingsCatalog';
 
 export const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
-  account: '账户与同步', storage: '存储与恢复', imports: '导入与来源', agents: 'Agent 与权限', index: '检索与索引',
+  account: '账户与同步', storage: '存储与恢复', imports: '导入与来源', agents: 'Agent 与权限', index: '快速配置',
+  'index-text': '文本模型', 'index-visual': '图像模型', 'index-rerank': '结果重排',
   appearance: '外观与界面', reader: '阅读与批注', translation: '翻译', parser: 'PDF 解析', data: '资料与存储',
   models: '模型与助手', 'main-agent': '主助手', subagents: '子助手', 'external-tools': '搜索与研究'
 };
@@ -33,12 +34,6 @@ export function useSettingsNavigation(activeTab: SettingsTab, onChange: (tab: Se
     const frame = requestAnimationFrame(() => {
       element = rootRef.current?.querySelector<HTMLElement>(`[data-setting-id="${pending.id}"]`) ?? null;
       if (!element) return;
-      if (element instanceof HTMLDetailsElement) element.open = true;
-      let parent = element.parentElement;
-      while (parent && parent !== rootRef.current) {
-        if (parent instanceof HTMLDetailsElement) parent.open = true;
-        parent = parent.parentElement;
-      }
       element.dataset.settingHighlight = 'true';
       const viewport = rootRef.current?.querySelector<HTMLElement>('.settings-viewport');
       if (viewport) {
@@ -47,8 +42,8 @@ export function useSettingsNavigation(activeTab: SettingsTab, onChange: (tab: Se
         const clearance = Number.parseFloat(getComputedStyle(element).scrollMarginTop) || 24;
         viewport.scrollTop += (element.getBoundingClientRect().top - rect.top) / (scale || 1) - clearance;
       }
-      const focus = (element instanceof HTMLDetailsElement ? element.querySelector<HTMLElement>('input:not(:disabled)') : null)
-        ?? element.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),select:not(:disabled),summary') ?? element;
+      const focus = (element.matches('.settings-service') ? element.querySelector<HTMLElement>('input:not(:disabled)') : null)
+        ?? element.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),select:not(:disabled)') ?? element;
       focus.focus({ preventScroll: true });
     });
     const timer = window.setTimeout(() => { if (element) delete element.dataset.settingHighlight; }, 3000);

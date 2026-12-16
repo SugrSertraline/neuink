@@ -23,3 +23,20 @@ it('retains idle state across timestamp-only polls but reports new progress', as
   view.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('backs off after three quiet responses and resumes fast polling during a build', async () => {
+  vi.useFakeTimers();
+  read.mockReset().mockResolvedValue({ state: 'idle' });
+  const view = renderHook(() => useSearchIndexBuildStatus({ root: 'library' }));
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await advance(1800);
+  expect(read).toHaveBeenCalledTimes(3);
+  await advance(4900);
+  expect(read).toHaveBeenCalledTimes(3);
+  read.mockResolvedValue({ state: 'running', completed: 1 });
+  await advance(100);
+  await advance(900);
+  expect(read).toHaveBeenCalledTimes(5);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});

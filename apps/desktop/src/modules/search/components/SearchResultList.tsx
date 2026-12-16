@@ -1,7 +1,8 @@
 import { searchSettings, settingsCategory } from '@/modules/settings/settingsCatalog';
-import { AlertTriangle, FileText, StickyNote, TextSearch } from 'lucide-react';
+import { AlertTriangle, FileText, Loader2, StickyNote, TextSearch } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
+import { Kbd } from '@/components/ui/kbd';
 import {
   CommandGroup,
   CommandItem,
@@ -26,6 +27,8 @@ import { SearchResultPreview } from './SearchResultPreview';
 
 type SearchResultListProps = {
   className?: string;
+  busy?: boolean;
+  error?: string | null;
   hoverPreviewEnabled?: boolean;
   results: SearchResults | null;
   root: string | null;
@@ -38,32 +41,40 @@ export function SearchResultList(props: SearchResultListProps) {
   const settings = props.onOpenSetting ? searchSettings(props.settingsQuery ?? '') : [];
   if (!settings.length && !props.results?.total_hit_count) return <SearchDocumentResults {...props} />;
   return <CommandList className={cn('search-result-scrollbar min-h-0 max-h-none overflow-x-hidden overflow-y-scroll overscroll-contain', props.className)}>
+    {!!props.results?.total_hit_count && <SearchDocumentResults {...props} className={undefined} />}
     {settings.length > 0 && <CommandGroup heading="设置" className="p-2">
       {settings.map(item => <CommandItem key={item.id} value={`setting:${item.id}`} onSelect={() => props.onOpenSetting?.(item.id)} className="items-start py-2.5">
         <span className="min-w-0 flex-1"><span className="block text-[13px]">{item.title}</span>
           <span className="mt-1 block text-xs text-muted-foreground">设置 › {settingsCategory(item.tab).title}</span></span>
       </CommandItem>)}
     </CommandGroup>}
-    {(!settings.length || Boolean(props.results?.total_hit_count)) && <SearchDocumentResults {...props} className={undefined} />}
+    {!props.results?.total_hit_count && (props.error || props.busy) && <SearchDocumentResults {...props} className={undefined} />}
   </CommandList>;
 }
 
 function SearchDocumentResults({
   className,
   hoverPreviewEnabled = true,
+  settingsQuery = '', busy, error,
   results,
   root,
   onOpenResult
 }: SearchResultListProps) {
   if (!results) {
+    const short = settingsQuery.trim().length === 1;
+    const title = error ? '搜索失败' : busy ? '正在搜索…' : short ? '再输入一个字符' : '搜索资料库';
+    const hint = error || (busy ? '' : short ? '搜索资料至少需要两个字符。' : '输入标题、标签、笔记或原文中的关键词。');
     return (
-      <Empty className={cn('min-h-40 border-0 px-4 text-xs', className)}>
+      <Empty className={cn('min-h-0 overflow-auto border-0 px-4 text-xs', className)}>
         <EmptyHeader>
           <EmptyMedia variant="icon">
-            <TextSearch aria-hidden="true" />
+            {busy ? <Loader2 className="motion-safe:animate-spin" /> : error ? <AlertTriangle className="text-destructive" /> : <TextSearch />}
           </EmptyMedia>
-          <EmptyTitle>输入关键词开始搜索</EmptyTitle>
-          <EmptyDescription>搜索条目、标签、笔记、原文片段和设置。</EmptyDescription>
+          <EmptyTitle className="text-sm font-medium" role={error ? 'alert' : 'status'}>{title}</EmptyTitle>
+          {hint && <EmptyDescription className="text-xs leading-5 [overflow-wrap:anywhere]">{hint}</EmptyDescription>}
+          {!error && !busy && !short && <div className="mt-2 flex flex-wrap items-center justify-center gap-1 text-xs text-muted-foreground">
+            <Kbd>↑</Kbd><Kbd>↓</Kbd>选择<Kbd className="ml-2">Enter</Kbd>打开
+          </div>}
         </EmptyHeader>
       </Empty>
     );
@@ -73,7 +84,7 @@ function SearchDocumentResults({
 
   if (results.total_hit_count === 0) {
     return (
-      <Empty className={cn('min-h-40 border-0 px-4 py-5 text-xs', className)}>
+      <Empty className={cn('min-h-0 overflow-auto border-0 px-4 py-5 text-xs', className)}>
         <SearchWarnings warnings={warnings} />
         <EmptyHeader>
           <EmptyMedia variant="icon">
@@ -88,12 +99,16 @@ function SearchDocumentResults({
 
   return (
     <div>
-      <div className="space-y-3 p-2">
+      <div className="space-y-2 p-2">
         <SearchWarnings warnings={warnings} />
+        <div className="flex items-center gap-1.5 px-1.5 text-xs text-muted-foreground" role="status">
+          {results.entries.length} 篇文献 · {results.total_hit_count} 处匹配
+          {busy && <Loader2 className="size-3 motion-safe:animate-spin" />}
+        </div>
         {results.entries.map((entry) => (
           <CommandGroup className="space-y-1 p-0" key={entry.entry_id}>
             <div className="flex items-center gap-2 px-1.5 py-1">
-              <span className="min-w-0 flex-1 truncate text-xs font-extrabold">
+              <span className="min-w-0 flex-1 text-[13px] font-semibold leading-5 line-clamp-2 [overflow-wrap:anywhere]" title={entry.entry_title}>
                 {entry.entry_title}
               </span>
               <Badge variant="secondary">{entry.hit_count}</Badge>
@@ -120,12 +135,14 @@ function SearchDocumentResults({
                   <HoverCard
                     key={key}
                   >
-                    <HoverCardTrigger asChild>
+                    {/* The shared trigger opens on real pointer motion. Don't open when a dialog
+                        disappears or results change underneath a stationary cursor. */}
+                    <HoverCardTrigger asChild onPointerEnter={event => event.preventDefault()}>
                       <div className="block">{item}</div>
                     </HoverCardTrigger>
                     <HoverCardContent
                       align="start"
-                      className="w-[30rem]"
+                      className="w-[min(30rem,calc(100vw-2rem))] max-w-[var(--radix-hover-card-content-available-width)]"
                       side="right"
                       sticky="always"
                     >
@@ -162,49 +179,23 @@ function SearchResultItem({
 }) {
   return (
     <CommandItem
-      className="block w-full cursor-pointer rounded-md border border-transparent px-2.5 py-2 text-left text-xs transition-colors data-selected:border-primary/20 data-selected:bg-accent"
-      value={`${entryTitle} ${hit.title} ${hit.snippet} ${hit.source.label} ${index}`}
+      className="block w-full cursor-pointer rounded-md border border-transparent px-2 py-2 text-left text-xs transition-colors data-selected:border-primary/20 data-selected:bg-accent [&>svg]:hidden"
+      value={`hit:${hit.entry_id}:${index}`}
       onSelect={() => onOpenResult(hit)}
     >
       <div className="flex items-center gap-2">
         <span className="grid size-5 shrink-0 place-items-center rounded bg-muted text-muted-foreground">
           <ResultIcon hit={hit} />
         </span>
-        <span className="min-w-0 flex-1 truncate font-bold">
-          {hit.title}
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {hit.title && hit.title !== entryTitle ? hit.title : hit.source.label}
         </span>
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
-          {hit.source.label}
-        </span>
+        {hit.title && hit.title !== entryTitle && hit.title !== hit.source.label &&
+          <span className="max-w-[45%] truncate text-[11px] text-muted-foreground">{hit.source.label}</span>}
       </div>
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
-        <span className="shrink-0 font-semibold text-foreground/70">
-          出处
-        </span>
-        <span className="min-w-0 truncate">
-          {entryTitle} / {hit.source.label}
-        </span>
-      </div>
-      <p className="mt-1.5 line-clamp-3 leading-5 text-muted-foreground">
-        <SnippetText
-          query={query}
-          terms={hit.matched_terms}
-          text={hit.snippet}
-        />
-      </p>
-      <div className="mt-1.5 flex flex-wrap gap-1">
-        {hit.matched_terms.slice(0, 4).map((term) => (
-          <span
-            className={cn(
-              'rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary',
-              term.length > 8 && 'max-w-24 truncate'
-            )}
-            key={term}
-          >
-            {term}
-          </span>
-        ))}
-      </div>
+      {hit.snippet && <p className="mt-1 line-clamp-3 text-xs leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+        <SnippetText query={query} terms={hit.matched_terms} text={hit.snippet} />
+      </p>}
     </CommandItem>
   );
 }
@@ -215,7 +206,7 @@ function SearchWarnings({ warnings }: { warnings: string[] }) {
   }
 
   return (
-    <div className="space-y-1 rounded-md border border-amber-500/25 bg-amber-500/10 px-2.5 py-2 text-left text-[11px] leading-4 text-amber-800 dark:text-amber-200">
+    <div className="space-y-1 rounded-md border border-warning-border bg-warning-surface px-2.5 py-2 text-left text-[11px] leading-4 text-warning">
       {warnings.map((warning) => (
         <div className="flex gap-1.5" key={warning}>
           <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />

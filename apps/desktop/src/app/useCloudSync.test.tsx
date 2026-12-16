@@ -85,3 +85,29 @@ it('dismisses an outstanding sync error only when the same library recovers', ()
   finish(7904, 'library');
   expect(toast.dismiss).toHaveBeenCalledWith('notice');
 });
+
+it('does not repeat a conflict warning for reordered failures or resurface an older failed task', () => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  const toast = { notify: vi.fn(() => 'notice'), dismiss: vi.fn() };
+  let send!: (event: unknown) => void;
+  mocks.listener.mockImplementation(async (_name, listener) => { send = listener; return mocks.stop; });
+  renderHook(() => useCloudSync('current', false), {
+    wrapper: ({ children }: { children: ReactNode }) => <ToastContext.Provider value={toast}>{children}</ToastContext.Provider>,
+  });
+  const finish = (id: number, failures: string[][]) => act(() => send({ payload: { root: 'current', task: {
+    id, running: false, cancelled: false, error: null, progress: { phase: 'finished' },
+    result: { failures, conflicts: failures.length ? 1 : 0 },
+  } } }));
+  const errors = [['a', '快照缺失'], ['b', '附件不可用']];
+  finish(8301, errors);
+  finish(8302, [...errors].reverse());
+  expect(toast.notify).toHaveBeenCalledOnce();
+  act(() => send({ payload: { root: 'current', task: {
+    id: 8303, running: true, cancelled: false, progress: { phase: 'checking' },
+  } } }));
+  finish(8304, []);
+  finish(8303, errors);
+  expect(getLocalBackgroundJobs().find(j => j.id === 'cloud-task:8303')?.status).toBe('failed');
+  expect(toast.notify).toHaveBeenCalledOnce();
+  expect(toast.dismiss).toHaveBeenCalledOnce();
+});

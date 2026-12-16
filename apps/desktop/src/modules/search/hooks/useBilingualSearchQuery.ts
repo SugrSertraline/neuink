@@ -34,48 +34,45 @@ export async function rewriteAcademicSearchQuery(
 export function useBilingualSearchQuery(query: string, enabled: boolean) {
   const [profile, setProfile] = useState<LlmProfile | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
-  const [englishQuery, setEnglishQuery] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [rewrite, setRewrite] = useState<{ query: string; profile: LlmProfile; english: string | null; busy: boolean } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    let changed = false;
     const applySettings = (settings: Awaited<ReturnType<typeof getLlmSettings>>) => {
-      const nextProfile = taskProfile(settings, 'search');
-      const usable = Boolean(nextProfile?.base_url.trim() && nextProfile?.model.trim());
-      if (!cancelled) {
-        setProfile(usable ? nextProfile : null);
-        setAvailable(usable);
-      }
+      if (cancelled) return;
+      const next = taskProfile(settings, 'search');
+      const usable = Boolean(next?.base_url.trim() && next.model.trim());
+      setProfile(usable ? next : null);
+      setAvailable(usable);
     };
-    void getLlmSettings().then((settings) => {
-      applySettings(settings);
-    }).catch(() => {
-      if (!cancelled) setAvailable(false);
-    });
-    const unsubscribe = subscribeLlmSettings(applySettings);
+    const unsubscribe = subscribeLlmSettings(settings => { changed = true; applySettings(settings); });
+    void getLlmSettings().then(settings => {
+      if (!changed) applySettings(settings);
+    }).catch(() => { if (!cancelled && !changed) setAvailable(false); });
     return () => { cancelled = true; unsubscribe(); };
   }, []);
 
+  const term = query.trim();
   useEffect(() => {
-    // Never let a previous rewrite race with a newly typed query.
-    setEnglishQuery(null);
-    if (!enabled || !profile || !containsCjk(query) || query.trim().length < 2) {
-      setBusy(false);
-      return undefined;
-    }
+    setRewrite(null);
+    if (!enabled || !profile || !containsCjk(term) || term.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setBusy(true);
-      void rewriteAcademicSearchQuery(query, profile, controller.signal)
-        .then(setEnglishQuery)
-        .catch(() => setEnglishQuery(null))
-        .finally(() => setBusy(false));
+      setRewrite({ query: term, profile, english: null, busy: true });
+      void rewriteAcademicSearchQuery(term, profile, controller.signal).catch(() => null).then(english => {
+        if (!controller.signal.aborted) setRewrite({ query: term, profile, english, busy: false });
+      });
     }, 450);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [enabled, profile, query]);
+  }, [enabled, profile, term]);
 
-  return { available, busy, englishQuery };
+  const current = enabled && rewrite?.query === term && rewrite.profile === profile ? rewrite : null;
+  return {
+    available, busy: current?.busy ?? false, englishQuery: current?.english ?? null,
+    failed: Boolean(current && !current.busy && !current.english)
+  };
 }

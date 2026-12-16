@@ -15,11 +15,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('sets a default service without overwriting individual scenarios or requiring a model', async () => {
+it.each([
+  ['小牛翻译', 'niutrans'],
+  ['小牛翻译（东北大学）', 'niutrans_neu'],
+])('sets %s as default without overwriting individual scenarios or requiring a model', async (name, provider) => {
   render(<TranslationSourcesSettings {...props} profiles={[]} defaultProfileId={null} unavailable />);
   fireEvent.keyDown(await screen.findByRole('combobox', { name: '默认翻译来源' }), { key: 'ArrowDown' });
-  fireEvent.click(await screen.findByRole('option', { name: '小牛翻译' }));
-  const service = { kind: 'service', provider: 'niutrans' };
+  fireEvent.click(await screen.findByRole('option', { name }));
+  const service = { kind: 'service', provider };
   await waitFor(() => expect(saveTranslationRouting).toHaveBeenCalledWith({
     ...DEFAULT_TRANSLATION_ROUTING, default_source: service,
   }));

@@ -15,26 +15,6 @@ export type PdfJumpRequest = { targetSurfaceKey?: string } & ({
   requestKey: number;
 });
 
-export type SidePaneTarget = {
-  kind: 'markdown-note';
-  entryId: string;
-  noteId: string;
-};
-
-export type SidePaneState = {
-  pinned: boolean;
-  requestKey: number;
-  target: SidePaneTarget | null;
-};
-
-export type SourceClipboardItem = {
-  pageIdx: number;
-  segmentUid: string;
-  sourceEntryId: string;
-  sourceEntryTitle: string;
-  snapshotText: string;
-};
-
 export type SourceBacklink = {
   noteTarget?: import('@/shared/types/domain').NoteTarget;
   anchorId: string;

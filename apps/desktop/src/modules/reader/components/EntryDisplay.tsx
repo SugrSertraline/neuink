@@ -18,23 +18,6 @@ export function AssetSummary({ entry, compact = false }: { entry: LibraryEntry; 
   );
 }
 
-export function FieldBadges({ fields }: { fields: Record<string, string> }) {
-  const pairs = Object.entries(fields);
-  if (pairs.length === 0) {
-    return <Badge variant="outline">无字段</Badge>;
-  }
-  return (
-    <div className="flex flex-wrap gap-1">
-      {pairs.slice(0, 4).map(([key, value]) => (
-        <Badge key={key} variant="outline">
-          {key}: {value}
-        </Badge>
-      ))}
-      {pairs.length > 4 ? <Badge variant="secondary">+{pairs.length - 4}</Badge> : null}
-    </div>
-  );
-}
-
 export function TagBadges({ tags, compact = false }: { tags: string[]; compact?: boolean }) {
   return <EntryTagBadges tags={tags} compact={compact} />;
 }
@@ -42,7 +25,7 @@ export function TagBadges({ tags, compact = false }: { tags: string[]; compact?:
 export function StatusBadge({ status }: { status: LibraryEntryStatus }) {
   if (status === 'Not started') return <Badge variant="outline">未解析</Badge>;
   if (status === 'Parsed') {
-    return <Badge className="bg-success text-white">已解析</Badge>;
+    return <Badge variant="success">已解析</Badge>;
   }
   if (status === 'Failed') {
     return <Badge variant="destructive">失败</Badge>;
@@ -54,7 +37,7 @@ export function StatusBadge({ status }: { status: LibraryEntryStatus }) {
     return <Badge variant="outline">无 PDF</Badge>;
   }
   const label = status === 'Queued' ? '排队中' : status === 'Uploading' ? '上传中' : '解析中';
-  return <Badge className="bg-blue-100 text-blue-700 ring-1 ring-blue-200">{label}</Badge>;
+  return <Badge variant="info">{label}</Badge>;
 }
 
 export function formatDate(value: string) {

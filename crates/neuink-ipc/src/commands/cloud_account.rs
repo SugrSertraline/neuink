@@ -298,13 +298,20 @@ pub async fn cloud_account<R: Runtime>(
                 let entry = workspace.apply_account_parse_result(entry_id, &id, &marker, &zip, &document.segments).map_err(|e| e.to_string())?;
                 return serde_json::to_value(entry).map_err(|_| "无法返回解析状态".into());
             }
-            Some("failed") => (neuink_domain::PdfParseStatus::Failed, "解析失败，请检查任务后重试".into()),
+            Some("failed") => {
+                let message = match state["error_code"].as_str() {
+                    Some("parse_task_missing" | "mineru_task_missing") => "解析任务已过期或不存在，请重新加入队列",
+                    _ => "解析失败，请检查任务后重试",
+                };
+                (neuink_domain::PdfParseStatus::Failed, message.into())
+            }
             Some("canceled") => (neuink_domain::PdfParseStatus::Canceled, "解析已取消".into()),
             Some("uncertain") => (neuink_domain::PdfParseStatus::Parsing, "解析提交状态不明，请联系管理员确认；不会自动重复提交".into()),
             Some("queued") => (neuink_domain::PdfParseStatus::Parsing, format!("等待服务器解析，队列位置 {}", state["queue_position"].as_u64().unwrap_or(0))),
             Some("running" | "submitting") => (neuink_domain::PdfParseStatus::Parsing, "服务器正在解析".into()),
             _ => return Err("服务器返回了无法识别的解析状态".into()),
         };
+        current_sync_root(&app, &root)?;
         let entry = workspace.update_account_parse_state_if_current(entry_id, &id, &marker, neuink_domain::PdfParseStatus::Parsing, status, Some(message)).map_err(|e| e.to_string())?;
         return serde_json::to_value(entry).map_err(|_| "无法返回解析状态".into());
     }

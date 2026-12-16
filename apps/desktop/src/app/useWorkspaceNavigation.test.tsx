@@ -59,6 +59,7 @@ it.each(['tab', 'statistics', 'rail'])('switches library → dashboard → libra
 });
 
 it('restores daily advice when reselecting an already-active dashboard tab after using the assistant', () => {
+  vi.spyOn(performance, 'now').mockReturnValue(1000);
   const ui = render(<Host />);
   const tabs = within(ui.getByLabelText('工作区标签'));
   const rail = within(ui.getByRole('navigation', { name: '主导航' }));

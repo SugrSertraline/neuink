@@ -9,7 +9,8 @@ export type NoteConflict = { localLinks: SourceLink[]; localMarkdown: string; lo
 export type NoteSaveOptions = { expectedRevisionOverride?: string; quiet?: boolean; titleOverride?: string };
 type IO = { load: () => Promise<NoteDocument>; save: (title: string, markdown: string, links: SourceLink[], revision?: string | null) => Promise<NoteDocument> };
 type Peer = { editor: Editor; links: () => SourceLink[]; updateLinks: (links: SourceLink[]) => void };
-type Snapshot = { title: string; dirty: boolean; saving: boolean; loading: boolean; loadFailed: boolean; error: string | null; conflict: NoteConflict | null; version: number };
+type Snapshot = { title: string; dirty: boolean; saving: boolean; loading: boolean; loadFailed: boolean; error: string | null; conflict: NoteConflict | null; conflictReadFailed: boolean; version: number };
+const conflictReadError = '检测到版本冲突，暂时无法读取新版本。当前草稿已保留，可重试读取或另存草稿。';
 const REMOTE = 'neuink-shared-note';
 
 /** One document and one persistence queue per workspace/owner/note. Each mounted
@@ -24,6 +25,7 @@ export class SharedNoteSession {
   private note: NoteDocument | null = null;
   private links: SourceLink[] = [];
   private baseline = '';
+  private serialized: { doc: ProseMirrorNode; links: SourceLink[]; markdown: string } | null = null;
   private muted = false;
   private loadPromise: Promise<void> | null = null;
   private savePromise: Promise<boolean> | null = null;
@@ -38,7 +40,7 @@ export class SharedNoteSession {
     return true;
   };
   constructor(readonly workspace: string | null, title: string) {
-    this.state = { title, dirty: false, saving: false, loading: true, loadFailed: false, error: null, conflict: null, version: 0 };
+    this.state = { title, dirty: false, saving: false, loading: true, loadFailed: false, error: null, conflict: null, conflictReadFailed: false, version: 0 };
   }
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -66,12 +68,26 @@ export class SharedNoteSession {
     });
     const conflict = payload.revision !== this.note.revision ? { remote: this.note, localTitle: payload.title,
       localMarkdown: payload.markdown, localLinks: links } : null;
-    this.publish({ title: payload.title, conflict, error: conflict ? '正式笔记已更新，请比较版本后再保存恢复草稿。' : null });
+    this.publish({ title: payload.title, conflict, conflictReadFailed: false, error: conflict ? '正式笔记已更新，请比较版本后再保存恢复草稿。' : null });
     this.updateDirty();
   }
   private markdown() {
     const peer = [...this.peers].find(p => this.initialized.has(p) && !p.editor.isDestroyed);
-    return peer ? dematerializeMarkdownSourceLinks(getMarkdownWithSourceLinks(peer.editor), this.links) : this.baseline;
+    if (!peer) return this.baseline;
+    // ProseMirror nodes are immutable. Dirty checks, recovery and saving can share
+    // the same snapshot until either content or source metadata changes.
+    const doc = peer.editor.state.doc;
+    if (this.serialized?.doc === doc && this.serialized.links === this.links) return this.serialized.markdown;
+    const markdown = dematerializeMarkdownSourceLinks(getMarkdownWithSourceLinks(peer.editor), this.links);
+    this.serialized = { doc, links: this.links, markdown };
+    return markdown;
+  }
+  private mergeLinks(incoming: SourceLink[]) {
+    if (incoming === this.links || !incoming.length) return;
+    const next = [...new Map([...this.links, ...incoming].map(link => [link.link_id, link])).values()];
+    if (next.length === this.links.length && next.every((link, index) => link === this.links[index])) return;
+    this.links = next;
+    for (const peer of this.peers) peer.updateLinks(next);
   }
   private updateDirty() {
     const markdown = this.markdown();
@@ -88,6 +104,7 @@ export class SharedNoteSession {
         hydrateSourceLinkNodes(peer.editor, this.links, this.workspace);
         this.doc = peer.editor.state.doc;
         this.baseline = dematerializeMarkdownSourceLinks(getMarkdownWithSourceLinks(peer.editor), this.links);
+        this.serialized = { doc: this.doc, links: this.links, markdown: this.baseline };
       }
       peer.updateLinks(this.links);
       // Loading/accepting a snapshot is not an undoable user edit. Reset the
@@ -112,9 +129,8 @@ export class SharedNoteSession {
       }
       this.doc = peer.editor.state.doc;
       this.expectedDocs.set(peer, this.doc);
-      this.links = [...new Map([...this.links, ...peer.links()].map(link => [link.link_id, link])).values()];
+      this.mergeLinks(peer.links());
       for (const target of this.peers) {
-        target.updateLinks(this.links);
         if (target === peer || !this.initialized.has(target)) continue;
         const tr = target.editor.state.tr.setMeta(REMOTE, true).setMeta('addToHistory', false);
         for (const step of transactions.flatMap(item => item.steps)) tr.step(Step.fromJSON(target.editor.schema, step.toJSON()));
@@ -126,6 +142,13 @@ export class SharedNoteSession {
     peer.editor.on('transaction', receive);
     return () => { peer.editor.off('transaction', receive); this.peers.delete(peer); this.initialized.delete(peer); this.expectedDocs.delete(peer); };
   }
+  private showConflict(remote: NoteDocument) {
+    this.publish({
+      error: '笔记已在其他位置修改。当前草稿已保留，请比较两个版本后再选择。',
+      conflictReadFailed: false,
+      conflict: { localLinks: this.links, localMarkdown: this.markdown(), localTitle: this.state.title, remote }
+    });
+  }
   async load(refresh = false) {
     if (this.loadPromise) return this.loadPromise;
     if (this.note && !refresh) return;
@@ -134,13 +157,15 @@ export class SharedNoteSession {
       try {
         const note = await this.io!.load();
         if (this.state.saving) return;
-        if (this.note && (this.state.dirty || this.state.version !== version)) {
-          if (note.revision !== this.note.revision) this.publish({ error: '笔记在其他位置发生了修改，请处理版本冲突。', conflict: { localLinks: this.links, localMarkdown: this.markdown(), localTitle: this.state.title, remote: note } });
+        if (this.note && (this.state.conflictReadFailed || this.state.conflict || this.state.dirty || this.state.version !== version)) {
+          if (this.state.conflictReadFailed || note.revision !== this.note.revision) this.showConflict(note);
           return;
         }
         if (this.note?.revision === note.revision) return;
         this.accept(note);
-      } catch (error) { this.publish({ error: String(error instanceof Error ? error.message : error), loadFailed: !this.note }); }
+      } catch (error) {
+        this.publish({ error: this.state.conflictReadFailed ? conflictReadError : String(error instanceof Error ? error.message : error), loadFailed: !this.note });
+      }
       finally { this.publish({ loading: false }); }
     })();
     this.loadPromise = operation;
@@ -150,20 +175,19 @@ export class SharedNoteSession {
     this.note = note; this.links = note.links; this.doc = null; this.baseline = note.markdown;
     this.initialized.clear(); this.expectedDocs.clear();
     for (const peer of this.peers) this.initialize(peer);
-    this.publish({ title: note.title, dirty: false, loadFailed: false, error: null, conflict: null });
+    this.publish({ title: note.title, dirty: false, loadFailed: false, error: null, conflict: null, conflictReadFailed: false });
   }
   setTitle(title: string) { this.publish({ title }); this.updateDirty(); }
   changed() {
     if (this.muted || this.state.loading || !this.note) return;
-    // Source-link metadata can arrive in onUpdate after the document transaction.
-    this.links = [...new Map([...this.links, ...[...this.peers].flatMap(p => p.links())].map(link => [link.link_id, link])).values()];
-    for (const peer of this.peers) peer.updateLinks(this.links);
+    // A source insertion can supply metadata after the document transaction.
+    this.mergeLinks([...this.peers].flatMap(p => p.links()));
     this.updateDirty();
   }
   async save(options: NoteSaveOptions = {}): Promise<boolean> {
     if (this.savePromise) return this.savePromise;
     if (!this.note || this.state.loading || this.state.loadFailed) return false;
-    if (this.state.conflict && !options.expectedRevisionOverride) return false;
+    if (this.state.conflictReadFailed || (this.state.conflict && !options.expectedRevisionOverride)) return false;
     if (!this.state.dirty && options.quiet && !options.expectedRevisionOverride) return true;
     const title = (options.titleOverride ?? this.state.title).trim() || '未命名笔记';
     const markdown = this.markdown();
@@ -179,13 +203,10 @@ export class SharedNoteSession {
         this.publish({ conflict: null }); this.updateDirty();
         return !this.state.dirty;
       } catch (error) {
-        this.publish({ error: String(error).includes('note changed after it was opened')
-          ? '笔记已在其他位置被修改。当前草稿仍保留，请先通过“文件操作 → 另存为”备份，再重新打开笔记处理冲突。'
-          : error instanceof Error ? error.message : String(error) });
         if (String(error).includes('note changed after it was opened')) {
-          try { const remote = await this.io!.load(); this.publish({ conflict: { localLinks: this.links, localMarkdown: this.markdown(), localTitle: this.state.title, remote } }); }
-          catch { /* Preserve the original save failure and local draft. */ }
-        }
+          try { this.showConflict(await this.io!.load()); }
+          catch { this.publish({ error: conflictReadError, conflict: null, conflictReadFailed: true }); }
+        } else this.publish({ error: error instanceof Error ? error.message : String(error) });
         return false;
       } finally { this.publish({ saving: false }); }
     })();

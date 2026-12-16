@@ -64,11 +64,11 @@ it('requires confirmation before autosaving restored settings', async () => {
   await act(async () => flushEditRecovery('auto-restore')); expect(recoveryState('auto-restore').drafts.size).toBe(0);
 });
 it('does not apply one service draft to other forms in the same settings section', async () => {
-  const original = { ...snapshot(), targetId: 'parser-service', secretRef: null, payload: { value: 'first' } };
+  const original = { ...snapshot(), targetId: 'parser-mineru-official', secretRef: null, payload: { value: 'first' } };
   api.read.mockResolvedValue({ unreadable: 0, drafts: [original] });
   function Forms() {
-    const a = useFormRecovery({ root: 'same-section', id: 'service', targetId: 'parser-service', label: 'first', value: '', dirty: false, restore: () => {} });
-    const b = useFormRecovery({ root: 'same-section', id: 'different', targetId: 'parser-service', label: 'second', value: '', dirty: false, restore: () => {} });
+    const a = useFormRecovery({ root: 'same-section', id: 'service', targetId: 'parser-mineru-official', label: 'first', value: '', dirty: false, restore: () => {} });
+    const b = useFormRecovery({ root: 'same-section', id: 'different', targetId: 'parser-mineru-official', label: 'second', value: '', dirty: false, restore: () => {} });
     return <><span>{a.pending ? 'first pending' : 'first empty'}</span><span>{b.pending ? 'second pending' : 'second empty'}</span></>;
   }
   render(<Forms />); await screen.findByText('first pending');
