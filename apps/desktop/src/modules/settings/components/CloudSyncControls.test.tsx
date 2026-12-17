@@ -166,3 +166,19 @@ it('distinguishes automatic network backoff from a conflict requiring manual int
   expect(await screen.findByText('等待重试')).toBeTruthy();
   expect(screen.queryByText('待处理')).toBeNull();
 });
+
+it('reports live conflicts without offering resolution until the sync ends', async () => {
+  const state = { ...empty(), binding: { library_id: 'library' }, conflict_count: 2,
+    task: { ...empty().task, running: true, progress: { phase: 'checking', scanned: 3, scan_total: 6 } } };
+  call.mockResolvedValue(state);
+  const view = render(<CloudSyncControls active />);
+  await screen.findByText('正在同步，已发现 2 项冲突');
+  expect(screen.getByText(/已检查 3 \/ 6 个条目/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看及处理冲突' })).toBeNull();
+  expect(call.mock.calls.every(([request]) => request.action === 'sync_status')).toBe(true);
+  call.mockResolvedValue({ ...state, task: { ...state.task, running: false } });
+  view.rerender(<CloudSyncControls active={false} />);
+  view.rerender(<CloudSyncControls active />);
+  await screen.findByRole('button', { name: '查看及处理冲突' });
+  expect(screen.queryByText(/等同步结束后/)).toBeNull();
+});

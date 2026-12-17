@@ -14,6 +14,7 @@ pub struct Progress {
     pub published: usize,
     pub received: usize,
     pub applied: usize,
+    pub conflicts: usize,
 }
 #[derive(Default)]
 struct State {
@@ -57,6 +58,9 @@ impl Reporter {
             transfer_totals(s);
         });
     }
+    pub fn conflicts(&self, count: usize) {
+        self.update(|s| s.progress.conflicts = count);
+    }
     pub fn objects(&self, published: usize, received: usize, applied: usize) {
         self.update(|s| {
             s.progress.published = published;
@@ -76,6 +80,11 @@ fn transfer_totals(state: &mut State) {
     state.progress.total_bytes = total;
 }
 impl crate::SyncClient {
+    pub(crate) fn conflict_progress(&self, count: usize) {
+        if let Some(p) = &self.progress {
+            p.conflicts(count);
+        }
+    }
     pub(crate) fn scan_progress(&self, current: usize, total: usize) {
         if let Some(p) = &self.progress { p.scan(current, total); }
     }
@@ -127,10 +136,12 @@ mod tests {
         let reporter = Reporter::new(move |value| capture.lock().unwrap().push(value));
         reporter.phase("uploading");
         reporter.file(true, "a", 100, 100);
+        reporter.conflicts(2);
         reporter.phase("checking");
         reporter.scan(2, 8);
         let snapshots = snapshots.lock().unwrap();
         let last = snapshots.last().unwrap();
+        assert_eq!(last.conflicts, 2);
         assert_eq!((last.confirmed_bytes, last.total_bytes), (0, 0));
         assert_eq!((last.scanned, last.scan_total), (2, 8));
     }

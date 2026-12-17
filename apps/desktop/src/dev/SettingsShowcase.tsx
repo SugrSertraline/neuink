@@ -47,7 +47,18 @@ let devices = [{ id: 'pc', name: '研究室电脑', current: true }, { id: 'lapt
 let paused = false;
 let bound = !params.has('unbound');
 const gib = 1024 ** 3;
-const result = { pending: 0, published: 3, received: 2, applied: 2, conflicts: 0, failures: [] };
+const demoConflict = {
+  base: { title: '检索实验记录' }, local: { title: '检索实验记录' },
+  remote: { object_id: 'note:demo', content: { title: '检索实验记录' }, deleted: false, revision: 18 },
+  notes: [
+    '检索策略待定。\n评估指标\n记录检索耗时。',
+    '保留关键词检索，加入中文摘要。\n评估指标\n记录前 10 条结果的准确率。',
+    '改用混合检索，同时匹配标题和摘要。\n评估指标\n记录召回率和平均耗时。',
+  ]
+    .map(markdown => ({ title: '检索实验记录', markdown })),
+  token: 'preview',
+};
+const result = { pending: 0, published: 3, received: 2, applied: 2, conflicts: params.has('conflict') ? 1 : 0, failures: [] };
 const task = { running: false, cancelled: false, error: null, result };
 async function previewAccount(request: AccountRequest) {
   if (state === 'loading') return new Promise(() => undefined);
@@ -65,7 +76,13 @@ async function previewAccount(request: AccountRequest) {
     case 'revoke': devices = devices.filter(item => item.id !== request.id); return;
     case 'storage': return { quota: 10*gib, used_bytes: 3.5*gib, available_bytes: 6.5*gib, file_bytes: 3*gib, metadata_bytes: gib/2, reserved_bytes: 0 };
     case 'storage_cleanup_preview': return { versions: 0, grace_days: 7, history_days: 30 };
-    case 'sync_status': return { root: workspace.data_root, binding: bound ? { library_id: 'demo' } : null, control: { paused }, task: structuredClone(task), conflict_count: 0 };
+    case 'sync_status': return { root: workspace.data_root, binding: bound ? { library_id: 'demo' } : null, control: { paused }, task: structuredClone(task), conflict_count: result.conflicts };
+    case 'sync_conflicts': return result.conflicts ? ['note:demo'] : [];
+    case 'sync_conflict': case 'sync_conflict_notes': return demoConflict;
+    case 'sync_merge_note': case 'sync_resolve':
+      if (task.running) throw '请等待同步结束';
+      result.conflicts = 0;
+      return;
     case 'sync_pause': paused = request.paused; if (paused && task.running) task.cancelled = true; return;
     case 'sync_cancel': task.cancelled = true; return;
     case 'sync_run':

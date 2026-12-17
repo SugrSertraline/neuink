@@ -111,3 +111,24 @@ it('does not repeat a conflict warning for reordered failures or resurface an ol
   expect(toast.notify).toHaveBeenCalledOnce();
   expect(toast.dismiss).toHaveBeenCalledOnce();
 });
+
+it('keeps the conflict count live and only offers to resolve after completion', () => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  const toast = { notify: vi.fn(() => 'running'), dismiss: vi.fn() };
+  let send!: (event: unknown) => void;
+  mocks.listener.mockImplementation(async (_name, listener) => { send = listener; return mocks.stop; });
+  renderHook(() => useCloudSync('here', false, vi.fn()), {
+    wrapper: ({ children }: { children: ReactNode }) => <ToastContext.Provider value={toast}>{children}</ToastContext.Provider>,
+  });
+  const step = (conflicts: number, running = true) => act(() => send({ payload: { root: 'here', task: {
+    id: 9100, running, cancelled: false, progress: { phase: 'applying', conflicts },
+    result: running ? null : { failures: [], conflicts },
+  } } }));
+  step(1); step(1); step(2);
+  expect(toast.notify).toHaveBeenCalledOnce();
+  expect(toast.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'info', title: '正在同步，已发现 1 项冲突' }));
+  expect(getLocalBackgroundJobs().find(job => job.id === 'cloud-task:9100')?.message).toContain('已发现 2 项冲突');
+  step(2, false);
+  expect(toast.dismiss).toHaveBeenCalledWith('running');
+  expect(toast.notify).toHaveBeenLastCalledWith(expect.objectContaining({ title: '同步已结束，有冲突待处理', action: expect.anything() }));
+});

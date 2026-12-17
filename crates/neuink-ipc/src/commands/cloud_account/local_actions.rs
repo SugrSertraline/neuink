@@ -130,6 +130,11 @@ pub(super) async fn handle<R: Runtime>(
         {
             return Err("当前账号与此资料库绑定不一致，请切回原账号或退出后查看本地内容".into());
         }
+        if matches!(&request, Request::SyncResolve { .. } | Request::SyncMergeNote { .. } | Request::SyncResolveDeletionGroup { .. })
+            && tasks::status(&root)?.running
+        {
+            return Err("正在同步，请等本次同步结束后再处理冲突。".into());
+        }
         let result = match &request {
             Request::SyncDeletionGroup { id, .. } => serde_json::to_value(neuink_sync::workspace_sync::conflicts::group::inspect(&workspace,&binding,id)?),
             Request::SyncResolveDeletionGroup { id, token, keep_local, .. } => {

@@ -25,7 +25,7 @@ export type CloudSyncState = {
   schedule: { blocked: boolean; retry_at: number | null };
   task: {
     id: number;
-    progress: { phase: string; scanned?: number; scan_total?: number; confirmed_bytes: number; total_bytes: number; published: number; received: number; applied: number };
+    progress: { phase: string; conflicts?: number; scanned?: number; scan_total?: number; confirmed_bytes: number; total_bytes: number; published: number; received: number; applied: number };
     running: boolean; cancelled: boolean; error: string | null;
     result: { pending?: number; uploads_blocked?: boolean; published: number; received: number; applied: number; conflicts: number; failures: [string, string][] } | null;
   };
@@ -100,6 +100,7 @@ export function onCloudLibraryChanged(root: string, onChange: () => void, onErro
 }
 
 export type CloudConflict = {
+  merge_blocked?: string | null;
   notes?: [CloudConflictNote | null, CloudConflictNote | null, CloudConflictNote | null];
   base: unknown; local: unknown;
   remote: { object_id: string; content: unknown; deleted: boolean; revision: number };

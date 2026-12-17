@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { displayWorkspacePath } from '@/shared/lib/workspacePath';
+import { cloudSyncProgress } from '@/app/cloudSyncProgress';
+import { Progress } from '@/components/ui/progress';
 import { CloudRebaseline } from './CloudRebaseline';
 import { CloudStorageCleanup } from './CloudStorageCleanup';
 import { CloudSyncConflicts } from './CloudSyncConflicts';
@@ -77,8 +79,10 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
     finally { if (alive.current && owner === generation.current) setBusy(false); }
   }
 
-  const result = state?.task.result;
-  const conflictCount = state?.conflict_count ?? result?.conflicts ?? 0;
+  const running = !!state?.task.running;
+  const result = running ? null : state?.task.result;
+  const conflictCount = state?.conflict_count ?? (running ? state?.task.progress?.conflicts : result?.conflicts) ?? 0;
+  const display = cloudSyncProgress(state?.task.progress);
   const needsRetry = !!(state?.task.error || state?.schedule?.blocked || result?.failures.length || result?.uploads_blocked);
   const status = !state || readError ? '' : !state.binding ? '未开启' : state.task.running ? '正在同步'
     : state.control?.paused ? '已暂停' : conflictCount || state.conflict_error || result?.uploads_blocked || state.schedule?.blocked ? '待处理'
@@ -192,15 +196,26 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
           </DialogBody>
         </DialogContent>
       </Dialog>
-      {state.schedule?.blocked && <p role="status" className="text-xs">自动同步等待处理，请核对账号、配额或错误后重试。</p>}
-      {!!state.schedule?.retry_at && <p role="status" className="text-xs">网络暂不可用，将自动重试。</p>}
+      {!running && state.schedule?.blocked && <p role="status" className="text-xs">自动同步等待处理，请核对账号、配额或错误后重试。</p>}
+      {!running && !!state.schedule?.retry_at && <p role="status" className="text-xs">网络暂不可用，将自动重试。</p>}
       {state.task.cancelled && <p role="status" className="text-xs">本次同步已取消，可以再次同步。</p>}
       {state.task.error && <p role="alert" className="text-xs text-destructive">{state.task.error}</p>}
-      {conflictCount > 0 && <p className="text-xs text-destructive">当前有 {conflictCount} 项同步冲突待处理，本地与云端版本均已保留。</p>}
+      {running && <div className="space-y-1.5 text-xs">
+        <p className="text-muted-foreground">{display.message}</p>
+        {display.progress.total > 0 && <Progress aria-label="当前同步阶段进度" className="h-1.5" value={display.progress.percent} />}
+      </div>}
       {state.conflict_error && <p role="alert" className="text-xs text-destructive">冲突状态读取失败：{state.conflict_error}</p>}
-      {state.binding && <CloudSyncConflicts key={state.root} root={state.root} showTrigger={conflictCount > 0 || !!state.conflict_error} disabled={state.task.running} onResolved={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />}
+      {state.binding && <div className={conflictCount ? 'flex flex-wrap items-center gap-3 rounded-md border border-warning-border bg-warning-surface px-3 py-2.5' : ''}>
+        {conflictCount > 0 && <div role="status" className="min-w-48 flex-1 text-xs leading-5">
+          <p className="font-medium">{running ? `正在同步，已发现 ${conflictCount} 项冲突` : `当前有 ${conflictCount} 项同步冲突待处理`}</p>
+          <p className="text-muted-foreground">{running ? '本地与云端版本均已保留，等同步结束后再处理。' : '本地与云端版本均已保留。逐项对比后再选择要保留的版本。'}</p>
+        </div>}
+        <CloudSyncConflicts key={state.root} root={state.root} showTrigger={!running && (conflictCount > 0 || !!state.conflict_error)}
+          disabled={running || busy || !!readError} running={running}
+          onResolved={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />
+      </div>}
       {result && <div role="status" className="space-y-1 text-xs">
-        {(result.failures.length > 0 || conflictCount > 0 || result.uploads_blocked) && <h4 className="font-medium">同步问题</h4>}
+        {(result.failures.length > 0 || result.uploads_blocked) && <h4 className="font-medium">同步问题</h4>}
         {result.failures.some(([, reason]) => reason.includes('旧版本快照')) && <div className="space-y-1"><p>同步队列引用的旧快照已不可用。反复重试无法补回快照，请先核对云端版本；当前文件会保留，双方修改会作为冲突处理。</p><Button size="sm" variant="outline" onClick={() => setMaintenance(true)}>修复旧快照同步问题</Button></div>}
         {result.failures.some(([, reason]) => reason.includes('依赖尚未就绪')) && <p>依赖未就绪不属于版本冲突。请先确认相关来源条目、解析结果及标签可用，再点击“重试同步”；待同步内容已保留。</p>}
         {!!result.pending && <p>仍有 {result.pending} 项等待后续同步；删除前快照确认后才发布删除。</p>}

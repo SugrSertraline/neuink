@@ -201,11 +201,16 @@ async fn synchronize_validated(
             replica.receive(&change)?;
             result.downloaded += 1;
         }
+        // Report committed conflicts once per page, before downloading attachments.
+        let count = replica.conflict_count()?;
+        if count != result.conflicts {
+            result.conflicts = count;
+            client.conflict_progress(count);
+        }
         if !page.has_more {
             break;
         }
     }
-    result.conflicts = replica.conflicts()?.len();
     Ok(result)
 }
 
