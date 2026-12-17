@@ -111,6 +111,8 @@ describe('ReflowComponentControls', () => {
     expect(screen.queryByRole('group', { name: '图片内容显示' })).toBeNull();
     expect(screen.getByText('图片直接显示原图，图注单独显示。')).toBeTruthy();
     selectType('表格');
+    expect(screen.getByRole('checkbox', { name: '表格显示原图' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('slider', { name: '表格展示大小' }).getAttribute('max')).toBe('100');
     fireEvent.click(screen.getByRole('checkbox', { name: '表格显示解析后内容' }));
     expect(onChange).toHaveBeenCalledWith({ ...preferences, reflowComponents: { ...preferences.reflowComponents, content: { table: { parsed: true } } } });
   });

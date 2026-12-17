@@ -22,7 +22,9 @@ function copyFixture(t) {
 test('committed license bundle preserves every pinned upstream notice and source', () => {
   assert.deepEqual(verifyResources(), expectedManifest());
   assert.match(fs.readFileSync(path.join(DEFAULT_SOURCE, '../.gitattributes'), 'utf8'), /reader-licenses\/\*\* -text/);
-  assert.equal(FILES.length, 15);
+  assert.equal(FILES.length, 16);
+  assert.equal(COMPONENTS.pretext.version, require('../package.json').dependencies['@chenglou/pretext']);
+  assert.match(fs.readFileSync(path.join(DEFAULT_SOURCE, 'pretext/LICENSE'), 'utf8'), /Copyright.*Pretext contributors/);
   assert.equal(COMPONENTS.readability.version, '0.6.0');
   assert.equal(COMPONENTS['pdfjs-dist'].version, require('pdfjs-dist/package.json').version);
   assert.equal(COMPONENTS.subtp.version, '0.2.0');

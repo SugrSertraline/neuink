@@ -56,7 +56,7 @@ describe('reflow content preferences', () => {
   });
   it('migrates legacy original flags by type without conflating images with parsed text', () => {
     expect(resolveReflowContent('paragraph', 'source', { original: false })).toMatchObject({ image: false, parsed: false });
-    expect(resolveReflowContent('table', 'source', { original: true }, { image: false, parsed: true })).toMatchObject({ image: false, parsed: true });
+    expect(resolveReflowContent('table', 'source', { original: true }, { image: false, parsed: true })).toMatchObject({ image: true, parsed: true });
     expect(resolveReflowContent('figure', 'source', { original: false }, { image: false, parsed: true })).toMatchObject({ image: true, parsed: false });
     expect(resolveReflowContent('paragraph', 'source', { image: true })).toMatchObject({ image: true, parsed: true });
   });

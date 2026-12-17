@@ -920,6 +920,27 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
 
 .reflow-reader-pane { container: reflow-reader / inline-size; }
 .reflow-reading-surface { font-size: var(--reflow-preferred-font-size, 16px); }
+.reflow-reading-surface [data-block-drag-enabled] [data-experiment-mark],
+.reflow-reading-surface [data-block-drag-enabled] [data-experiment-bar],
+.reflow-reading-surface [data-block-drag-enabled] img[data-reflow-fit] { cursor: grab; }
+.reflow-reading-surface [data-block-drag-enabled] img[data-reflow-fit]:active { cursor: grabbing; }
+.reflow-reading-surface [data-pin-flow="block"] {
+  padding-left: var(--pin-left);
+  padding-right: var(--pin-right);
+}
+.reflow-reading-surface p:is([data-pin-flow="left"], [data-pin-flow="right"]) { display: flow-root; }
+.reflow-reading-surface p:is([data-pin-flow="left"], [data-pin-flow="right"])::before {
+  content: "";
+  float: right;
+  width: var(--pin-right);
+  height: var(--pin-end);
+  shape-outside: var(--pin-shape, inset(var(--pin-start) 0 0));
+  pointer-events: none;
+}
+.reflow-reading-surface p[data-pin-flow="left"]::before {
+  float: left;
+  width: var(--pin-left);
+}
 .reflow-reading-surface [data-diagram-error] {
   border: 0;
   background: transparent;

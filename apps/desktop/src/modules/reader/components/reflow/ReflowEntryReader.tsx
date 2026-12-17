@@ -1,3 +1,5 @@
+import { ExperimentPanelProvider } from '../experiment/ExperimentPanel';
+import { AnnotationDeleteContext, useAnnotationRemoval } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { Button } from '@/components/ui/button';
 import { reflowPreviewOf } from '@/shared/lib/readerPreferences';
 import { workspaceStorageIdentity } from '@/shared/lib/workspaceStorageIdentity';
@@ -140,10 +142,13 @@ function ReflowEntryReaderBody({
   const readingJump = jumpRequest ?? readingSession?.jump;
   const syncRequestKey = readingJump?.requestKey ?? externalSyncRequestKey;
   const [paperExportOpen, setPaperExportOpen] = useState(false);
-  const { annotations, loadState, segmentNotes, setAnnotations, setSegmentNotes } = usePdfReaderData({
+  const { annotations: savedAnnotations, loadState, segmentNotes, setAnnotations, setSegmentNotes } = usePdfReaderData({
     entry,
     recordReloadKey,
     onReadPdfReader
+  });
+  const { visible: annotations, scheduleDelete, busy: deletingAnnotation } = useAnnotationRemoval({
+    entryId: entry.id, annotations: savedAnnotations, onDeleteAnnotation, setAnnotations,
   });
   const [selectedSegmentUid, setSelectedSegmentUid] = useState<string | null>(null);
   const [flashSegmentUid, setFlashSegmentUid] = useState<string | null>(null);
@@ -677,13 +682,13 @@ function ReflowEntryReaderBody({
           ?? translationBySegmentUid.get(logicalSegmentUid(segment))?.translated_text}
         onOpenAnnotation={id => { if (activate()) setEditingAnnotation(id ?? null); }} />
       {active && editingAnnotation !== undefined && <SegmentAnnotationEditor compact dialogMode
-        annotations={annotations} busy={false} draftScopeKey={editorScopeKey}
+        annotations={annotations} busy={deletingAnnotation} draftScopeKey={editorScopeKey}
         pdfDocument={pdfState.status === 'ready' ? pdfState.document : null}
         selectedAnnotationId={editingAnnotation} showCloseButton={false} showModeSwitch={false}
         segment={segment} segments={segments} sourceEntryId={entry.id} workspaceRoot={workspaceRoot}
         relatedSegmentUids={segments.filter(item => logicalSegmentUid(item) === logicalSegmentUid(segment)).map(item => item.uid)}
         onClose={() => setEditingAnnotation(undefined)}
-        onDelete={id => void onDeleteAnnotation(entry.id, id).then(setAnnotations)}
+        onDelete={scheduleDelete}
         onModeChange={() => setEditingAnnotation(undefined)}
         onSave={annotation => onSaveAnnotation(entry.id, annotation).then(next => {
           setAnnotations(next);
@@ -694,6 +699,7 @@ function ReflowEntryReaderBody({
   });
 
   return (
+    <AnnotationDeleteContext.Provider value={deletingAnnotation ? null : scheduleDelete}>
     <div ref={foldSurfaceRef} data-guide="reflow-reader" className="relative grid size-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-muted/30">
       <ReflowToolbar zoom={controls.zoomControls} search={controls.search}
         navigation={<><ReadingNavigationControls segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} />{controls.pageControls}</>} compact={Boolean(readingSession)} busy={translationBusy} entryTitle={entry.title} segmentCount={segments.length}
@@ -834,6 +840,7 @@ function ReflowEntryReaderBody({
       />
 
     </div>
+    </AnnotationDeleteContext.Provider>
   );
 }
 
@@ -932,5 +939,5 @@ function persistHiddenSegmentUids(entryId: string, segmentUids: Set<string>) {
 
 export function ReflowEntryReader(props: ComponentProps<typeof ReflowEntryReaderBody>) {
   const key = JSON.stringify(['reflow', props.workspaceRoot ? workspaceStorageIdentity(props.workspaceRoot) : null, props.entry.id, props.entry.pdfFileName]);
-  return <ReadingNavigationScope key={key} retentionKey={key}><ReflowEntryReaderBody {...props} /></ReadingNavigationScope>;
+  return <ReadingNavigationScope key={key} retentionKey={key}><ExperimentPanelProvider><ReflowEntryReaderBody {...props} /></ExperimentPanelProvider></ReadingNavigationScope>;
 }

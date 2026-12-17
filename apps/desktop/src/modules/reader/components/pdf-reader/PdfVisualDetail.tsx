@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { ExperimentChart } from '../experiment/ExperimentChart';
 import { Dialog } from '@/components/ui/dialog';
 import { SourceSnapshotImageDetail } from '@/shared/components/SourceSnapshotImageDetail';
 import { resolveSourceSnapshotAssetUrl } from '@/shared/components/sourceSnapshotAssets';
@@ -36,7 +37,7 @@ export function PdfVisualDetail({ segment, pdfDocument, workspaceRoot, entryId, 
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <SourceSnapshotImageDetail title={segment.segment_type === 'table' ? '表格详情' : '图片详情'}
       alt={`第 ${segment.page_idx + 1} 页 · ${segment.segment_type === 'table' ? '表格' : '图片'}`}
-      {...source} figureId={segment.uid}
+      {...source} figureId={segment.uid} supplement={<ExperimentChart segment={segment} compact />}
       onClose={onClose} onCloseAutoFocus={onRestoreFocus} />
   </Dialog>;
 }

@@ -27,6 +27,8 @@ export function resolveReflowContent(key: ReflowComponentKey, mode: 'source' | '
     translationView: key === 'paragraph' && mode === 'sentences' ? 'sentences' : 'paragraph',
     ...migrateContent(key, component),
     ...migrateContent(key, segment),
+    // Table structure and merged cells belong to the original. Text layers are supplemental.
+    ...(key === 'table' ? { image: true } : {}),
   };
 }
 

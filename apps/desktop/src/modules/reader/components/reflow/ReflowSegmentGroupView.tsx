@@ -3,6 +3,12 @@ import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDi
 import { foldDisplayTranslationLanguage, foldTranslationKey } from '../../folding/foldTranslations';
 import { InteractiveListContent, ListItemInteractionProvider } from './InteractiveListContent';
 import { findSourceSegment, listItemAddress, requiresListItemChoice } from '@/shared/lib/listItemSegments';
+import { QuickAnnotationDelete } from '@/modules/annotations/components/QuickAnnotationDelete';
+import { useExperimentPanel } from '../experiment/ExperimentPanel';
+import { experimentMetrics } from '../experiment/experimentData';
+import { ExperimentChart } from '../experiment/ExperimentChart';
+import { VisualTextDialog } from '../pdf-reader/VisualTextDialog';
+import { BlockDragGrip } from '../pdf-reader/BlockDragGrip';
 import { isPdfBlockDragControl, usePdfBlockDrag } from '../pdf-reader/usePdfBlockDrag';
 import { PdfBlockDragPreview } from '../pdf-reader/PdfBlockDragPreview';
 import { PaperTextPreview as SourceSnapshotPreview } from '../navigation/PaperReferences';
@@ -10,9 +16,11 @@ import { BilingualHeading } from '../BilingualHeading';
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { EyeOff, Link2, MessageCircle, StickyNote } from "lucide-react";
+import { ChartNoAxesCombined, TextSelect, EyeOff, Link2, MessageCircle, Pin, StickyNote } from "lucide-react";
 import { useParagraphTools } from './ReflowStudy';
 
+import { Button } from '@/components/ui/button';
+import { useReaderPins } from '../pins/ReaderPinsContext';
 import { Badge } from "@/components/ui/badge";
 import { useFoldReaderContext } from '../../folding/FoldReaderContext';
 import { FoldedParagraph } from '../../folding/FoldedParagraph';
@@ -136,6 +144,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
 }) {
   const componentPreferences = useReflowComponentPreferences();
   const fold = useFoldReaderContext();
+  const pins = useReaderPins();
   const tools = useParagraphTools(segmentGroup, () => onPreviewChange(null));
   const paragraphTranslation = useParagraphTranslation(segmentGroup.body);
   const segmentPreferences = useReflowSegmentPreferences(logicalSegmentUid(segmentGroup.body));
@@ -166,10 +175,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   const hasNote = segmentGroup.segments.some((segment) =>
     notesBySegmentUid.has(segment.uid),
   );
-  const annotationCount = segmentGroup.segments.reduce(
-    (total, segment) => total + (annotationsBySegmentUid.get(segment.uid)?.length ?? 0),
-    0,
-  );
+  const groupAnnotations = segmentGroup.segments.flatMap(segment => annotationsBySegmentUid.get(segment.uid) ?? []);
   const sourceLinkCount = segmentGroup.segments.reduce(
     (total, segment) => total + (sourceLinkCountBySegmentUid.get(segment.uid) ?? 0),
     0,
@@ -177,7 +183,12 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   const isHeading = segmentGroup.body.segment_type === "heading";
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [menuSegment, setMenuSegment] = useState(segmentGroup.body);
-  const blockDrag = usePdfBlockDrag(`${workspaceRoot}:${entryId}:${segmentGroup.body.uid}`, Boolean(onAddAssistantContext));
+  const [showText, setShowText] = useState(false);
+  const openPanel = useExperimentPanel();
+  const metrics = useMemo(() => openPanel && (componentKey === 'table' || componentKey === 'chart') ? experimentMetrics(segmentGroup.body) : [],
+    [openPanel, componentKey, segmentGroup.body]);
+  const canDrag = Boolean(onAddAssistantContext || metrics.length);
+  const blockDrag = usePdfBlockDrag(`${workspaceRoot}:${entryId}:${segmentGroup.body.uid}`, canDrag);
   const targetSegment = (target: EventTarget | null) => {
     const uid = target instanceof Element ? target.closest<HTMLElement>('[data-reflow-list-item]')?.dataset.reflowListItem : undefined;
     return (uid && findSourceSegment(segmentGroup.segments, uid)) || segmentGroup.body;
@@ -261,20 +272,33 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       {...blockDrag.pointerHandlers}
       onPointerDownCapture={event => {
         if (!event.currentTarget.contains(event.target as Node)) return;
+        const chart = (event.target as Element).closest('[data-experiment-trigger], [data-experiment-bar], [data-experiment-mark]');
+        if (!chart && (event.target as Element).closest('[data-experiment-chart]')) return;
         const segment = targetSegment(event.target);
         if (event.button === 0 && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !isPdfBlockDragControl(event.target) && requiresListItemChoice(segment)) {
           event.preventDefault(); event.stopPropagation(); onPreviewChange(null);
           setMenuSegment(segment); setMenuPosition({ x: event.clientX, y: event.clientY });
           return;
         }
+        const target = event.target as Element;
+        const grip = target.closest('[data-block-drag-grip]');
+        const image = target.matches('img[data-reflow-fit]') && isVisualReflowComponent(componentKey);
         if (blockDrag.start(event, { entryId, workspaceRoot, segment,
-          bbox: segment.bbox?.length === 4 ? segment.bbox as [number, number, number, number] : [0, 0, 1000, 1000] })) {
+          bbox: segment.bbox?.length === 4 ? segment.bbox as [number, number, number, number] : [0, 0, 1000, 1000] },
+          grip ? 'grip' : image || (chart && metrics.length) ? 'visual' : 'modifier')) {
           onPreviewChange(null);
           setMenuPosition(null);
         }
       }}
+      onClickCapture={event => {
+        if (!event.currentTarget.contains(event.target as Node) || !blockDrag.consumeClick()) return;
+        // A drop can open the modal before Chromium sends its compatibility click.
+        // Do not swallow a later keyboard activation on return to the reader.
+        if (!event.detail && (event.target as Element).closest('[data-experiment-trigger]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onClick={(event) => {
-        if (blockDrag.consumeClick()) { event.preventDefault(); event.stopPropagation(); return; }
         if ((event.target as Element).closest('button, a, input, textarea, [data-paper-reference]')) return;
         const selection = window.getSelection();
         if (selection?.toString().trim() && selection.anchorNode && event.currentTarget.contains(selection.anchorNode)) return;
@@ -330,7 +354,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           : undefined
       }
     >
-      <PdfBlockDragPreview item={blockDrag.dragItem} preview={blockDrag.preview} showSource={false} />
+      <PdfBlockDragPreview item={blockDrag.dragItem} preview={blockDrag.preview} metrics={metrics} canChat={Boolean(onAddAssistantContext)} showSource={false} />
       <div
         aria-hidden="true"
         className="absolute bottom-0 left-0 top-0 z-[1] w-12 -translate-x-12"
@@ -349,47 +373,75 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
         <EyeOff size={13} aria-hidden="true" />
       </button>
       <div className="min-w-0">
-        <div className="reflow-segment-metadata mb-2 flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 text-xs text-muted-foreground">
-          <Badge variant="outline" className="h-6 shrink-0">
-            {segmentDisplayLabel(segmentGroup.body)}
-          </Badge>
-          <span className="shrink-0 whitespace-nowrap">第 {segmentGroup.body.page_idx + 1} 页</span>
-          {tools.buttons}
-          {componentKey === 'paragraph' && <ReflowSegmentViewControls
-            value={segmentPreferences.override?.translationView ?? 'inherit'} onInteraction={() => onPreviewChange(null)}
-            onChange={view => segmentPreferences.update(view === 'inherit' ? { translationView: undefined }
-              : { translationView: view })} />}
-          {foldActive && segmentGroup.body.segment_type === 'paragraph' && <SegmentFoldControls
-            value={fold?.overrides[segmentGroup.body.uid] ?? 'inherit'} globalLevel={fold?.level ?? 'off'}
-            eligible={foldEligible || foldAvailable} available={foldAvailable}
-            generating={fold?.running && fold.task?.progress?.activeSegmentUids?.includes(segmentGroup.body.uid)}
-            disabled={fold?.running || !fold?.root || fold?.loadState !== 'ready'}
-            onGenerate={() => { fold?.start([segmentGroup.body]); }} onChange={value => fold?.setOverride(segmentGroup.body.uid, value)}
-            onInteraction={() => onPreviewChange(null)} />}
-          <div className="ml-auto flex shrink-0 items-center gap-1.5" data-reflow-metadata-trailing>
-          {hasNote ? (
-            <Badge className="gap-1 bg-primary/10 text-primary hover:bg-primary/10">
-              <StickyNote size={11} />
-              Note
+        <div data-reflow-tools className="mb-2">
+          <div className="reflow-segment-metadata flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 text-xs text-muted-foreground">
+            {canDrag && !requiresListItemChoice(segmentGroup.body) && <BlockDragGrip experiment={Boolean(metrics.length)} />}
+            <Badge variant="outline" className="h-6 shrink-0">
+              {segmentDisplayLabel(segmentGroup.body)}
             </Badge>
-          ) : null}
-          {sourceLinkCount > 0 ? (
-            <Badge className="gap-1 bg-success-surface text-success hover:bg-success-surface">
-              <Link2 size={11} />
-              Reference {sourceLinkCount}
-            </Badge>
-          ) : null}
-          {annotationCount > 0 ? (
-            <Badge className="gap-1 bg-warning-surface text-warning hover:bg-warning-surface">
-              <MessageCircle size={11} />
-              Annotation {annotationCount}
-            </Badge>
-          ) : null}
-          <MineruMetadataBadges segment={segmentGroup.body} />
+            <span className="shrink-0 whitespace-nowrap">第 {segmentGroup.body.page_idx + 1} 页</span>
+            {openPanel && metrics.length > 0 && <Button type="button" variant="ghost" size="xs" data-experiment-trigger=""
+              className="shrink-0 cursor-grab touch-none active:cursor-grabbing" title="向右拖动生成图表，或点击打开数据可视化"
+              onClick={event => {
+                event.stopPropagation();
+                onPreviewChange(null);
+                openPanel({ metrics, page: segmentGroup.body.page_idx + 1, trigger: event.currentTarget });
+              }}>
+              <ChartNoAxesCombined aria-hidden />可视化
+            </Button>}
+            {isVisualReflowComponent(componentKey) && (segmentGroup.body.bbox || componentKey !== 'figure') &&
+              <Button type="button" size="xs" variant="ghost" className="shrink-0" title="选取图中文字或复制全部"
+                onClick={event => { event.stopPropagation(); onPreviewChange(null); setShowText(true); }}>
+                <TextSelect aria-hidden />图中文字
+              </Button>}
+            {pins && isVisualReflowComponent(componentKey) && (
+              <Button size="xs" variant="ghost" className="shrink-0" title="固定在阅读区，滚动时文字自动环绕"
+                onClick={event => {
+                  event.stopPropagation();
+                  onPreviewChange(null);
+                  pins.pin(segmentGroup.body);
+                }}>
+                <Pin aria-hidden="true" />
+                {pins.has(segmentGroup.body.uid) ? '查看固钉' : componentKey === 'table' ? '固定表格' : '固定图片'}
+              </Button>
+            )}
+            {tools.buttons}
+            {componentKey === 'paragraph' && <ReflowSegmentViewControls
+              value={segmentPreferences.override?.translationView ?? 'inherit'} onInteraction={() => onPreviewChange(null)}
+              onChange={view => segmentPreferences.update(view === 'inherit' ? { translationView: undefined }
+                : { translationView: view })} />}
+            {foldActive && segmentGroup.body.segment_type === 'paragraph' && <SegmentFoldControls
+              value={fold?.overrides[segmentGroup.body.uid] ?? 'inherit'} globalLevel={fold?.level ?? 'off'}
+              eligible={foldEligible || foldAvailable} available={foldAvailable}
+              generating={fold?.running && fold.task?.progress?.activeSegmentUids?.includes(segmentGroup.body.uid)}
+              disabled={fold?.running || !fold?.root || fold?.loadState !== 'ready'}
+              onGenerate={() => { fold?.start([segmentGroup.body]); }} onChange={value => fold?.setOverride(segmentGroup.body.uid, value)}
+              onInteraction={() => onPreviewChange(null)} />}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5" data-reflow-metadata-trailing>
+            {hasNote ? (
+              <Badge className="gap-1 bg-primary/10 text-primary hover:bg-primary/10">
+                <StickyNote size={11} />
+                Note
+              </Badge>
+            ) : null}
+            {sourceLinkCount > 0 ? (
+              <Badge className="gap-1 bg-success-surface text-success hover:bg-success-surface">
+                <Link2 size={11} />
+                Reference {sourceLinkCount}
+              </Badge>
+            ) : null}
+            {groupAnnotations.length > 0 ? (
+              <Badge className="gap-1 bg-warning-surface text-warning hover:bg-warning-surface">
+                <MessageCircle size={11} />
+                批注 {groupAnnotations.length}
+              </Badge>
+            ) : null}
+            {groupAnnotations.length === 1 && <QuickAnnotationDelete annotation={groupAnnotations[0]} />}
+            <MineruMetadataBadges segment={segmentGroup.body} />
+            </div>
           </div>
         </div>
-
-          <div {...tools.hoverHandlers} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
+          <div {...tools.hoverHandlers} data-block-drag-enabled={canDrag ? '' : undefined} data-reflow-body={segmentGroup.body.segment_type} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
           <ReflowGroupContent
             content={tools.peek ? { parsed: true, translation: false, image: false, translationView: 'paragraph' } : content}
             paragraphRecord={paragraphTranslation.record}
@@ -434,6 +486,8 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
               }} />}
           </ContentPreviewDialog> : null}
       </div>
+      {showText && <VisualTextDialog segment={segmentGroup.body} pdf={pdfDocument}
+        requestPdf={onRequirePdfDocument} pdfError={pdfPreviewError} retryPdf={onRetryPdfPreview} onClose={() => setShowText(false)} />}
       {menuPosition ? (
         <SegmentActionMenu
           canAddSourceLink={Boolean(onAddSourceLink)}
@@ -452,6 +506,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           onOpenSegmentWorkspace={onOpenSegmentWorkspace}
           onOpenSegmentNote={onOpenSegmentNote}
           onAddSourceLink={onAddSourceLink}
+          onOpenVisualText={() => setShowText(true)}
           onCopyContent={onCopyContent}
           onCopySourceLink={onCopySourceLink}
           onAddAssistantContext={onAddAssistantContext}
@@ -576,6 +631,9 @@ function ReflowGroupContent({
         translationMissingAction={foldedTranslationMissing ? foldTranslationAction : undefined}
         workspaceRoot={workspaceRoot}
       />
+
+      {reflowComponentKeyForGroup(segmentGroup) === 'table' && (content.image || content.parsed || content.translation) &&
+        <ExperimentChart segment={segment} />}
 
       {componentPreferences.supportingText.visible ? segmentGroup.captions.map((caption) => (
         <RoleText

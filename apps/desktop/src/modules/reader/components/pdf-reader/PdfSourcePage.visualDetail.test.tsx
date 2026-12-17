@@ -53,6 +53,19 @@ function doubleClick(hit: HTMLElement, extra: MouseEventInit = {}) {
 }
 
 describe('PDF figure/table detail gesture', () => {
+  it('opens selectable table data from the PDF context menu without triggering the page click', () => {
+    const { hit, toggle } = setup({ ...figure, segment_type: 'table', markdown: 'Model,Loss\nA,3\nB,1' });
+    fireEvent.contextMenu(hit, { clientX: 300, clientY: 300 });
+    const item = within(screen.getByRole('menu')).getByText('图中文字');
+    click(item);
+    const dialog = screen.getByRole('dialog', { name: '图中文字' });
+    expect(within(dialog).getByRole('button', { name: '复制全部' })).toBeTruthy();
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => vi.advanceTimersByTime(550));
+    expect(toggle).not.toHaveBeenCalled();
+    fireEvent(window, new Event('neuink:reader-surface-change'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
   it('opens exactly one note on Alt + click in modifier mode without also toggling the segment', () => {
     const { hit, toggle, note } = setup({ ...figure, segment_type: 'paragraph' }, { altClickOpensNote: true });
     click(hit, 1, { altKey: true });
@@ -180,7 +193,7 @@ describe('PDF figure/table detail gesture', () => {
     act(() => window.dispatchEvent(new Event('neuink:reader-surface-change')));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('opens a table over its selectable text and cancels the native word selection', async () => {
+  it('keeps double-click word selection on table text and reserves zoom for the graphic', async () => {
     const { hit, toggle } = setup({ ...figure, segment_type: 'table' });
     const layer = document.createElement('div'); layer.className = 'pdf-text-layer';
     const text = document.createElement('span'); text.textContent = 'Table cell'; layer.append(text); hit.append(layer);
@@ -192,9 +205,13 @@ describe('PDF figure/table detail gesture', () => {
     fireEvent.click(text, { button: 0, detail: 2, clientX: 300, clientY: 300 });
     fireEvent.doubleClick(text, { button: 0, detail: 2, clientX: 300, clientY: 300 });
     await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.getSelection()?.toString()).toBe('Table cell');
+    window.getSelection()?.removeAllRanges();
+    doubleClick(hit);
+    await act(async () => {});
     const dialog = screen.getByRole('dialog', { name: '表格详情' });
     expect(within(dialog).getByAltText('第 1 页 · 表格').getAttribute('src')).toContain('data:image/png');
-    expect(window.getSelection()?.isCollapsed).toBe(true);
     act(() => vi.advanceTimersByTime(600));
     expect(toggle).not.toHaveBeenCalled();
   });

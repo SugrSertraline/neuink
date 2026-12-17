@@ -19,13 +19,13 @@ const TEXT_COMPONENTS = [
   { key: 'heading', label: '标题' },
   { key: 'paragraph', label: '正文' },
   { key: 'list', label: '列表' },
-  { key: 'table', label: '表格' },
   { key: 'math', label: '公式' },
   { key: 'code', label: '代码' },
   { key: 'supportingText', label: '脚注与边注' }
 ] as const;
 
 const VISUAL_COMPONENTS = [
+  { key: 'table', label: '表格' },
   { key: 'figure', label: '图片' },
   { key: 'chart', label: '解析图表' }
 ] as const;
@@ -44,11 +44,12 @@ function ComponentFields({ preferences, onChange, component, picker }: SettingsP
   const components = preferences.reflowComponents;
   const label = componentOptions.find(option => option.key === component)!.label;
   const current = components[component];
-  const visual = component === 'figure' || component === 'chart';
-  const scale = visual ? reflowVisualSizeScale(components[component].size) : reflowTextSizeScale(components[component].size);
+  const visual = component === 'figure' || component === 'chart' || component === 'table';
+  const scale = component === 'table' ? reflowVisualSizeScale(current.size === 'small' ? 'compact' : current.size)
+    : visual ? reflowVisualSizeScale(components[component].size) : reflowTextSizeScale(components[component].size);
   const update = (next: ReflowComponentPreferences) => onChange({ ...preferences, reflowComponents: next });
   const sizeLabel = label + (visual ? '展示大小' : '文字大小');
-  const slider = <SizeSlider label={sizeLabel} disabled={!current.visible} value={scale}
+  const slider = <SizeSlider label={sizeLabel} max={component === 'table' ? 100 : 200} disabled={!current.visible} value={scale}
     onChange={size => update({ ...components, [component]: { ...current, size } })} />;
   return <div className="grid min-w-0 gap-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -63,7 +64,7 @@ function ComponentFields({ preferences, onChange, component, picker }: SettingsP
     {picker && <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
       <span>{visual ? '展示大小' : '文字比例'}</span>{slider}
     </div>}
-    {component !== 'figure' && <ReflowContentControls label={label} disabled={!current.visible}
+    {component !== 'figure' && <ReflowContentControls keepImage={component === 'table'} label={label} disabled={!current.visible}
       value={resolveReflowContent(component, preferences.reflowTranslationMode, components.content?.[component])}
       onChange={patch => update({ ...components, content: { ...components.content,
         [component]: { ...components.content?.[component], ...patch } } })} />}
@@ -95,6 +96,7 @@ export function ReflowComponentControls(props: SettingsProps) {
         options={componentOptions.map(item => ({ value: item.key, label: item.label }))} />
     } />
     <p className="text-xs leading-5 text-muted-foreground">{key === 'figure' ? '图片直接显示原图，图注单独显示。' :
+      key === 'table' ? '表格按原图显示，保留行列和合并单元格。可在下方附加解析文字或已有译文。' :
       `仅调整${label}。原图取自 PDF，解析后内容可选字。打开翻译只显示已有译文。`}</p>
     <ImageDetailSwitch {...props} />
     <ResetComponents {...props} />
@@ -141,12 +143,12 @@ export function ReflowComponentMenu({ preferences, onChange }: SettingsProps) {
   </Popover>;
 }
 
-function SizeSlider({ label, value, disabled, onChange }: {
-  label: string; value: number; disabled: boolean; onChange: (value: number) => void;
+function SizeSlider({ label, value, disabled, onChange, max }: {
+  label: string; value: number; max: number; disabled: boolean; onChange: (value: number) => void;
 }) {
-  const percent = Math.round(value * 100);
+  const percent = Math.min(max, Math.round(value * 100));
   return <div className="flex w-36 shrink-0 items-center gap-2">
-    <input type="range" aria-label={label} aria-valuetext={`${percent}%`} min={50} max={200} step={1}
+    <input type="range" aria-label={label} aria-valuetext={`${percent}%`} min={50} max={max} step={1}
       disabled={disabled} value={percent} className="h-5 min-w-0 flex-1 cursor-pointer accent-primary disabled:opacity-40"
       onChange={event => onChange(Number(event.target.value) / 100)} />
     <Button type="button" variant="plain" size="xs" disabled={disabled}

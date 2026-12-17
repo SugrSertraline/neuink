@@ -1,4 +1,5 @@
 import { PaperReferencesProvider } from '../navigation/PaperReferences';
+import { useReflowPinWrap } from './useReflowPinWrap';
 import { ReaderPinnedSegments } from '../pins/ReaderPinnedSegments';
 import { ReflowSpotlight } from './ReflowStudy';
 import { ReflowSelectionActions, type IdeaSelection } from './ReflowSelectionActions';
@@ -240,6 +241,8 @@ export function ReflowReader({
     getScrollElement: () => reflowScrollRef.current,
     overscan: 6,
   });
+  const [wrapLayer, setWrapLayer] = useState<HTMLDivElement | null>(null);
+  useReflowPinWrap(wrapLayer, reflowScrollRef, rowVirtualizer);
   const remeasureRows = useCallback(() => {
     const scroll = reflowScrollRef.current;
     if (!scroll) return;
@@ -423,7 +426,7 @@ export function ReflowReader({
     <ParagraphTranslationProvider root={workspaceRoot} entryId={entryId}>
     <ReflowSegmentPreferencesProvider root={workspaceRoot} entryId={entryId}>
     <div className="reflow-reader-pane relative h-full min-h-0 min-w-0 overflow-hidden">
-      <ReaderPinnedSegments entryId={entryId} workspaceRoot={workspaceRoot} reflow onRequirePdfDocument={onRequirePdfDocument}
+      <ReaderPinnedSegments entryId={entryId} workspaceRoot={workspaceRoot} reflow wrapLayerRef={setWrapLayer} onRequirePdfDocument={onRequirePdfDocument}
         figures={visibleSegments} pdfError={pdfPreviewError} onRetryPdf={onRetryPdfPreview}
         pdfDocument={pdfDocument} scrollRef={reflowScrollRef}
         onLocate={segment => {

@@ -48,7 +48,7 @@ export function reflowGroupTextScale(
   preferences: ReflowComponentPreferences
 ) {
   const key = reflowComponentKeyForGroup(group);
-  if (key === 'figure' || key === 'chart') return 1;
+  if (key === 'figure' || key === 'chart' || key === 'table') return 1;
   return reflowTextSizeScale(preferences[key].size);
 }
 

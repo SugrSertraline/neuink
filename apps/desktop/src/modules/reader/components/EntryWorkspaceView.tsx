@@ -1,3 +1,4 @@
+import { useAnnotationRemoval } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { EntryPaperCards } from '@/modules/ideation/EntryPaperCards';
 import { withListItemSegments } from '@/shared/lib/listItemSegments';
@@ -575,7 +576,17 @@ function SegmentNotesOverview({
   const [detailMode, setDetailMode] = useState<'note' | 'annotation'>(
     linkedSegment?.mode ?? initialMode
   );
-  const [annotations, setAnnotations] = useState(sourceAnnotations);
+  const [savedAnnotations, setAnnotations] = useState(sourceAnnotations);
+  const { visible: annotations, scheduleDelete, busy: deletingAnnotation } = useAnnotationRemoval({
+    entryId: entry.id, annotations: savedAnnotations, onDeleteAnnotation, setAnnotations,
+    onDeleted: (id, next) => {
+      const removed = savedAnnotations.find(item => item.annotation_id === id);
+      if (removed && selectedRelatedSegmentUids.includes(removed.segment_uid) && selectedLogicalUid &&
+          !noteBySegmentUid.has(selectedLogicalUid) && !next.some(item => selectedRelatedSegmentUids.includes(item.segment_uid))) {
+        setSelectedSegmentUid(null);
+      }
+    },
+  });
   const sourceSegments = useMemo(
     () => mergePdfAnnotationAnchorSegments(withListItemSegments(parsedSourceSegments), annotations),
     [annotations, parsedSourceSegments]
@@ -934,27 +945,6 @@ function SegmentNotesOverview({
     }
   };
 
-  const deleteAnnotation = async (annotationId: AnnotationId) => {
-    setAnnotationBusy(true);
-    try {
-      const nextAnnotations = await onDeleteAnnotation(entry.id, annotationId);
-      setAnnotations(nextAnnotations);
-      if (selectedLogicalUid && !noteBySegmentUid.has(selectedLogicalUid) &&
-          !nextAnnotations.some((annotation) => selectedRelatedSegmentUids.includes(annotation.segment_uid))) {
-        setSelectedSegmentUid(null);
-      }
-      notify({ tone: 'success', title: '已删除', description: '批注已删除' });
-    } catch (caught) {
-      notify({
-        tone: 'danger',
-        title: '删除批注失败',
-        description: caught instanceof Error ? caught.message : String(caught)
-      });
-    } finally {
-      setAnnotationBusy(false);
-    }
-  };
-
   const saveAndFollowPending = async () => {
     if (!pendingSegmentUid) return;
     const nextSegmentUid = pendingSegmentUid;
@@ -968,7 +958,7 @@ function SegmentNotesOverview({
       <SegmentRecordsHeader entryId={entry.id} entryTitle={entry.title} workspaceRoot={workspaceRoot}
         noteCount={visibleNotes.length} annotationCount={annotations.length} linkedReaderKind={linkedReaderKind}
         follow={followPdf} collapsed={recordListCollapsed} filter={recordFilter} pageIndex={selectedSegment?.page_idx ?? null}
-        loading={!readerData} busy={busy || annotationBusy} onFollowChange={setFollowPdf}
+        loading={!readerData} busy={busy || annotationBusy || deletingAnnotation} onFollowChange={setFollowPdf}
         onToggleList={() => setRecordListCollapsed((current) => !current)} onFilterChange={setRecordFilter} onLocate={locateSelectedSegment}
         exportScope={recordFilter === 'highlight' ? { kinds: ['annotation'], item_ids: annotations.filter((item) => item.kind === 'highlight').map((item) => `annotation:${item.annotation_id}`) }
           : recordFilter === 'bookmark' ? { kinds: ['segment_note'], segment_uids: visibleNotes.filter(note => note.bookmarked).map(note => note.segment_uid) }
@@ -1077,7 +1067,7 @@ function SegmentNotesOverview({
             {detailMode === 'annotation' ? (
               <SegmentAnnotationEditor
                 annotations={annotations}
-                busy={annotationBusy}
+                busy={annotationBusy || deletingAnnotation}
                 className="h-full border-l-0"
                 draftScopeKey={editorScopeKey}
                 pdfDocument={pdfDocument}
@@ -1090,7 +1080,7 @@ function SegmentNotesOverview({
                 sourceEntryId={entry.id}
                 workspaceRoot={workspaceRoot}
                 onClose={() => undefined}
-                onDelete={(annotationId) => void deleteAnnotation(annotationId)}
+                onDelete={scheduleDelete}
                 onModeChange={(mode) => changeDetailMode(mode === 'segment' ? 'note' : 'annotation')}
                 onSave={(annotation) => saveAnnotation(annotation)}
                 onSelectAnnotation={locateSelectedAnnotation}

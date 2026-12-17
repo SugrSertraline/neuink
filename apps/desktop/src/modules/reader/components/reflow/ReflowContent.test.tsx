@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { ExperimentPanelProvider } from '../experiment/ExperimentPanel';
+import { pdfBlockDrag } from '@/shared/lib/pdfBlockDrag';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ToastContext } from '@/shared/hooks/useToast';
 import { DEFAULT_REFLOW_COMPONENT_PREFERENCES, readStoredReaderPreferences, withReflowDisplayOptions } from '@/shared/lib/readerPreferences';
@@ -38,13 +40,13 @@ const translatedParagraph = (text: string, source = paragraph.text) => new Map<s
   segment_uid: 'p1', page_idx: 0, segment_type: 'paragraph', source_hash: 'hash', source_text: source,
   translated_text: text, status: 'translated', error: null, updated_at: '',
 }]]);
-function surface({ root = 'workspace', entry = 'entry', source = image, content = {}, translations = new Map(), mode = 'source', focusedSentenceIndex,
-  active = false, flashed = false, sentenceLinked = false }: { root?: string; entry?: string; source?: SourceSegment; content?: ReflowComponentContent; translations?: Map<string, TranslatedSegment>; mode?: 'source' | 'translation' | 'bilingual' | 'sentences'; focusedSentenceIndex?: number;
+function surface({ draggable = false, root = 'workspace', entry = 'entry', source = image, content = {}, translations = new Map(), mode = 'source', focusedSentenceIndex,
+  active = false, flashed = false, sentenceLinked = false }: { draggable?: boolean; root?: string; entry?: string; source?: SourceSegment; content?: ReflowComponentContent; translations?: Map<string, TranslatedSegment>; mode?: 'source' | 'translation' | 'bilingual' | 'sentences'; focusedSentenceIndex?: number;
   active?: boolean; flashed?: boolean; sentenceLinked?: boolean } = {}) {
   return <TooltipProvider><ToastContext.Provider value={{ notify: () => 'test', dismiss: noop }}>
     <ReflowComponentPreferencesProvider value={{ ...DEFAULT_REFLOW_COMPONENT_PREFERENCES, content }}>
       <ReflowSegmentPreferencesProvider root={root} entryId={entry}>
-        <ReflowSegmentGroupView active={active} annotationsBySegmentUid={new Map()} entryId={entry} flashed={flashed} hoverPreviewEnabled={false}
+        <ReflowSegmentGroupView onAddAssistantContext={draggable ? noop : undefined} active={active} annotationsBySegmentUid={new Map()} entryId={entry} flashed={flashed} hoverPreviewEnabled={false}
           focusedSentenceIndex={focusedSentenceIndex}
           sentenceLinked={sentenceLinked}
           notesBySegmentUid={new Map()} pdfDocument={null} reflowTranslationMode={mode} segmentGroup={buildReflowSegmentGroups([source])[0]}
@@ -64,6 +66,41 @@ beforeEach(() => { localStorage.clear(); record = undefined; pending = new Set()
 afterEach(cleanup);
 
 describe('reflow content display', () => {
+  it('drags from the paragraph grip or image, leaving text selectable and stationary images clickable', () => {
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 4; isPrimary = true; });
+    try {
+      const view = render(surface({ draggable: true, source: paragraph }));
+      const start = { button: 0, buttons: 1, clientX: 20, clientY: 30 };
+      const prepare = (element: HTMLElement) => Object.assign(element, {
+        setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn(),
+      });
+      const group = prepare(document.getElementById('reflow-segment-p1')!);
+      expect(fireEvent.pointerDown(screen.getByText(paragraph.text), start)).toBe(true);
+      expect(group.setPointerCapture).not.toHaveBeenCalled();
+      fireEvent.pointerDown(screen.getByTitle('拖动此片段到聊天框'), start);
+      fireEvent.pointerMove(group, { ...start, clientX: 60 });
+      expect(pdfBlockDrag.getState()?.segment.uid).toBe(paragraph.uid);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(pdfBlockDrag.getState()).toBeNull();
+      view.rerender(surface({ draggable: true }));
+      const original = screen.getByRole('img', { name: '片段原图' });
+      const zoom = prepare(original.closest('button')!);
+      fireEvent.pointerDown(original, start);
+      expect(zoom.setPointerCapture).toHaveBeenCalledWith(4);
+      fireEvent.pointerMove(zoom, { ...start, clientX: 60 });
+      expect(pdfBlockDrag.getState()?.segment.uid).toBe(image.uid);
+      fireEvent.pointerUp(zoom, { clientX: 60, clientY: 30 });
+      fireEvent.click(zoom);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.pointerDown(original, start);
+      fireEvent.pointerUp(zoom, start);
+      fireEvent.click(zoom);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('switches only this paragraph, preserves layer choices, and restores following the global layout', () => {
     const view = render(surface({ source: paragraph, mode: 'bilingual', translations: translatedParagraph('第一句。第二句。') }));
     fireEvent.click(screen.getByRole('radio', { name: '本段逐句对照' }));
@@ -264,6 +301,121 @@ describe('reflow content display', () => {
     render(surface({ source: { ...image, segment_type: type, raw_type: type === 'table' ? 'table' : 'image' } }));
     expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
     expect(screen.queryByText(/graph TD/)).toBeNull();
+  });
+  it('leaves chart labels, values and axis ticks selectable while the bar still drags', () => {
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 4; isPrimary = true; });
+    try {
+      const source = { ...image, segment_type: 'table' as const, raw_type: 'table',
+        markdown: 'Method,Accuracy\nBaseline,87%\nProposed,97%' };
+      const ui = render(<ExperimentPanelProvider>{surface({ source, draggable: true })}</ExperimentPanelProvider>);
+      const start = { buttons: 1, button: 0, clientX: 20, clientY: 10 };
+      for (const text of ['Baseline', '97%', '100%']) {
+        const label = screen.getByText(text);
+        expect(fireEvent.pointerDown(label, start)).toBe(true);
+        fireEvent.pointerMove(label, { ...start, clientX: 120 });
+        expect(pdfBlockDrag.getState()).toBeNull();
+        fireEvent.pointerUp(label);
+      }
+      const bar = ui.container.querySelector<HTMLElement>('[data-experiment-bar]')!;
+      Object.assign(bar, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+      fireEvent.pointerDown(bar, start);
+      fireEvent.pointerMove(bar, { ...start, clientX: 120 });
+      expect(pdfBlockDrag.getState()?.segment.uid).toBe(source.uid);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(pdfBlockDrag.getState()).toBeNull();
+      const button = screen.getByRole('button', { name: '图中文字' });
+      fireEvent.pointerDown(button, start);
+      fireEvent.click(button);
+      const table = screen.getByRole('table', { name: '可复制的图中文字' });
+      expect(Array.from(table.querySelectorAll('th,td'), cell => cell.textContent))
+        .toEqual(['Method', 'Accuracy', 'Baseline', '87%', 'Proposed', '97%']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('offers the right-hand drop only after dragging a data table, even without chat', () => {
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 9; isPrimary = true; });
+    try {
+      const source = { ...image, segment_type: 'table' as const, raw_type: 'table',
+        markdown: 'Model,Accuracy,Latency\nOurs,94%,12 ms\nBaseline,77%,26 ms' };
+      render(<ExperimentPanelProvider>{surface({ source })}</ExperimentPanelProvider>);
+      const icon = screen.getByRole('button', { name: '可视化' });
+      Object.assign(icon, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn(), hasPointerCapture: () => true });
+      const start = { button: 0, buttons: 1, clientX: 10, clientY: 20 };
+      const begin = () => {
+        fireEvent.pointerDown(icon, start);
+        fireEvent.pointerMove(icon, { ...start, clientX: 15 });
+        expect(document.querySelector('[data-experiment-drop]')).toBeNull();
+        fireEvent.pointerMove(icon, { ...start, clientX: 80 });
+        const target = document.querySelector<HTMLElement>('[data-experiment-drop]')!;
+        expect(target.textContent).toContain('2 项指标');
+        vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 100, 200, 300));
+      };
+      begin();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(document.querySelector('[data-experiment-drop]')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      begin();
+      fireEvent.pointerUp(icon, { clientX: 50, clientY: 50 });
+      fireEvent.click(icon, { detail: 1 });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      begin();
+      fireEvent.pointerMove(icon, { ...start, clientX: 550, clientY: 200 });
+      expect(screen.getByText('松开生成图表')).toBeTruthy();
+      fireEvent.pointerUp(icon, { clientX: 550, clientY: 200 });
+      const panel = within(screen.getByRole('dialog', { name: '数据可视化' }));
+      expect(panel.getByRole('img', { name: /散点图/ })).toBeTruthy();
+      expect(panel.getByText('26 ms')).toBeTruthy();
+      expect(pdfBlockDrag.getState()).toBeNull();
+      expect(document.querySelector('[data-experiment-drop]')).toBeNull();
+      fireEvent.click(panel.getByText('条形图'));
+      expect(panel.getByText('94%')).toBeTruthy();
+      fireEvent.click(panel.getByRole('button', { name: '关闭数据可视化' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(icon);
+      expect(screen.getByRole('dialog', { name: '数据可视化' })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not show visualization targets for a table bitmap without data', () => {
+    const source = { ...image, segment_type: 'table' as const, raw_type: 'table', markdown: null };
+    render(<ExperimentPanelProvider>{surface({ source })}</ExperimentPanelProvider>);
+    expect(screen.queryByRole('button', { name: '可视化' })).toBeNull();
+    expect(screen.getByRole('img', { name: '片段原图' })).toBeTruthy();
+  });
+
+  it('generates a comparison alongside the original table even when the parsed layer is hidden', () => {
+    const source = { ...image, segment_type: 'table' as const, raw_type: 'table',
+      markdown: '| Method | Accuracy | Latency |\n| --- | --- | --- |\n| A | 96% | 23 ms |\n| B | 94% | 15 ms |' };
+    render(surface({ source, mode: 'translation', draggable: true }));
+    const original = screen.getByRole('img', { name: '片段原图' });
+    expect(screen.queryByLabelText('片段解析后内容')).toBeNull();
+    expect(screen.getByRole('img', { name: /散点图/ })).toBeTruthy();
+    expect(screen.queryByRole('table', { name: '图表数据' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '展开对照' }));
+    const data = within(screen.getByRole('table', { name: '图表数据' }));
+    expect(data.getByText('96%')).toBeTruthy();
+    expect(data.getByText('15 ms')).toBeTruthy();
+    expect(screen.getAllByRole('img', { name: /散点图/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '收起对照' }));
+    expect(screen.queryByRole('table', { name: '图表数据' })).toBeNull();
+    expect(screen.getByRole('img', { name: '片段原图' })).toBe(original);
+    expect(pdfBlockDrag.getState()).toBeNull();
+  });
+
+  it('keeps the full table image across old image-off settings and does not limit its height', () => {
+    render(surface({ source: { ...image, segment_type: 'table', raw_type: 'table' },
+      content: { table: { image: false } }, mode: 'translation' }));
+    const original = screen.getByRole('img', { name: '片段原图' });
+    expect(original.getAttribute('data-reflow-fit')).toBe('table');
+    expect(original.style.width).toBe('100%');
+    expect(original.style.maxHeight).toBe('none');
+    expect(screen.queryByText(/graph TD/)).toBeNull();
+    openDisplay();
+    expect(screen.getByRole('menuitemcheckbox', { name: '显示原图' }).getAttribute('aria-checked')).toBe('true');
   });
   it('shows a plain figure once even when old component or per-item settings requested a diagram', () => {
     const { rerender } = render(surface({ source: chart }));

@@ -1,3 +1,5 @@
+import { ExperimentPanelProvider } from './experiment/ExperimentPanel';
+import { AnnotationDeleteContext } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { useClickBurst } from '@/shared/hooks/useClickBurst';
 import { ReaderLoading } from './ReaderLoading';
 import { workspaceStorageIdentity } from '@/shared/lib/workspaceStorageIdentity';
@@ -220,7 +222,7 @@ function MineruPdfReaderBody({
 }: MineruPdfReaderProps) {
   const { dismiss, notify } = useToast();
   const {
-    annotations,
+    annotations: savedAnnotations,
     loadState,
     retry: retryPdfReaderData,
     segmentNotes,
@@ -252,13 +254,14 @@ function MineruPdfReaderBody({
   const resumedReadingStateKeyRef = useRef<string | null>(null);
 
   const {
+    annotations,
     busy: annotationBusy,
     focusId: annotationFocusId,
     save: saveAnnotation,
     scheduleDelete: scheduleAnnotationDelete,
     setFocusId: setAnnotationFocusId,
   } = usePdfAnnotationActions({
-    annotations,
+    annotations: savedAnnotations,
     entryId: entry.id,
     onDeleteAnnotation,
     onSaveAnnotation,
@@ -1027,6 +1030,7 @@ function MineruPdfReaderBody({
   });
 
   return (
+    <AnnotationDeleteContext.Provider value={annotationBusy ? null : scheduleAnnotationDelete}>
     <PaperReferencesProvider segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} pdfDocument={pdfState.status === "ready" ? pdfState.document : null} hoverEnabled={readerPreferences.paperReferenceHoverEnabled && !readingSession?.resizing}>
     <ReaderSurfaceFrame className="pdf-reader-surface bg-muted/30" toolbar={
       <ReaderToolbar
@@ -1264,6 +1268,7 @@ function MineruPdfReaderBody({
 
     </ReaderSurfaceFrame>
     </PaperReferencesProvider>
+    </AnnotationDeleteContext.Provider>
   );
 }
 
@@ -1334,7 +1339,7 @@ export function MineruPdfReader(props: ComponentProps<typeof MineruPdfReaderBody
   const key = JSON.stringify(['pdf', props.workspaceRoot ? workspaceStorageIdentity(props.workspaceRoot) : null, props.entry.id, props.entry.pdfFileName]);
   return <ReadingNavigationScope key={key} retentionKey={key}>
     <ReadingSelectionToolbarProvider>
-      <RecordSentenceProvider><MineruPdfReaderBody {...props} /></RecordSentenceProvider>
+      <ExperimentPanelProvider><RecordSentenceProvider><MineruPdfReaderBody {...props} /></RecordSentenceProvider></ExperimentPanelProvider>
     </ReadingSelectionToolbarProvider>
   </ReadingNavigationScope>;
 }

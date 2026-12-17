@@ -7,6 +7,8 @@ import { resolveSourceSnapshotAssetUrl } from '@/shared/components/sourceSnapsho
 import type { SourceSegment } from '@/shared/types/domain';
 import type { ReflowContentPreference } from '@/shared/lib/reflowContentPreferences';
 import type { ReflowVisualSize } from '@/shared/lib/readerPreferences';
+import { visualComponentKey } from './buildReflowBlocks';
+import { useReaderPins } from '../pins/ReaderPinsContext';
 import { PaperTextPreview } from '../navigation/PaperReferences';
 import { renderPdfVisualDetail } from '../pdf-reader/renderPdfVisualDetail';
 import { readCachedPdfSegmentSnapshot } from './pdfSourceSnapshot';
@@ -20,13 +22,17 @@ export function ReflowContentLayers({ segment, content, relatedImagePath, entryI
   size: ReflowVisualSize; imageDetailEnabled: boolean;
   parsedContent?: ReactNode; translationContent?: ReactNode; pairedContent?: ReactNode; translationEmptyMessage?: string; translationMissingAction?: ReactNode; translationLabel?: string;
 }) {
+  const pins = useReaderPins();
+  // Keep captions and the original location. Only lift the image after its pin has loaded.
+  const lifted = pins?.isWrappedImage(segment.uid);
+  if (lifted && !content.parsed && !content.translation) return null;
   const parsed = content.parsed ? parsedReflowMarkdown(segment) : '';
-  const multiple = [content.image, content.parsed, content.translation].filter(Boolean).length > 1;
+  const multiple = [content.image && !lifted, content.parsed, content.translation].filter(Boolean).length > 1;
   const textParagraph = segment.segment_type === 'paragraph';
   const preview = (text: string) => <PaperTextPreview allowScroll={false} imageDetailEnabled={imageDetailEnabled} markdown={text} segmentType={segment.segment_type}
     sourceEntryId={entryId} workspaceRoot={workspaceRoot} showMermaidDiagrams />;
   return <div className="grid min-w-0 gap-3">
-    {content.image ? <section aria-label="片段原图">
+    {content.image && !lifted ? <section className="min-w-0" aria-label="片段原图">
       {multiple ? <LayerLabel>原图</LayerLabel> : null}
       <ReflowOriginalVisual key={`${entryId}:${segment.uid}:${segment.page_idx}:${segment.bbox?.join(',')}:${relatedImagePath ?? segment.asset_path}`} segment={segment} relatedImagePath={relatedImagePath}
         entryId={entryId} workspaceRoot={workspaceRoot} pdfDocument={pdfDocument} pdfError={pdfError}
@@ -56,7 +62,7 @@ export function parsedReflowMarkdown(segment: SourceSegment) {
 }
 
 function LayerLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-1 text-xs font-medium text-muted-foreground">{children}</div>;
+  return <div data-reflow-layer-label className="mb-1 text-xs font-medium text-muted-foreground">{children}</div>;
 }
 function Unavailable({ children }: { children: React.ReactNode }) {
   return <p role="status" className="py-2 text-xs text-muted-foreground">{children}</p>;
@@ -68,6 +74,8 @@ export function ReflowOriginalVisual({ segment, relatedImagePath, entryId, works
   pdfDocument: PDFDocumentProxy | null; pdfError?: string | null; onRequirePdfDocument: () => void;
   onRetryPdf?: () => void; size: ReflowVisualSize; imageDetailEnabled: boolean;
 }) {
+  const kind = visualComponentKey(segment);
+  const fit = kind === 'table' ? 'table' : kind ? 'figure' : undefined;
   const markdown = segment.markdown ?? segment.text;
   const asset = resolveSourceSnapshotAssetUrl(relatedImagePath ?? segment.asset_path ?? '', workspaceRoot, entryId)
     ?? resolveSourceSnapshotAssetUrl(markdown.match(/!\[[^\]]*\]\(([^)]+)\)/)?.[1] ?? markdown, workspaceRoot, entryId);
@@ -88,9 +96,9 @@ export function ReflowOriginalVisual({ segment, relatedImagePath, entryId, works
     }).catch(() => { if (active) setSnapshot({ document: pdfDocument, url: null }); });
     return () => { active = false; };
   }, [needsPdf, pdfDocument, pdfError, segment, onRequirePdfDocument, attempt]);
-  if (asset && !assetFailed) return <SourceSnapshotImage figureId={segment.uid} alt="片段原图" src={asset} size={size} detailEnabled={imageDetailEnabled} onError={() => setAssetFailed(true)} />;
+  if (asset && !assetFailed) return <SourceSnapshotImage reflowFit={fit} figureId={segment.uid} alt="片段原图" src={asset} size={size} detailEnabled={imageDetailEnabled} onError={() => setAssetFailed(true)} />;
   const current = snapshot?.document === pdfDocument ? snapshot : null;
-  if (current?.url) return <SourceSnapshotImage figureId={segment.uid} alt="PDF 原文截图" src={current.url} size={size}
+  if (current?.url) return <SourceSnapshotImage reflowFit={fit} figureId={segment.uid} alt="PDF 原文截图" src={current.url} size={size}
     detailEnabled={imageDetailEnabled} loadDetail={loadDetail}
     onError={() => setSnapshot({ document: current.document, url: null })} />;
   if (!segment.bbox || pdfError || current) {

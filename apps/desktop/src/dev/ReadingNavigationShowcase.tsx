@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { ToastProvider } from '@/shared/components/ToastProvider';
+import { Fragment, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,7 @@ import { WorkspaceSurfaceDeck } from '@/modules/reader/components/WorkspaceSurfa
 import { ReadingStateRetention, useRetainedReadingSnapshot } from '@/modules/reader/components/navigation/ReadingStateRetention';
 import { ReadingViewSession } from '@/modules/reader/components/navigation/ReadingViewSession';
 import type { WorkspaceSurfaceLayout } from '@/app/workspaceSurface';
-import { readerPdfFixture } from './readerPdfFixture';
+import { experimentRows, readerPdfFixture } from './readerPdfFixture';
 import '../styles/globals.css';
 
 const noop = () => undefined;
@@ -27,8 +28,9 @@ const twoColumnReferences = new URLSearchParams(window.location.search).has('two
 const translatedReferences = twoColumnReferences && new URLSearchParams(window.location.search).has('translatedReferences');
 const denseRail = new URLSearchParams(window.location.search).has('denseRail');
 const longNotes = new URLSearchParams(window.location.search).has('longNotes');
+const wrapFigures = new URLSearchParams(window.location.search).has('wrapFigures');
 const study = new URLSearchParams(window.location.search).has('study');
-const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences, study);
+const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences, study || wrapFigures);
 // Real reader components and PDF.js; all persistence stays in this page's memory.
 mockIPC(async command => {
   if (command === 'read_pdf_bytes') return Array.from(bytes);
@@ -59,6 +61,20 @@ const segments: SourceSegment[] = [
       { text: '[1] Left-column paper. Smith 2024.', page_idx: 3, bbox: [80, 214, 480, 235] }
     ]) } } : paragraph('reference', '[1] NeuInk reading study. Comparing research evidence. 2026.', 3, [80, 214, 920, 235])
 ];
+if (wrapFigures) {
+  const paragraphs = [
+    '图中的四根柱子分别代表四组研究资料。读图时，先比较各组的相对高度，再回到正文，核对作者对差异的解释。第三组的柱子最高，第四组最低。这个顺序能说明样本在四组之间的分布，却无法单独解释造成这种差异的原因。',
+    '如果一篇论文同时使用了访谈和问卷，研究者会把它计入哪个类别？要回答这个问题，需要回到资料编码的规则。不同研究对同一篇论文的分类可能不同，这也会影响图中各组之间的比较。',
+    '样本量也会影响柱形图呈现的结果。假设一组资料来自覆盖多个学科的数据库，另一组只来自一个期刊，那么即使前者对应的柱子更高，也不能据此判断哪一类资料在研究中更重要。',
+    '为了判断结论是否稳定，可以缩小时间范围，或者只保留有完整记录的论文，再比较各组的位置有没有变化。若排除少数样本后次序发生了明显改变，就应当在解释结果时说明这种不确定性。'
+  ];
+  segments.splice(1, 9);
+  segments.splice(3, 4, ...Array.from({ length: 16 }, (_, i) =>
+    paragraph('wrap-' + i, Array.from({ length: i % 3 === 1 ? 1 : 4 }, (_, j) =>
+      paragraphs[(i + j) % paragraphs.length]).join(''), 2, [80, 880, 920, 980])));
+  segments.splice(1, 0, { ...paragraph('wrap-table', 'Model comparison', 2, [78, 419, 922, 578]), segment_type: 'table',
+    markdown: [experimentRows[0], '---|---|---', ...experimentRows.slice(1)].join('\n') });
+}
 if (study) {
   segments[1] = { ...segments[1], bbox: [80, 216, 920, 365] };
   segments.splice(2, 0,
@@ -86,9 +102,11 @@ if (longNotes) {
   segments[1] = { ...segments[1], text: Array.from({ length: 45 }, (_, i) => `Source paragraph ${i + 1}. Evidence from multiple papers needs enough context to verify the original claim.`).join('\n\n') };
 }
 
+const ReaderNotifications = wrapFigures ? ToastProvider : Fragment;
+
 function Showcase() {
   const { appearance, setAppearance } = useAppearance();
-  const [mode, setMode] = useState<'split' | 'pdf' | 'reflow'>('split');
+  const [mode, setMode] = useState<'split' | 'pdf' | 'reflow'>(wrapFigures ? 'reflow' : 'split');
   const [swapped, setSwapped] = useState(false);
   const [releaseInactive, setReleaseInactive] = useState(false);
   const [narrow, setNarrow] = useState(false);
@@ -108,7 +126,14 @@ function Showcase() {
     { segment_uid: 'intro', text: longNotes ? Array.from({ length: 45 }, (_, i) => `阅读笔记第 ${i + 1} 段：这是一篇长笔记，需要查看后面的结论，也需要随时打开对应原文。`).join('\n\n') : '这条现有笔记自动成为阅读定位点。', bookmarked: false, created_at: '', updated_at: '' },
     { segment_uid: 'reference', text: '', bookmarked: true, created_at: '', updated_at: '' }
   ]);
-  const read = useCallback(async () => ({ pdf_path: 'fixture.pdf', segments, segment_notes: notes.current, annotations: [{ annotation_id: 'rail-fixture', segment_uid: 'body-0', kind: 'comment', content: '此处有批注，可以从左侧快速找到。', importance: 'normal', created_at: '', updated_at: '' } as Annotation] }), []);
+  const annotations = useRef([{ annotation_id: 'rail-fixture', segment_uid: wrapFigures ? 'wrap-table' : 'body-0', kind: 'comment', content: '此处有批注，可以从左侧快速找到。', importance: 'normal', created_at: '', updated_at: '' } as Annotation]);
+  const read = useCallback(async () => ({ pdf_path: 'fixture.pdf', segments, segment_notes: notes.current, annotations: annotations.current }), []);
+  const removeAnnotation = useCallback(async (_entry: string, id: Annotation['annotation_id']) => {
+    if (failSave) throw new Error('模拟写入失败');
+    annotations.current = annotations.current.filter(annotation => annotation.annotation_id !== id);
+    setReload(n => n + 1);
+    return annotations.current;
+  }, [failSave]);
   const update = useCallback(async (uid: string, value: Partial<SegmentBlockNote>) => {
     if (failSave) throw new Error('模拟写入失败');
     const existing = notes.current.find(note => note.segment_uid === uid);
@@ -122,7 +147,7 @@ function Showcase() {
     sourceBacklinksBySegmentUid: {}, workspaceRoot: duplicateViews || translatedReferences ? 'navigation-fixture' : null, onReadPdfReader: read, onSaveSegmentNote: saveNote,
     onCreateMarkdownSourceLink: unavailable, onQueuePendingSourceLinkInsertion: noop, onOpenSourceBacklink: noop,
     onOpenSegmentNotesSurface: noop, onOpenAnnotationsSurface: noop, onExportTranslationNote: async () => undefined,
-    onSaveAnnotation: emptyRecords, onDeleteAnnotation: emptyRecords };
+    onSaveAnnotation: emptyRecords, onDeleteAnnotation: wrapFigures ? removeAnnotation : emptyRecords };
   const pdf = { kind: 'pdf' as const, entryId: entry.id }, reflow = { kind: duplicateViews ? 'pdf' as const : 'reflow' as const, entryId: entry.id, ...(duplicateViews ? { viewId: 'duplicate' } : {}) };
   const first = swapped ? reflow : pdf, second = swapped ? pdf : reflow;
   const layout: WorkspaceSurfaceLayout = mode === 'split'
@@ -142,12 +167,14 @@ function Showcase() {
         {message ? <span role="status" className="text-xs text-destructive">{message}</span> : null}
       </div>
       <div className="workspace-split min-h-0 flex-1 overflow-hidden" style={{ gridTemplateColumns: mode === 'split' ? 'minmax(0,1fr) 8px minmax(0,1fr)' : 'minmax(0,1fr)', width: narrow ? 320 : '100%', maxHeight: short ? 320 : undefined }}>
-        <WorkspaceSurfaceDeck layout={layout} onFocus={noop} renderSurface={(surface, _sibling, _pane, active) => <ReadingStateRetention><ReadingViewSession surface={surface} workspaceRoot={common.workspaceRoot} active={active}><SnapshotProbe kind={surface.kind} report={setMessage} />{active || !releaseInactive ? surface.kind === 'pdf' ? <SegmentBookmarksProvider save={saveBookmark}><MineruPdfReader {...common} editorScopeKey="fixture-pdf"
+        <ReaderNotifications>
+        <WorkspaceSurfaceDeck layout={layout} onFocus={noop} renderSurface={(surface, _sibling, _pane, active) => <ReadingStateRetention><ReadingViewSession surface={surface} workspaceRoot={common.workspaceRoot} active={active}><SnapshotProbe kind={surface.kind} report={setMessage} />{active || !releaseInactive ? surface.kind === 'pdf' ? <SegmentBookmarksProvider save={saveBookmark}><MineruPdfReader {...common} editorScopeKey="fixture-pdf" onAddAssistantContext={wrapFigures ? noop : undefined}
           jumpRequest={null} reloadKey={0} sharedSegmentNoteDrafts={{}} onApplyEntryTagPaths={noop}
           onImportMarkdownNoteSegmentAsset={unavailable} onRetryPdfParse={noop} onStartPdfParse={noop}
           onSharedSegmentNoteDraftChange={noop} onQueuePendingNoteImageInsertion={noop} /></SegmentBookmarksProvider>
           : <SegmentBookmarksProvider save={saveBookmark}><ReflowEntryReader {...common} editorScopeKey="fixture-reflow"
-            onAddAssistantContext={study ? (_, options) => setMessage(options?.draftQuestion ?? '已选择阅读上下文') : undefined} /></SegmentBookmarksProvider> : null}</ReadingViewSession></ReadingStateRetention>} />
+            onAddAssistantContext={study || wrapFigures ? (_, options) => setMessage(options?.draftQuestion ?? '已选择阅读上下文') : undefined} /></SegmentBookmarksProvider> : null}</ReadingViewSession></ReadingStateRetention>} />
+        </ReaderNotifications>
       </div>
     </main>
   </ToastContext.Provider>;

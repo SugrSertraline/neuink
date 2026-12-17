@@ -1,10 +1,15 @@
+import { useExperimentPanel } from '../experiment/ExperimentPanel';
+import { experimentMetrics } from '../experiment/experimentData';
+import { useAnnotationDelete } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { createPortal } from "react-dom";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { SegmentBookmarkButton } from '../SegmentBookmarks';
 import { hasSegmentText } from '../../translation/translationEligibility';
 import { SegmentMenuButton as MenuButton } from '../SegmentMenuButton';
 import {
+  TextSelect,
+  ChartNoAxesCombined,
   ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
@@ -18,6 +23,7 @@ import {
   Pencil,
   Pin,
   StickyNote,
+  Trash2,
   ZoomIn,
 } from "lucide-react";
 
@@ -37,6 +43,7 @@ export function SegmentActionMenu({
   canInsertSegmentImage = false,
   position,
   segment: initialSegment,
+  annotationAtPoint,
   wholeListSegment: initialWholeListSegment,
   onAddAssistantContext,
   onAddSourceLink,
@@ -50,6 +57,7 @@ export function SegmentActionMenu({
   onOpenSegmentNote,
   onOpenSegmentWorkspace,
   onOpenVisualDetail,
+  onOpenVisualText,
   onHideSegment,
   sourceBacklinks,
   onOpenSourceBacklink,
@@ -61,6 +69,7 @@ export function SegmentActionMenu({
   canInsertSegmentImage?: boolean;
   position: { x: number; y: number };
   segment: SourceSegment;
+  annotationAtPoint?: { annotation_id: string; content: string };
   wholeListSegment?: SourceSegment;
   sourceBacklinks: SourceBacklink[];
   onAddAssistantContext?: (segment: SourceSegment) => void;
@@ -74,6 +83,7 @@ export function SegmentActionMenu({
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
   onOpenSegmentNote: (segment: SourceSegment) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
+  onOpenVisualText?: (segment: SourceSegment) => void;
   onOpenVisualDetail?: (segment: SourceSegment) => void;
   onHideSegment?: (segment: SourceSegment) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
@@ -81,10 +91,13 @@ export function SegmentActionMenu({
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const pins = useReaderPins();
+  const remove = useAnnotationDelete();
   const [choice, setChoice] = useState<SourceSegment | null>(null);
   const [section, setSection] = useState<'actions' | 'display' | 'links'>('actions');
   const returnTo = useRef<'display' | 'links' | null>(null);
   const segment = choice ?? initialSegment;
+  const openPanel = useExperimentPanel();
+  const metrics = useMemo(() => openPanel ? experimentMetrics(segment) : [], [openPanel, segment]);
   const candidates = listItemSegments(initialSegment);
   const chooseItem = !choice && candidates.length > 1;
   const wholeListSegment = initialWholeListSegment ?? (choice && choice.uid !== initialSegment.uid ? initialSegment : undefined);
@@ -224,6 +237,9 @@ export function SegmentActionMenu({
           <span>{chooseItem ? '请选择要操作的列表项' : isListItem ? '仅针对当前列表项' : scopeLabel}</span>
           <span className="shrink-0 tabular-nums">第 {segment.page_idx + 1} 页</span>
         </div>
+        {annotationAtPoint && remove && <MenuButton icon={<Trash2 />}
+          label={annotationAtPoint.content.trim() ? '删除此批注' : '删除此高亮'}
+          onClick={() => { onClose(); remove(annotationAtPoint.annotation_id); }} />}
         {chooseItem ? <>
           {candidates.map((item, index) => <MenuButton key={item.uid} icon={null}
             label={`第 ${index + 1} 项`} description={item.text} showDescription
@@ -247,6 +263,8 @@ export function SegmentActionMenu({
               onClick={() => showSection('links')} />}
           </div>
           <div role="group" aria-label="阅读工具" className="mt-1 border-t border-border pt-1 empty:hidden">
+            {openPanel && metrics.length > 0 && <MenuButton icon={<ChartNoAxesCombined />} label="数据可视化"
+              description="也可向右拖动表格" onClick={run(target => openPanel({ metrics, page: target.page_idx + 1 }))} />}
             {onOpenVisualDetail && isVisualSegment(segment) && <MenuButton icon={<ZoomIn />}
               label="放大查看" description="也可双击打开" onClick={run(onOpenVisualDetail)} />}
             {onAddAssistantContext && <MenuButton icon={<MessageSquarePlus />} label="附到助手对话"
@@ -257,6 +275,8 @@ export function SegmentActionMenu({
               label="翻译此处内容" onClick={run(onTranslateSegment)} />))}
           </div>
           <div role="group" aria-label="复制与插入" className="mt-1 border-t border-border pt-1 empty:hidden">
+            {onOpenVisualText && isVisualSegment(segment) && <MenuButton icon={<TextSelect />}
+              label="图中文字" description="选取文字或复制全部" onClick={run(onOpenVisualText)} />}
             {onCopyContent && <MenuButton disabled={!canCopyContent} icon={<ClipboardCopy />}
               label="复制原文内容" description="仅复制文字" onClick={run(onCopyContent)} />}
             {onCopySourceLink && <MenuButton disabled={!canCopySourceLink} icon={<Link2 />}

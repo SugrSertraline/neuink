@@ -103,19 +103,23 @@ export function usePointerItemDrag<T>(context: string, session: DragSession<T>, 
     onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => { if (dragRef.current?.pointerId === event.pointerId) cancel(); }
   };
 
-  const handlers = (item: T) => ({
+  // Delegated image drags must capture on the zoom button so a stationary
+  // click still reaches that button, rather than its enclosing paragraph.
+  const handlers = (item: T, captureTarget?: HTMLElement) => ({
     ...pointerHandlers,
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      const element = captureTarget ?? event.currentTarget;
+      if (captureTarget && (!event.currentTarget.contains(element) || !element.contains(event.target as Node))) return false;
       const control = event.target instanceof Element ? event.target.closest('button, a, input, textarea, select, [role="button"]') : null;
       if (event.button !== 0 || event.isPrimary === false || dragRef.current ||
-        (control && control !== event.currentTarget)) return false;
+        (control && control !== element)) return false;
       suppressClickRef.current = false;
       dragRef.current = {
-        item, pointerId: event.pointerId, element: event.currentTarget, dragging: false,
+        item, pointerId: event.pointerId, element, dragging: false,
         startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY
       };
       setDragItem(item);
-      event.currentTarget.setPointerCapture(event.pointerId);
+      element.setPointerCapture(event.pointerId);
       return true;
     },
   });

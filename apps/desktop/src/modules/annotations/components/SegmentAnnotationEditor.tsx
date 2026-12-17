@@ -352,16 +352,15 @@ export function SegmentAnnotationEditor({
     });
   }, [draftScopeKey, ownerId, saveDraft]);
 
-  const confirmDelete = () => {
-    if (!deleteTarget) {
+  const remove = (target: Annotation, confirmed = false) => {
+    if (busy || savingRef.current) return;
+    if (!confirmed && dirty && (dialogMode || draft.annotationId === target.annotation_id)) {
+      setDeleteTarget(target);
       return;
     }
-
-    onDelete(deleteTarget.annotation_id);
-    if (selectedAnnotationId === deleteTarget.annotation_id) {
-      setSelectedAnnotationId(null);
-    }
-    if (draft.annotationId === deleteTarget.annotation_id) {
+    onDelete(target.annotation_id);
+    if (selectedAnnotationId === target.annotation_id) setSelectedAnnotationId(null);
+    if (draft.annotationId === target.annotation_id) {
       setEditorMode("idle");
       setDraft(emptyDraft());
     }
@@ -486,7 +485,7 @@ export function SegmentAnnotationEditor({
                           annotation={annotation}
                           key={annotation.annotation_id}
                           selected={isSelected}
-                          onDelete={() => setDeleteTarget(annotation)}
+                          onDelete={() => remove(annotation)}
                           onEdit={() => startEditAnnotation(annotation)}
                           onSelect={() => {
                             setSelectedAnnotationId(annotation.annotation_id);
@@ -520,7 +519,7 @@ export function SegmentAnnotationEditor({
               onCancel={dialogMode ? undefined : cancelEditing}
               onDelete={
                 editingAnnotation
-                  ? () => setDeleteTarget(editingAnnotation)
+                  ? () => remove(editingAnnotation)
                   : undefined
               }
               onDraftChange={setDraft}
@@ -568,9 +567,9 @@ export function SegmentAnnotationEditor({
       </div>}
 
       <DestructiveActionDialog open={Boolean(deleteTarget)} title="删除批注" busy={busy}
-        description="确认后会进入短暂倒计时，在右下角通知中仍可撤销。"
+        description="删除会丢弃尚未保存的修改。撤销只能恢复上次保存的内容。"
         subject={deleteTarget?.content.slice(0, 120) || "这条批注将被删除。"}
-        confirmLabel="删除" onConfirm={confirmDelete} onCancel={() => setDeleteTarget(null)} />
+        confirmLabel="删除" onConfirm={() => { if (deleteTarget) remove(deleteTarget, true); }} onCancel={() => setDeleteTarget(null)} />
     </aside>
   );
   if (!dialogMode) return content;
@@ -612,6 +611,12 @@ function AnnotationCard({
       onClick={onSelect}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
+        if (event.key === "Delete" && !event.repeat) {
+          event.preventDefault();
+          event.stopPropagation();
+          onDelete();
+          return;
+        }
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         onSelect();
@@ -638,7 +643,7 @@ function AnnotationCard({
           <Button
             className="text-muted-foreground hover:text-destructive"
             size="icon-xs"
-            title="删除批注"
+            title="删除批注" aria-label="删除批注"
             type="button"
             variant="ghost"
             onClick={(event) => {
@@ -715,7 +720,7 @@ function AnnotationForm({
               className="text-muted-foreground hover:text-destructive"
               disabled={busy}
               size="icon-sm"
-              title="删除批注"
+              title="删除批注" aria-label="删除批注"
               type="button"
               variant="ghost"
               onClick={onDelete}

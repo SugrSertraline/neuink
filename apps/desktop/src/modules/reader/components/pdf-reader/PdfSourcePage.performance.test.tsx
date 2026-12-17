@@ -23,6 +23,7 @@ vi.mock('./PdfCanvasPage', () => ({
   ),
 }));
 
+import { AnnotationDeleteContext } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { PdfSourcePage } from './PdfSourcePage';
 import * as pdfRenderQueue from './pdfRenderQueue';
 import type { PageSegments, SegmentRegionItem } from './types';
@@ -237,6 +238,35 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(pdfBlockDrag.getState()).toBeNull();
   });
+  it.each(['paragraph', 'figure'] as const)('drags a PDF %s without Ctrl while preserving text selection', type => {
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 3; isPrimary = true; });
+    const page = createPage(1);
+    page.regions[0].segment.segment_type = type;
+    const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
+      {cloneElement(pdfSourcePage(page), { renderEnabled: true, hoverPreviewEnabled: false, onAddAssistantContext: vi.fn() })}
+    </ToastContext.Provider>);
+    const hit = ui.getByTestId('pdf-page-hit-layer-0');
+    vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+    Object.assign(hit, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+    const text = document.createElement('div');
+    text.className = 'pdf-text-layer';
+    const glyph = document.createElement('span');
+    text.append(glyph); hit.append(text);
+    const start = { button: 0, buttons: 1, clientX: 300, clientY: 400 };
+    expect(fireEvent.pointerDown(glyph, start)).toBe(true);
+    fireEvent.pointerUp(glyph, start);
+    expect(hit.setPointerCapture).not.toHaveBeenCalled();
+    fireEvent.pointerEnter(hit, { ...start, buttons: 0 });
+    const target = type === 'paragraph' ? ui.getByTitle('拖动此片段到聊天框') : hit;
+    expect(fireEvent.pointerDown(target, start)).toBe(false);
+    fireEvent.pointerMove(hit, { ...start, clientX: 305 });
+    expect(pdfBlockDrag.getState()).toBeNull();
+    fireEvent.pointerMove(hit, { ...start, clientX: 306 });
+    expect(pdfBlockDrag.getState()?.segment.uid).toBe('segment-0');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(pdfBlockDrag.getState()).toBeNull();
+  });
+
   it.each([true, false])('captures Ctrl drag from the block interior through hover dismissal (preview enabled: %s)', hoverPreviewEnabled => {
     vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 7; isPrimary = true; });
@@ -507,6 +537,28 @@ describe('PdfSourcePage performance boundaries', () => {
     const layer = result.getByTestId('mock-pdf-highlights');
     expect(layer.dataset.highlightCount).toBe('1');
     expect(layer.dataset.activeHighlights).toBe('1');
+  });
+
+  it('deletes the exact highlight under the context menu, even with annotation hover off', () => {
+    const remove = vi.fn();
+    const annotations = [100, 300].map(left => ({
+      annotation_id: 'highlight-' + left, segment_uid: 'segment-0', kind: 'highlight',
+      content: '', importance: 'normal' as const, created_at: '', updated_at: '',
+      text_selection: { color: 'yellow' as const, page_idx: 0, text: 'target',
+        rects: [[left, 100, left + 95, 140] as [number, number, number, number]] },
+    }));
+    const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
+      <AnnotationDeleteContext.Provider value={remove}>
+        {cloneElement(pdfSourcePage(createPage(1), null, new Map([['segment-0', annotations]])), { inlineAnnotationHoverEnabled: false })}
+      </AnnotationDeleteContext.Provider>
+    </ToastContext.Provider>);
+    const hit = ui.getByTestId('pdf-page-hit-layer-0');
+    vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+    fireEvent.contextMenu(hit, { clientX: 320, clientY: 120 });
+    fireEvent.click(ui.getByText('删除此高亮'));
+    expect(remove).toHaveBeenCalledWith('highlight-300');
+    fireEvent.contextMenu(hit, { clientX: 320, clientY: 320 });
+    expect(ui.queryByText('删除此高亮')).toBeNull();
   });
 
   it('shows only the hit selection annotation, then restores the segment preview with source text', () => {

@@ -8,7 +8,8 @@ import { useImageGuides } from './useImageGuides';
 import { ImageGalleryContext, ImageViewerTools, WipeHandle, type GalleryItem } from './ImageViewerTools';
 
 /** Keep the source and focus in one dialog when adding or removing a companion figure. */
-export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', loadError = false, onRetry, onImageError, onClose, onCloseAutoFocus, figureId }: {
+export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', loadError = false, onRetry, onImageError, onClose, onCloseAutoFocus, figureId, supplement }: {
+  supplement?: React.ReactNode;
   figureId?: string;
   alt: string; src: string | null; title?: string; loadError?: boolean;
   onClose: () => void; onRetry?: () => void; onImageError?: () => void; onCloseAutoFocus?: () => void;
@@ -108,6 +109,7 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
         {first && second && <div className="flex max-w-full gap-4 rounded-md bg-popover px-3 py-1 text-xs text-popover-foreground" aria-live="polite">
           <span className="truncate">A · {first.label}</span><span className="truncate">B · {second.label}</span>
         </div>}
+        {!second && supplement}
         <ImageViewerTools view={image} guides={guides} ready={ready} first={first} options={options} second={second} wipe={wipe}
           change={change} locate={item => { if (item.locate()) onClose(); else setLocateError(true); }} />
       </div>

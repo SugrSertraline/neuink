@@ -2,6 +2,8 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 
 import type { SourceSegment } from '@/shared/types/domain';
 
+import { renderPdfVisualDetail } from '../pdf-reader/renderPdfVisualDetail';
+import { visualComponentKey } from './buildReflowBlocks';
 import { normalizeBbox } from '../pdf-reader/readerUtils';
 
 const PAGE_RENDER_WIDTH = 980;
@@ -33,7 +35,8 @@ export function readCachedPdfSegmentSnapshot(
     segmentSnapshotCache.set(pdfDocument, snapshots);
   }
 
-  const key = `${segment.uid}:${segment.page_idx}:${segment.bbox.join(',')}`;
+  const table = visualComponentKey(segment) === 'table';
+  const key = `${table ? 'table' : 'crop'}:${segment.uid}:${segment.page_idx}:${segment.bbox.join(',')}`;
   const existing = snapshots.get(key);
   if (existing) {
     snapshots.delete(key);
@@ -41,8 +44,12 @@ export function readCachedPdfSegmentSnapshot(
     return existing;
   }
 
-  const snapshot = cropSegmentSnapshot(pdfDocument, segment)
-    .catch(() => null)
+  // Render small table lettering directly from the page instead of enlarging a thumbnail.
+  const crop = () => cropSegmentSnapshot(pdfDocument, segment);
+  const source = table
+    ? renderPdfVisualDetail(pdfDocument, segment, new AbortController().signal, 1600).catch(crop)
+    : crop();
+  const snapshot = source.catch(() => null)
     .then((url) => {
       if (!url && snapshots?.get(key) === snapshot) snapshots.delete(key);
       return url;

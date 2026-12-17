@@ -11,6 +11,22 @@ import { SegmentAnnotationEditor } from './SegmentAnnotationEditor';
 afterEach(cleanup);
 
 describe('SegmentAnnotationEditor', () => {
+  it('deletes from a focused card without intercepting Delete in the editor or silently losing drafts', () => {
+    const onDelete = vi.fn();
+    render(<SegmentAnnotationEditor annotations={[annotation]} busy={false} segment={segment} segments={[segment]}
+      sourceEntryId="entry-1" workspaceRoot={null} onClose={vi.fn()} onDelete={onDelete} onModeChange={vi.fn()} onSave={vi.fn()} />);
+    const card = screen.getByText(annotation.content).closest('[role="button"]')!;
+    fireEvent.keyDown(card, { key: 'Delete' });
+    expect(onDelete).toHaveBeenCalledWith(annotation.annotation_id);
+    fireEvent.click(screen.getByTitle('编辑批注'));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'New draft' } });
+    expect(fireEvent.keyDown(input, { key: 'Delete' })).toBe(true);
+    fireEvent.click(screen.getByTitle('删除批注'));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/删除会丢弃尚未保存的修改/)).toBeTruthy();
+  });
+
   it.each([false, true])('keeps annotation drafts until the actual save settles (success=%s)', async (success) => {
     let finish!: (value: boolean) => void;
     const save = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));

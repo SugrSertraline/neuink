@@ -1,3 +1,4 @@
+import { QuickAnnotationDelete } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
@@ -145,9 +146,10 @@ function BlockNoteContent(props: Props) {
             <div className="flex min-h-6 items-center gap-2 text-xs">
               <span className="truncate font-medium">{annotationKindLabel(item.kind)}</span>
               {item.importance !== 'normal' && <span className="text-primary">{annotationImportanceLabel(item.importance)}</span>}
-              <Button size="xs" variant="ghost" title="编辑或删除批注"
+              <Button size="xs" variant="ghost" title="编辑批注"
                 className="ml-auto opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 pointer-coarse:opacity-100"
                 disabled={props.dirty || props.busy} onClick={() => props.onOpenAnnotation?.(item.annotation_id)}>编辑</Button>
+              <QuickAnnotationDelete annotation={item} disabled={props.dirty || props.busy} />
             </div>
             {item.text_selection && <blockquote className="my-1.5 text-xs leading-5 text-muted-foreground">
               {item.text_selection.text}
