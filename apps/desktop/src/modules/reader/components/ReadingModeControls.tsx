@@ -19,7 +19,7 @@ export function ReadingModeControls({ preferences: stored, onChange, mode = 'pdf
   const enabled = pdf ? preferences.hoverPreviewEnabled : preferences.reflowHoverSourceEnabled;
   const update = (changes: Partial<ReaderPreferences>) => {
     if (pdf) onChange({ ...stored, pdfMode: current, ...changes });
-    else if ('reflowHoverSourceEnabled' in changes) onChange({ ...stored, ...changes });
+    else if ('reflowHoverSourceEnabled' in changes || 'segmentNoteOpenGesture' in changes) onChange({ ...stored, ...changes });
     else onChange({ ...stored, reflowPreview: { ...reflowPreviewOf(stored), ...changes } });
   };
   const choose = (choice: typeof current) => {
@@ -43,12 +43,11 @@ export function ReadingModeControls({ preferences: stored, onChange, mode = 'pdf
       </>}
       {!pdf && <h3 className="shrink-0 border-b px-1 pb-2 text-sm font-medium">重排悬停设置</h3>}
       <div className={readerPlanBody} data-reader-config-scroll>
-      {pdf && <>
-        <HoverPreviewToggle label="单击打开侧卡" checked={preferences.segmentNoteOpenGesture === 'single'}
+        <HoverPreviewToggle label={pdf ? '单击打开侧卡' : '单击打开片段卡片'} checked={preferences.segmentNoteOpenGesture === 'single'}
           onClick={() => update({ segmentNoteOpenGesture: preferences.segmentNoteOpenGesture === 'single' ? 'modifier' : 'single' })} />
-        <HoverPreviewToggle label="显示片段区域" checked={preferences.showRegions}
-          onClick={() => update({ showRegions: !preferences.showRegions })} />
-      </>}
+        <p className="px-2 text-xs text-muted-foreground">PDF 与重排版共用。关闭后，点击片段边缘的卡片按钮或按住 Alt 单击。</p>
+        {pdf && <HoverPreviewToggle label="显示片段区域" checked={preferences.showRegions}
+          onClick={() => update({ showRegions: !preferences.showRegions })} />}
       <section className="grid gap-2 border-t border-border pt-2">
         <h3 className="px-2 text-xs font-medium">悬停与预览细节</h3>
         <section aria-label={mode === 'pdf' ? 'PDF 片段悬停' : '重排悬停'}>

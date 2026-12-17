@@ -39,7 +39,7 @@ export function SentenceAlignedTranslationContent({ source, savedTranslation, sh
     {aligned ? <div className="grid min-w-0 gap-3">
       {aligned.map(pair => <div key={pair.id} data-reading-segment-uid={segmentUid}
         data-reading-sentence-index={pair.sourceStartIndex} data-reading-sentence-end-index={pair.sourceEndIndex}
-        className={cn('min-w-0 space-y-1 rounded-sm', focusedSentenceIndex !== undefined &&
+        className={cn('min-w-0 space-y-1 rounded-sm hover:bg-primary/5 focus-within:bg-primary/5', focusedSentenceIndex !== undefined &&
           focusedSentenceIndex >= pair.sourceStartIndex && focusedSentenceIndex < pair.sourceEndIndex &&
           'bg-primary/10 ring-1 ring-primary/40')}>
         {showOriginal ? <div lang="en">{preview(pair.source)}</div> : null}

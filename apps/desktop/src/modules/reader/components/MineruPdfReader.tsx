@@ -677,6 +677,10 @@ function MineruPdfReaderBody({
   }, [entry.id, editorScopeKey]);
 
   const toggleSegment = (segment: SourceSegment, sentenceIndex?: number) => {
+    if (!clickOpensRecord && !syncOnlyOnSegmentClick) {
+      readingNavigation?.linkTarget({ ...segmentTarget(segment), sentenceIndex });
+      return;
+    }
     const currentSegmentUid = selectedSegment
       ? logicalSegmentUid(selectedSegment)
       : null;
@@ -707,7 +711,14 @@ function MineruPdfReaderBody({
   };
   const guardedToggleSegment = useGuardedSegmentAction(toggleSegment);
 
-  const openSegmentNotePane = (segment: SourceSegment) => {
+  const openSegmentNotePane = (segment: SourceSegment, toggle = false) => {
+    const open = toggle && recordMemory.panels.find(card => !card.closing &&
+      logicalSegmentUid(card.segment) === logicalSegmentUid(segment));
+    if (open) {
+      if (open.active) closeSegmentOverlay();
+      else recordMemory.closeOther(open.segment.uid);
+      return;
+    }
     const start = performance.now();
     if (!activateSegment(segment, { mode: "segment" })) return;
     requestAnimationFrame(() => metric('panel.note.frame', performance.now() - start));

@@ -40,8 +40,8 @@ const translatedParagraph = (text: string, source = paragraph.text) => new Map<s
   segment_uid: 'p1', page_idx: 0, segment_type: 'paragraph', source_hash: 'hash', source_text: source,
   translated_text: text, status: 'translated', error: null, updated_at: '',
 }]]);
-function surface({ draggable = false, root = 'workspace', entry = 'entry', source = image, content = {}, translations = new Map(), mode = 'source', focusedSentenceIndex,
-  active = false, flashed = false, sentenceLinked = false }: { draggable?: boolean; root?: string; entry?: string; source?: SourceSegment; content?: ReflowComponentContent; translations?: Map<string, TranslatedSegment>; mode?: 'source' | 'translation' | 'bilingual' | 'sentences'; focusedSentenceIndex?: number;
+function surface({ activate = noop, note = noop, draggable = false, root = 'workspace', entry = 'entry', source = image, content = {}, translations = new Map(), mode = 'source', focusedSentenceIndex,
+  active = false, flashed = false, sentenceLinked = false }: { activate?: () => void; note?: () => void; draggable?: boolean; root?: string; entry?: string; source?: SourceSegment; content?: ReflowComponentContent; translations?: Map<string, TranslatedSegment>; mode?: 'source' | 'translation' | 'bilingual' | 'sentences'; focusedSentenceIndex?: number;
   active?: boolean; flashed?: boolean; sentenceLinked?: boolean } = {}) {
   return <TooltipProvider><ToastContext.Provider value={{ notify: () => 'test', dismiss: noop }}>
     <ReflowComponentPreferencesProvider value={{ ...DEFAULT_REFLOW_COMPONENT_PREFERENCES, content }}>
@@ -51,7 +51,7 @@ function surface({ draggable = false, root = 'workspace', entry = 'entry', sourc
           sentenceLinked={sentenceLinked}
           notesBySegmentUid={new Map()} pdfDocument={null} reflowTranslationMode={mode} segmentGroup={buildReflowSegmentGroups([source])[0]}
           translationBySegmentUid={translations} sourceLinkCountBySegmentUid={new Map()} sourceBacklinksBySegmentUid={{}} workspaceRoot={root}
-          onActivateSegment={noop} onOpenSegmentAnnotation={noop} onOpenSegmentNote={noop} onPreviewChange={noop} onRequirePdfDocument={noop}
+          onActivateSegment={activate} onOpenSegmentAnnotation={noop} onOpenSegmentNote={note} onPreviewChange={noop} onRequirePdfDocument={noop}
           onHideSegment={noop} onCopyContent={noop} onCopySourceLink={noop} onOpenSourceBacklink={noop} />
       </ReflowSegmentPreferencesProvider>
     </ReflowComponentPreferencesProvider>
@@ -66,6 +66,28 @@ beforeEach(() => { localStorage.clear(); record = undefined; pending = new Set()
 afterEach(cleanup);
 
 describe('reflow content display', () => {
+  it('keeps double-click and scrolling independent from explicit card actions', () => {
+    vi.useFakeTimers();
+    try {
+      const activate = vi.fn(), note = vi.fn();
+      render(surface({ source: paragraph, activate, note }));
+      const text = screen.getByText(paragraph.text);
+      fireEvent.click(text, { detail: 1 });
+      fireEvent.pointerDown(text);
+      fireEvent.click(text, { detail: 2 });
+      vi.advanceTimersByTime(300);
+      fireEvent.click(text, { detail: 1 });
+      fireEvent.scroll(window);
+      vi.advanceTimersByTime(300);
+      expect(activate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '打开片段卡片' }));
+      expect(note).toHaveBeenCalledWith(paragraph, true);
+      fireEvent.click(text, { detail: 1 });
+      vi.advanceTimersByTime(300);
+      expect(activate).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('drags from the paragraph grip or image, leaving text selectable and stationary images clickable', () => {
     vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 4; isPrimary = true; });
     try {
@@ -308,9 +330,10 @@ describe('reflow content display', () => {
       const source = { ...image, segment_type: 'table' as const, raw_type: 'table',
         markdown: 'Method,Accuracy\nBaseline,87%\nProposed,97%' };
       const ui = render(<ExperimentPanelProvider>{surface({ source, draggable: true })}</ExperimentPanelProvider>);
+      fireEvent.click(screen.getByRole('button', { name: '展开对照' }));
       const start = { buttons: 1, button: 0, clientX: 20, clientY: 10 };
       for (const text of ['Baseline', '97%', '100%']) {
-        const label = screen.getByText(text);
+        const label = screen.getAllByText(text)[0];
         expect(fireEvent.pointerDown(label, start)).toBe(true);
         fireEvent.pointerMove(label, { ...start, clientX: 120 });
         expect(pdfBlockDrag.getState()).toBeNull();
@@ -393,9 +416,10 @@ describe('reflow content display', () => {
     render(surface({ source, mode: 'translation', draggable: true }));
     const original = screen.getByRole('img', { name: '片段原图' });
     expect(screen.queryByLabelText('片段解析后内容')).toBeNull();
-    expect(screen.getByRole('img', { name: /散点图/ })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: /散点图/ })).toBeNull();
     expect(screen.queryByRole('table', { name: '图表数据' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '展开对照' }));
+    expect(screen.getByRole('img', { name: '片段原图' })).toBe(original);
     const data = within(screen.getByRole('table', { name: '图表数据' }));
     expect(data.getByText('96%')).toBeTruthy();
     expect(data.getByText('15 ms')).toBeTruthy();

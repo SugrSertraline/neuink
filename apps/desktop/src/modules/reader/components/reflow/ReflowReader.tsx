@@ -5,6 +5,7 @@ import { ReflowSpotlight } from './ReflowStudy';
 import { ReflowSelectionActions, type IdeaSelection } from './ReflowSelectionActions';
 import { SelectionIdeaDialog } from './SelectionIdeaDialog';
 import type { AssistantContextAddOptions } from '@/shared/types/assistant';
+import { ReflowSentenceAction } from './ReflowSentenceAction';
 import { useReflowTextSelection } from './useReflowTextSelection';
 import { useReflowReadingNavigation } from '../navigation/useReflowReadingNavigation';
 import { reflowJumpTarget } from '../../sourceJump';
@@ -104,6 +105,7 @@ export function ReflowReader({
   onOpenSourceBacklink,
   onAddAssistantContext,
   onTranslateSegment,
+  autoTranslateTextSelection = false,
   onTranslateTextSelection,
 }: {
   controls?: ReturnType<typeof useReflowControls>;
@@ -144,7 +146,7 @@ export function ReflowReader({
   altClickOpensNote?: boolean;
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
-  onOpenSegmentNote: (segment: SourceSegment) => void;
+  onOpenSegmentNote: (segment: SourceSegment, toggle?: boolean) => void;
   onRequirePdfDocument: () => void;
   pdfPreviewError?: string | null;
   onRetryPdfPreview?: () => void;
@@ -155,6 +157,7 @@ export function ReflowReader({
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onTranslateSegment?: (segment: SourceSegment) => void;
+  autoTranslateTextSelection?: boolean;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
 }) {
   const { notify } = useToast();
@@ -511,6 +514,7 @@ export function ReflowReader({
                   sourceBacklinksBySegmentUid={sourceBacklinksBySegmentUid}
                   workspaceRoot={workspaceRoot}
                   onActivateSegment={activateSegment}
+                  recordOpen={recordUids?.includes(segmentGroup.body.uid)}
                   altClickOpensNote={altClickOpensNote}
                   onOpenSegmentAnnotation={onOpenSegmentAnnotation}
                   onOpenSegmentWorkspace={onOpenSegmentWorkspace}
@@ -541,7 +545,11 @@ export function ReflowReader({
       </SegmentRailLayout>
       </ReaderPinnedSegments>
 
-      <ReflowSelectionActions pending={textSelection.pending} onClose={textSelection.close} onTranslate={onTranslateTextSelection}
+      {onTranslateTextSelection && !textSelection.pending && !idea && !preview && <ReflowSentenceAction
+        root={reflowScrollRef} translate={range => textSelection.selectSentence(range, true)} />}
+      <ReflowSelectionActions autoTranslate={autoTranslateTextSelection || textSelection.pending?.translate}
+        onExpandSentence={textSelection.expandSentence}
+        pending={textSelection.pending} onClose={textSelection.close} onTranslate={onTranslateTextSelection}
         onIdea={selection => { setIdea(selection); textSelection.close(); }}
         onAsk={onAddAssistantContext ? ({ segment, text }, intent) => {
           onAddAssistantContext(segment, { selectionText: text,

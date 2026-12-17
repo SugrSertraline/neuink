@@ -180,7 +180,7 @@ export function PdfReaderDocumentPane({
   onInsertSegmentImage?: (segment: SourceSegment) => void;
   onTranslateSegment?: (segment: SourceSegment) => void;
   onOpenSegmentAnnotation: (segment: SourceSegment, annotationId?: string) => void;
-  onOpenSegmentNote: (segment: SourceSegment) => void;
+  onOpenSegmentNote: (segment: SourceSegment, toggle?: boolean) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;

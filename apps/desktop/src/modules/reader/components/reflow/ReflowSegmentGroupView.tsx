@@ -6,7 +6,8 @@ import { findSourceSegment, listItemAddress, requiresListItemChoice } from '@/sh
 import { QuickAnnotationDelete } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { useExperimentPanel } from '../experiment/ExperimentPanel';
 import { experimentMetrics } from '../experiment/experimentData';
-import { ExperimentChart } from '../experiment/ExperimentChart';
+import { ExperimentView } from '../experiment/ExperimentView';
+import { SegmentRecordButton } from '../SegmentRecordButton';
 import { VisualTextDialog } from '../pdf-reader/VisualTextDialog';
 import { BlockDragGrip } from '../pdf-reader/BlockDragGrip';
 import { isPdfBlockDragControl, usePdfBlockDrag } from '../pdf-reader/usePdfBlockDrag';
@@ -91,6 +92,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   sourceBacklinksBySegmentUid,
   workspaceRoot,
   onActivateSegment,
+  recordOpen = false,
   altClickOpensNote = false,
   onOpenSegmentAnnotation,
   onOpenSegmentWorkspace,
@@ -128,10 +130,11 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
     segment: SourceSegment,
     options?: { jumpToPdf?: boolean },
   ) => void;
+  recordOpen?: boolean;
   altClickOpensNote?: boolean;
   onOpenSegmentAnnotation: (segment: SourceSegment) => void;
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
-  onOpenSegmentNote: (segment: SourceSegment) => void;
+  onOpenSegmentNote: (segment: SourceSegment, toggle?: boolean) => void;
   onPreviewChange: (next: ReflowPreviewPointerState | null) => void;
   onRequirePdfDocument: () => void;
   onHideSegment: (segment: SourceSegment) => void;
@@ -184,10 +187,11 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [menuSegment, setMenuSegment] = useState(segmentGroup.body);
   const [showText, setShowText] = useState(false);
+  const [compare, setCompare] = useState(false);
   const openPanel = useExperimentPanel();
-  const metrics = useMemo(() => openPanel && (componentKey === 'table' || componentKey === 'chart') ? experimentMetrics(segmentGroup.body) : [],
-    [openPanel, componentKey, segmentGroup.body]);
-  const canDrag = Boolean(onAddAssistantContext || metrics.length);
+  const metrics = useMemo(() => (componentKey === 'table' || componentKey === 'chart') ? experimentMetrics(segmentGroup.body) : [],
+    [componentKey, segmentGroup.body]);
+  const canDrag = Boolean(onAddAssistantContext || (openPanel && metrics.length));
   const blockDrag = usePdfBlockDrag(`${workspaceRoot}:${entryId}:${segmentGroup.body.uid}`, canDrag);
   const targetSegment = (target: EventTarget | null) => {
     const uid = target instanceof Element ? target.closest<HTMLElement>('[data-reflow-list-item]')?.dataset.reflowListItem : undefined;
@@ -196,6 +200,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [isHiding, setIsHiding] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
+  const cancelTextClick = useRef<() => void>();
   const foldGestureEnabled = foldAvailable && !isHiding && !menuPosition && !tools.peek;
   const foldGestureRef = useFoldLevelGesture({
     enabled: foldGestureEnabled, level: foldLevel, scope: `${workspaceRoot}:${entryId}:${segmentGroup.body.uid}`,
@@ -204,6 +209,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
 
   useEffect(
     () => () => {
+      cancelTextClick.current?.();
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
       }
@@ -260,6 +266,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       aria-keyshortcuts={foldGestureEnabled ? 'Control+ArrowUp Control+ArrowDown' : undefined}
       className={cn(
         "group reflow-segment relative min-w-0 scroll-mt-3 border-b border-border/65 px-2 py-4 outline-none transition-[background-color,opacity,transform] duration-200",
+        componentKey === 'paragraph' && "py-2",
         isHeading && "border-t pt-9 pb-3",
         tools.dim && !flashed && !tools.peek && "opacity-40 focus-within:opacity-100",
         active && !sentenceLinked && focusedSentenceIndex === undefined && "bg-primary/5",
@@ -310,6 +317,22 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           onOpenSegmentNote(segment);
           return;
         }
+        if (event.detail > 0 && !altClickOpensNote && (event.target as Element).closest('[data-reflow-body="paragraph"]')) {
+          // Let a second press start native word selection without mounting a card between clicks.
+          cancelTextClick.current?.();
+          if (event.detail > 1) return;
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => {
+            controller.abort();
+            if (window.getSelection()?.isCollapsed !== false) onActivateSegment(segment, { jumpToPdf: true });
+          }, 240);
+          const cancel = () => { controller.abort(); window.clearTimeout(timer); };
+          cancelTextClick.current = cancel;
+          for (const name of ['pointerdown', 'scroll', 'blur', 'keydown', 'neuink:reader-surface-change']) {
+            window.addEventListener(name, cancel, { capture: true, signal: controller.signal });
+          }
+          return;
+        }
         onActivateSegment(segment, { jumpToPdf: true });
       }}
       onContextMenu={(event) => {
@@ -336,7 +359,8 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           if (requiresListItemChoice(segment)) {
             const bounds = (event.target as HTMLElement).getBoundingClientRect();
             setMenuSegment(segment); setMenuPosition({ x: bounds.left + 16, y: bounds.top + 24 });
-          } else onActivateSegment(segment, { jumpToPdf: true });
+          } else if (altClickOpensNote) onOpenSegmentNote(segment, true);
+          else onActivateSegment(segment, { jumpToPdf: true });
         }
       }}
       onMouseLeave={
@@ -345,7 +369,8 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
       onMouseMove={
         hoverPreviewEnabled
           ? (event) => {
-              if (tools.peek || segmentGroup.body.segment_type === "list") {
+              if (tools.peek || segmentGroup.body.segment_type === "list" ||
+                  (event.target as Element).closest('[data-reading-sentence-index], [data-reflow-tools]')) {
                 onPreviewChange(null);
                 return;
               }
@@ -361,7 +386,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
         onMouseMove={(event) => { event.stopPropagation(); onPreviewChange(null); }}
       />
       <button
-        className="pointer-events-none absolute left-0 top-4 z-[2] grid size-6 -translate-x-[calc(100%+0.75rem)] place-items-center rounded-sm border bg-background/95 text-muted-foreground opacity-0 shadow-sm ring-1 ring-foreground/5 transition-[opacity,background-color,color] duration-150 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+        className="pointer-events-none absolute left-0 top-2 z-[2] grid size-6 -translate-x-[calc(100%+0.75rem)] place-items-center rounded-sm border bg-background/95 text-muted-foreground opacity-0 shadow-sm ring-1 ring-foreground/5 transition-[opacity,background-color,color] duration-150 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
         title="隐藏此重排元素"
         type="button"
         onClick={(event) => {
@@ -373,8 +398,9 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
         <EyeOff size={13} aria-hidden="true" />
       </button>
       <div className="min-w-0">
-        <div data-reflow-tools className="mb-2">
-          <div className="reflow-segment-metadata flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 text-xs text-muted-foreground">
+        <div data-reflow-tools className="mb-2 flex min-w-0 items-center gap-1"
+          data-quiet={componentKey === 'paragraph' && !recordOpen && !hasNote && !groupAnnotations.length && !sourceLinkCount || undefined}>
+          <div className="reflow-segment-metadata flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 text-xs text-muted-foreground">
             {canDrag && !requiresListItemChoice(segmentGroup.body) && <BlockDragGrip experiment={Boolean(metrics.length)} />}
             <Badge variant="outline" className="h-6 shrink-0">
               {segmentDisplayLabel(segmentGroup.body)}
@@ -388,6 +414,11 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
                 openPanel({ metrics, page: segmentGroup.body.page_idx + 1, trigger: event.currentTarget });
               }}>
               <ChartNoAxesCombined aria-hidden />可视化
+            </Button>}
+            {metrics.length > 0 && <Button type="button" size="xs" variant={compare ? 'secondary' : 'ghost'}
+              className="shrink-0" aria-expanded={compare}
+              onClick={event => { event.stopPropagation(); onPreviewChange(null); setCompare(value => !value); }}>
+              {compare ? '收起对照' : '展开对照'}
             </Button>}
             {isVisualReflowComponent(componentKey) && (segmentGroup.body.bbox || componentKey !== 'figure') &&
               <Button type="button" size="xs" variant="ghost" className="shrink-0" title="选取图中文字或复制全部"
@@ -440,6 +471,8 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
             <MineruMetadataBadges segment={segmentGroup.body} />
             </div>
           </div>
+          {!requiresListItemChoice(segmentGroup.body) && <SegmentRecordButton open={recordOpen}
+            onToggle={() => { onPreviewChange(null); onOpenSegmentNote(segmentGroup.body, true); }} />}
         </div>
           <div {...tools.hoverHandlers} data-block-drag-enabled={canDrag ? '' : undefined} data-reflow-body={segmentGroup.body.segment_type} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
           <ReflowGroupContent
@@ -473,6 +506,11 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
               <FoldTranslationButton key={`${segmentGroup.body.uid}:${foldLevel}`} root={workspaceRoot} entryId={entryId} title={fold.title} record={foldRecord} level={foldLevel} /> : undefined}
           />
           </div>
+          {metrics.length > 0 && <section hidden={!compare} aria-label="实验图表" data-experiment-chart=""
+            className="@container mt-2 min-w-0 border-t pt-1 text-foreground"
+            onClick={event => event.stopPropagation()} onMouseMove={event => event.stopPropagation()}>
+            <ExperimentView metrics={metrics} detail open={compare} />
+          </section>}
           {foldAvailable && foldRecord && foldLevel !== 'full' ? <ContentPreviewDialog className="mt-2" label="查看原文依据" title="原文依据">
             <div className="mt-1 space-y-1">{foldRecord.brief.map((sentence, index) =>
               <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid}>{sentence}</div>)}</div>
@@ -631,9 +669,6 @@ function ReflowGroupContent({
         translationMissingAction={foldedTranslationMissing ? foldTranslationAction : undefined}
         workspaceRoot={workspaceRoot}
       />
-
-      {reflowComponentKeyForGroup(segmentGroup) === 'table' && (content.image || content.parsed || content.translation) &&
-        <ExperimentChart segment={segment} />}
 
       {componentPreferences.supportingText.visible ? segmentGroup.captions.map((caption) => (
         <RoleText

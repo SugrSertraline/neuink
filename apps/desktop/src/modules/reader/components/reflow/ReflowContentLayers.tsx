@@ -42,7 +42,7 @@ export function ReflowContentLayers({ segment, content, relatedImagePath, entryI
       {multiple && segment.segment_type !== 'heading' ? <LayerLabel>{content.parsed ? (textParagraph ? '源语言与中文译文' : '解析后内容与翻译') : (textParagraph ? translationLabel ?? '中文译文' : '翻译')}</LayerLabel> : null}
       {pairedContent}
     </section> : <>
-    {content.parsed ? <section aria-label="片段解析后内容">
+    {content.parsed ? <section data-reflow-original="" aria-label="片段解析后内容">
       {multiple ? <LayerLabel>{textParagraph ? '源语言' : '解析后内容'}</LayerLabel> : null}
       {parsed && !resolveSourceSnapshotAssetUrl(parsed, workspaceRoot, entryId) ? parsedContent ?? preview(parsed) : <Unavailable>此片段没有独立的解析内容。</Unavailable>}
     </section> : null}

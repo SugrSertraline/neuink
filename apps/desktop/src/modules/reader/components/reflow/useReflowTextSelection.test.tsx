@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import type { SourceSegment } from '@/shared/types/domain';
 import { readReflowSelection, useReflowTextSelection } from './useReflowTextSelection';
+import { reflowSentence } from './reflowSentence';
 import { hoverInteractionBlocked } from '@/components/ui/hover-interactions';
 const segment: SourceSegment = { uid: 's', text: 'Full paragraph context', markdown: null, page_idx: 2, segment_type: 'paragraph', bbox: null };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.getSelection()?.removeAllRanges(); });
@@ -23,6 +24,23 @@ it('captures the exact excerpt and refuses selections spanning another passage o
   expect(readReflowSelection(ui.getByTestId('other-pane'), [segment], selection)).toBeNull();
   expect(readReflowSelection(root, [segment], select(chosen, ui.getByText('Second text')))).toBeNull();
 });
+it('expands only within one rendered source sentence, including markup and abbreviations', () => {
+  const ui = render(<div data-reading-selection-source="s" data-reflow-body="paragraph">
+    <section data-reflow-original=""><p>See Fig. 2 for <em>results</em> at 3.5%. More results.</p><p>第一句。第二句。</p></section>
+    <div data-reading-sentence-index="0"><div lang="en"><p>Already paired.</p></div></div>
+  </div>);
+  const range = document.createRange();
+  range.selectNodeContents(ui.getByText('results'));
+  expect(reflowSentence(range)?.toString()).toBe('See Fig. 2 for results at 3.5%.');
+  range.setEnd(ui.container.querySelector('p')!.lastChild!, 14);
+  expect(reflowSentence(range)).toBeUndefined();
+  range.setStart(ui.getByText('第一句。第二句。').firstChild!, 5);
+  range.collapse(true);
+  expect(reflowSentence(range)?.toString()).toBe('第二句。');
+  range.selectNodeContents(ui.getByText('Already paired.'));
+  expect(reflowSentence(range)).toBeUndefined();
+});
+
 it('dismisses on reader scrolling but permits interaction inside the selection toolbar', () => {
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   function Reader() {

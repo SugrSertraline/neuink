@@ -495,7 +495,13 @@ function ReflowEntryReaderBody({
 
   const preview = reflowPreviewOf(readerPreferences);
   const displayOptions = { ...storedDisplayOptions, original: effectiveFoldOriginal(fold.level, storedDisplayOptions.original) };
+  const modifierOpensNote = readerPreferences.segmentNoteOpenGesture === 'modifier';
   const activateSegmentFromClick = useGuardedSegmentAction((segment) => {
+    if (modifierOpensNote && !suppressClickOverlay) {
+      readingNavigation?.linkTarget(segmentTarget(segment));
+      onSegmentClick?.(segment);
+      return;
+    }
     const existing = recordMemory.panels.find(card => !card.active && !card.closing && card.segment.uid === segment.uid);
     if (existing && !suppressClickOverlay && readerPreferences.closeSegmentOverlayOnSameSegmentClick) {
       recordMemory.closeOther(segment.uid);
@@ -771,15 +777,19 @@ function ReflowEntryReaderBody({
           translationBySegmentUid={translationBySegmentUid}
           workspaceRoot={workspaceRoot}
           onActivateSegment={activateSegmentFromClick}
-          altClickOpensNote={
-            false
-          }
+          altClickOpensNote={modifierOpensNote && !suppressClickOverlay}
           onOpenSegmentAnnotation={segment => {
             if (!activateSegment(segment)) return;
             setEditingAnnotation(null);
             setSegmentOverlayOpen(true);
           }}
-          onOpenSegmentNote={segment => {
+          onOpenSegmentNote={(segment, toggle) => {
+            const open = toggle && recordMemory.panels.find(card => !card.closing && card.segment.uid === segment.uid);
+            if (open) {
+              if (open.active) requestCloseSegmentOverlay();
+              else recordMemory.closeOther(open.segment.uid);
+              return;
+            }
             if (!activateSegment(segment)) return;
             if (!recordMemory.panelUids.includes(segment.uid)) revealRecord.current = segment.uid;
             setEditingAnnotation(undefined);
@@ -796,6 +806,7 @@ function ReflowEntryReaderBody({
           onOpenSourceBacklink={onOpenSourceBacklink}
           onAddAssistantContext={onAddAssistantContext ? (segment, options) =>
             onAddAssistantContext(readingAssistantContext(entry, segment, options), options) : undefined}
+          autoTranslateTextSelection={readerPreferences.autoTranslateTextSelection}
           onTranslateTextSelection={({ segment, text }) => translateTextSelection({ root: workspaceRoot, entryId: entry.id, entryTitle: entry.title, text, context: segment.markdown ?? segment.text })}
           onTranslateSegment={!translationBusy ? translateSingleSegment : undefined}
         /></FoldReaderProvider>

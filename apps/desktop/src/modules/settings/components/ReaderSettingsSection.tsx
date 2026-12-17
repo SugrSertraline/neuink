@@ -13,7 +13,7 @@ export function ReaderSettingsSection({ props }: { props: SettingsPanelLayoutPro
   return <SettingsPage tab="reader" title="阅读与批注" description="选择常用的阅读方式，阅读中也可以从工具栏切换。">
     <SettingsGroup id="reader-mode" title="PDF 阅读预设" description="每档分别保存悬停、侧卡与区域显示设置。重排视图从左侧单独打开。">
       <ReadingModePicker preferences={p} onChange={props.onReaderPreferencesChange} value={readingMode(p)} onSelect={mode => props.onReaderPreferencesChange(withReadingMode(p, mode))} />
-      <SettingSwitch id="reader-open-note" label="单击打开侧卡" description="跟随当前 PDF 阅读方案。分屏联动时单击只定位对侧。"
+      <SettingSwitch id="reader-open-note" label="单击打开侧卡" description="同时用于 PDF 与重排版。关闭后可点击片段边缘的卡片按钮或按住 Alt 单击。分屏联动时单击只定位对侧。"
         checked={p.segmentNoteOpenGesture === 'single'} onCheckedChange={enabled => update({ segmentNoteOpenGesture: enabled ? 'single' : 'modifier' })} />
       <SettingSwitch id="reader-open-pdf" label="打开条目时直接阅读" description="关闭后先显示条目概览。" checked={p.openEntryPdfByDefault ?? true} onCheckedChange={openEntryPdfByDefault => update({ openEntryPdfByDefault })} />
     </SettingsGroup>

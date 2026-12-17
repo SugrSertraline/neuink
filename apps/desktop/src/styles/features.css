@@ -949,6 +949,14 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
   font-size: .75rem;
   line-height: 1rem;
 }
+::highlight(reflow-sentence) { background-color: color-mix(in srgb, var(--primary) 10%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .reflow-segment [data-reflow-tools][data-quiet] { transition: opacity 120ms; }
+  .reflow-segment:not(:hover):not(:focus-within) [data-reflow-tools][data-quiet] {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .reflow-segment-metadata { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .reflow-segment-metadata::-webkit-scrollbar { height: 4px; }
 .reflow-segment-metadata::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }

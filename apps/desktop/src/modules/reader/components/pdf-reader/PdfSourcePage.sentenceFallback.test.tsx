@@ -289,6 +289,27 @@ describe('PDF sentence translation fallback', () => {
     expect(ui.hit.querySelector('[data-pdf-translation-region]')?.textContent).toContain(alignedText);
   });
 
+  it('translates just the chosen sentence once without opening or closing the record', async () => {
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
+      value: () => new DOMRect(20, 60, 400, 20) });
+    try {
+      const translate = vi.fn().mockResolvedValue('译文');
+      const ui = setup({ autoTranslateTextSelection: false, onTranslateTextSelection: translate,
+        onCloseSegmentOverlay: vi.fn(), hoverPreviewEnabled: false, hoverRegionOnly: true, sentenceHoverEnabled: false });
+      ui.hover();
+      expect(translate).not.toHaveBeenCalled();
+      fireEvent.click(ui.getByRole('button', { name: '翻译此句' }));
+      await act(async () => { vi.advanceTimersByTime(600); await Promise.resolve(); });
+      expect(translate).toHaveBeenCalledTimes(1);
+      expect(translate).toHaveBeenCalledWith(expect.objectContaining({ text: 'The model predicts future traffic.' }));
+      expect(ui.props.onToggleSegment).not.toHaveBeenCalled();
+      expect(ui.props.onCloseSegmentOverlay).not.toHaveBeenCalled();
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      delete (Range.prototype as { getBoundingClientRect?: () => DOMRect }).getBoundingClientRect;
+    }
+  });
+
   it.each([false, true])('right-side button selects without opening notes (auto translate: %s)', async autoTranslateTextSelection => {
     Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
       value() { return new DOMRect(20, 60, 400, 20); } });

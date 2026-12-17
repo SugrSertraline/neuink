@@ -50,6 +50,7 @@ export type PendingPdfTextSelection = {
 
 export type PdfTextSelectionToolbarProps = {
   onIdea?: (input: { segment: SourceSegment; text: string }) => void;
+  onExpandSentence?: () => void;
   autoTranslate?: boolean;
   visible?: boolean;
   pending: PendingPdfTextSelection | null;
@@ -62,13 +63,14 @@ export type PdfTextSelectionToolbarProps = {
 export function PdfTextSelectionToolbar(props: PdfTextSelectionToolbarProps) {
   const host = useContext(ReadingSelectionToolbarContext);
   const owner = useId();
-  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea]);
+  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onExpandSentence, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea]);
   useEffect(() => () => host?.release(owner), [host, owner]);
   return host ? null : <PdfTextSelectionToolbarContent {...props} />;
 }
 
 export function PdfTextSelectionToolbarContent({
   onIdea,
+  onExpandSentence,
   autoTranslate = false,
   visible = true,
   pending: incomingPending,
@@ -311,6 +313,7 @@ export function PdfTextSelectionToolbarContent({
         translationLabel={pending.original ? '查看原文' : undefined} translationFailed={Boolean(translationError)} panel={panel} onClose={close}
         pinned={position.pinned} onTogglePin={position.toggle} dragHandleProps={position.handleProps}
         selectionAvailable={Boolean(incomingPending)}
+        onExpandSentence={incomingPending && panel !== 'annotation' ? onExpandSentence : undefined}
         onTranslate={pending.original || onTranslate ? () => void translate() : undefined}
         onAsk={onAsk ? intent => { if (incomingPending) onAsk({ segment:incomingPending.segment, text:incomingPending.selection.text }, intent); } : undefined}
         onIdea={onIdea ? () => { if (incomingPending) onIdea({ segment: incomingPending.segment, text: incomingPending.selection.text }); } : undefined}
