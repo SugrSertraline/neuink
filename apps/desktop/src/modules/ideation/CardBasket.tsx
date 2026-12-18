@@ -26,10 +26,10 @@ export function CardBasket({ entries, onOpenSource, onOpenIdeation }: {
   return <div className="card-basket-area" ref={host}>
     <aside ref={panel} style={style} aria-label="卡片篮" data-expanded={expanded}
       className="card-basket rounded-md border bg-card text-card-foreground shadow-sm">
-      <header className="flex min-w-0 flex-wrap items-center gap-0.5 p-1">
+      <header className="flex min-w-0 flex-nowrap items-center gap-0.5 p-1">
         <Button size="icon-xs" variant="ghost" className="touch-none cursor-grab active:cursor-grabbing"
           aria-label="移动卡片篮" title="拖动，或用方向键移动，Home 复位" {...handle}><GripHorizontal aria-hidden="true" /></Button>
-        <Button size="xs" variant="ghost" className="min-w-0 px-1.5" aria-expanded={expanded}
+        <Button size="xs" variant="ghost" className="min-w-0 shrink px-1.5" aria-expanded={expanded}
           aria-controls={expanded ? id : undefined} onClick={() => setExpanded(!expanded)}>
           <span className="truncate">卡片篮 {basketCardIds.length}</span>
         </Button>

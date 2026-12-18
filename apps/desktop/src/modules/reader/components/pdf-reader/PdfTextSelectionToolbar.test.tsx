@@ -252,10 +252,25 @@ it('exposes the reason on disabled extraction and leaves highlight and translati
   const card = ui.getByRole('button', { name: '提卡' });
   expect(card.getAttribute('title')).toBe(message);
   expect(card.getAttribute('aria-disabled')).toBe('true');
+  expect(card.className).toContain('aria-disabled:opacity-50');
+  expect(ui.queryByRole('status')).toBeNull();
+  fireEvent.pointerEnter(card);
+  expect(ui.getByRole('status').textContent).toBe(message);
+  expect(card.getAttribute('aria-describedby')).toBe(ui.getByRole('status').id);
+  fireEvent.pointerLeave(card);
+  expect(ui.queryByRole('status')).toBeNull();
   fireEvent.click(card);
   expect(onExtractCard).not.toHaveBeenCalled();
+  expect(ui.getByRole('status').textContent).toBe(message);
   expect((ui.getByRole('button', { name: '仅高亮' }) as HTMLButtonElement).disabled).toBe(false);
   expect((ui.getByRole('button', { name: '翻译' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('shows the ineligible extraction reason immediately in card-only mode', () => {
+  const message = '首期请在同一段内划选（含公式可改用重排视图或手动建卡）。';
+  const ui = render(<ReadingSelectionToolbarControls cardOnly text={pending.selection.text}
+    cardEligibility={{ eligible: false, reason: 'boundary', message }} onExtractCard={vi.fn()} />);
+  expect(ui.getByRole('status').textContent).toBe(message);
 });
 
 it('cannot extract in demonstration mode even if supplied an eligible selection and handler', () => {

@@ -17,7 +17,8 @@ export function useCardBasketPosition() {
     const box = panel.current;
     if (!area || !box) return;
     const measure = () => {
-      setLimits({ x: area.clientWidth - box.offsetWidth, y: area.clientHeight - box.offsetHeight });
+      const next = { x: area.clientWidth - box.offsetWidth, y: area.clientHeight - box.offsetHeight };
+      setLimits(prev => prev && prev.x === next.x && prev.y === next.y ? prev : next);
     };
     measure();
     const observer = new ResizeObserver(measure);

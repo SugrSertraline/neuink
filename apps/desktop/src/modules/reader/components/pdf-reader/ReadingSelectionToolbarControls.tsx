@@ -1,5 +1,5 @@
 import { ClipboardCopy, Highlighter, Info, Languages, Lightbulb, Loader2, MessageSquareText, Pin, TextSelect, X } from 'lucide-react';
-import type { HTMLAttributes } from 'react';
+import { useEffect, useId, useState, type HTMLAttributes } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { SelectionCardEligibility } from '../selectionCardEligibility';
@@ -35,6 +35,17 @@ export function ReadingSelectionToolbarControls({
 }) {
   const busy = demonstration || saving;
   const actionBusy = busy || !selectionAvailable;
+  const cardIneligibleMessage = !demonstration && !actionBusy && cardEligibility?.eligible === false
+    ? cardEligibility.message
+    : null;
+  const cardHintId = useId();
+  const [hoveredCardHint, setHoveredCardHint] = useState(false);
+  const [pinnedCardHint, setPinnedCardHint] = useState(false);
+  useEffect(() => {
+    setHoveredCardHint(false);
+    setPinnedCardHint(false);
+  }, [text, cardIneligibleMessage]);
+  const showCardHint = Boolean(cardIneligibleMessage && (cardOnly || hoveredCardHint || pinnedCardHint));
   const actions = [
     ...(!cardOnly ? [{ label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
       selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate }] : []),
@@ -81,14 +92,31 @@ export function ReadingSelectionToolbarControls({
           {label}
         </Button>)}
       {(onExtractCard || demonstration) && <Button variant="outline" size="sm" type="button"
+        className={cn(demonstration && 'disabled:opacity-100 aria-disabled:opacity-100')}
         disabled={actionBusy} aria-disabled={actionBusy || !cardEligibility?.eligible}
+        aria-describedby={showCardHint ? cardHintId : undefined}
         title={cardEligibility?.eligible === false ? cardEligibility.message : undefined}
-        onClick={event => { if (cardEligibility?.eligible && !actionBusy) onExtractCard?.(); else event.preventDefault(); }}>提卡</Button>}
+        onPointerEnter={() => { if (cardIneligibleMessage) setHoveredCardHint(true); }}
+        onPointerLeave={() => setHoveredCardHint(false)}
+        onFocus={() => { if (cardIneligibleMessage) setHoveredCardHint(true); }}
+        onBlur={() => setHoveredCardHint(false)}
+        onClick={event => {
+          if (cardEligibility?.eligible && !actionBusy) {
+            onExtractCard?.();
+          } else {
+            event.preventDefault();
+            if (cardIneligibleMessage) setPinnedCardHint(true);
+          }
+        }}>提卡</Button>}
       {!cardOnly && <button aria-label="复制选中文字" title="复制选中文字" type="button" disabled={busy}
         className={cn('grid size-8 place-items-center rounded border hover:bg-muted disabled:opacity-50', demonstration && 'disabled:opacity-100')}
         onClick={demonstration ? undefined : onCopy}>
         <ClipboardCopy size={14} aria-hidden="true" />
       </button>}
     </div>
+    {showCardHint && <p id={cardHintId} role="status" className="mt-2 flex items-start gap-1.5 rounded-md bg-muted/50 px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+      <Info size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+      <span>{cardIneligibleMessage}</span>
+    </p>}
   </>;
 }

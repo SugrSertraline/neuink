@@ -147,6 +147,9 @@ it('clamps position when the drawer reserves space or the content shrinks, and s
   await waitFor(() => expect(authority()).toBe('first,second'));
   const panel = screen.getByRole('complementary', { name: '卡片篮' });
   const handle = screen.getByRole('button', { name: '移动卡片篮' });
+  const header = panel.querySelector('header')!;
+  expect(header.className).toContain('flex-nowrap');
+  expect(header.className).not.toContain('flex-wrap');
   expect(panel.style.left).toBe('672px');
   fireEvent.keyDown(handle, { key: 'ArrowLeft' });
   fireEvent.keyDown(handle, { key: 'ArrowUp' });

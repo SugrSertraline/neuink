@@ -6,6 +6,7 @@ import type { SourceSegment } from '@/shared/types/domain';
 import { readReflowSelection, useReflowTextSelection } from './useReflowTextSelection';
 import { reflowSentence } from './reflowSentence';
 import { hoverInteractionBlocked } from '@/components/ui/hover-interactions';
+import { BilingualHeading } from '../BilingualHeading';
 const segment: SourceSegment = { uid: 's', text: 'Full paragraph context', markdown: null, page_idx: 2, segment_type: 'paragraph', bbox: null };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.getSelection()?.removeAllRanges(); });
 function select(node: HTMLElement, other = node) {
@@ -134,4 +135,39 @@ it('retains the list item for existing tools, and binds a card to the persisted 
   </div>);
   const result = readReflowSelection(ui.getByTestId('reader'), [list], select(ui.getByText('Chosen list item')), true);
   expect(result).toMatchObject({ segment: { uid: 'list:list-item:0' }, cardEligibility: { eligible: true, segmentUid: 'list', quote: 'Chosen' } });
+});
+
+it('marks bilingual heading source and translation halves accurately for card selection', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const englishHeading: SourceSegment = { ...segment, uid: 'h-en', segment_type: 'heading', text: '2.1 Method Overview' };
+  const chineseHeading: SourceSegment = { ...segment, uid: 'h-zh', segment_type: 'heading', text: '2.1 方法总览与评估' };
+  const ui = render(<div data-testid="reader">
+    <div data-reading-selection-source="h-en" data-reading-selection-card-segment="h-en">
+      <BilingualHeading source="## 2.1 Method Overview" translation="2.1 方法总览与评估" renderText={text => <span>{text}</span>} />
+    </div>
+    <div data-reading-selection-source="h-zh" data-reading-selection-card-segment="h-zh">
+      <BilingualHeading source="## 2.1 方法总览与评估" translation="2.1 Method Overview" renderText={text => <span>{text}</span>} />
+    </div>
+  </div>);
+  const root = ui.getByTestId('reader');
+  const enSource = ui.getAllByText('2.1 Method Overview')[0];
+  const enTranslated = ui.getAllByText('方法总览与评估')[0];
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enSource), true)?.cardEligibility).toMatchObject({
+    eligible: true, segmentUid: 'h-en',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enSource, enTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
+  // Reverse order: Chinese source renders second after English translation, but still owns origin="source".
+  const zhTranslated = ui.getAllByText('2.1 Method Overview')[1];
+  const zhSource = ui.getAllByText('方法总览与评估')[1];
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(zhSource), true)?.cardEligibility).toMatchObject({
+    eligible: true, segmentUid: 'h-zh',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(zhTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
 });

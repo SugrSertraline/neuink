@@ -22,9 +22,12 @@ export function BilingualHeading({ source, translation, renderText }: {
   const prefix = first.match(number)?.[1];
   const trailing = prefix && second.match(number)?.[1] === prefix ? second.replace(number, '') : second;
 
+  const firstOrigin = first === second || !reverse ? 'source' : 'derived';
+  const secondOrigin = reverse ? 'source' : 'derived';
+
   return <div role="group" aria-label="双语标题" className="flex min-w-0 flex-wrap items-baseline gap-x-[0.65em] gap-y-1 font-semibold text-foreground">
-    <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">{renderText(first)}</div>
-    {first !== second && <div className="min-w-0 max-w-full font-medium text-foreground/75 [overflow-wrap:anywhere]">{renderText(trailing)}</div>}
+    <div data-reading-selection-origin={firstOrigin} className="min-w-0 max-w-full [overflow-wrap:anywhere]">{renderText(first)}</div>
+    {first !== second && <div data-reading-selection-origin={secondOrigin} className="min-w-0 max-w-full font-medium text-foreground/75 [overflow-wrap:anywhere]">{renderText(trailing)}</div>}
   </div>;
 }
 
