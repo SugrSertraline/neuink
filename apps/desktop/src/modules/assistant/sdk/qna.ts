@@ -37,6 +37,7 @@ import type {
   AssistantComposerSnapshot,
   AssistantEntryMetaProposal,
   AssistantEntryMetaTarget,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan,
@@ -50,6 +51,8 @@ import { answerVerification } from './answerVerification';
 import { normalizeCitedSources, uniqueConversationSources } from './citationSources';
 
 import { createAgentDriver, agentExecutors } from './agentDriver';
+import { createDynamicImageRuntimeState } from './dynamicImageBlocks';
+import { buildPendingImageIndexesMessage } from './imageSummary';
 import { SourceLedger } from '../runtime/sourceLedger';
 import { assistantContextCharBudget } from './contextBudget';
 import { createAssistantTools, type ToolRuntimeState } from './tools';
@@ -97,8 +100,10 @@ export async function answerWithGroundedAgent({
   composerSnapshot,
   tagMentionScopes,
   browserTabTarget,
+  conversationId,
   conversationHistory = [],
   conversationMemory,
+  images = [],
   currentEntry,
   currentNote,
   onAnswerReset,
@@ -131,9 +136,11 @@ export async function answerWithGroundedAgent({
   composerSnapshot?: AssistantComposerSnapshot | null;
   tagMentionScopes?: Record<string, ScopeSnapshot>;
   browserTabTarget?: BrowserTabTarget | null;
+  conversationId?: string;
   conversationHistory?: ConversationMessage[];
   /** The newest persisted compaction checkpoint, sent as the first conversation turn. */
   conversationMemory?: AssistantConversationMemory | null;
+  images?: AssistantImageAttachment[];
   currentEntry?: { id: string; title: string } | null;
   currentNote?: AssistantActiveNote | null;
   onAnswerReset?: () => void;
@@ -172,6 +179,12 @@ export async function answerWithGroundedAgent({
   const historicalEvents = conversationHistory.flatMap(message => message.tool_events ?? [])
     .filter(event => event.status === 'done' && event.researchPapers?.length);
   const ledger = new SourceLedger(new Map(execution?.get<Array<[number, ConversationSourceLink]>>('sources') ?? historicalSources));
+  const dynamicPreviewRunId = execution?.record.id ?? `run-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const dynamicImages = createDynamicImageRuntimeState({
+    runId: dynamicPreviewRunId,
+    root,
+    conversationId
+  });
   const runtime = await createAssistantTools({
     tagMentionScopes,
     execution,
@@ -187,7 +200,10 @@ export async function answerWithGroundedAgent({
     availableEntries,
     contextSnapshot,
     browserTabTarget,
+    conversationId,
     conversationHistory,
+    images,
+    dynamicImages,
     contextBudget: assistantContextCharBudget(settings.max_context_length),
     currentEntry,
     currentNote,
@@ -252,8 +268,15 @@ export async function answerWithGroundedAgent({
   const transcriptModel = { profileId: settings.id, model: settings.model, protocol: resolveLlmApiProtocol(settings.api_protocol) };
   const memoryPart = conversationHistory[lastMemoryCheckpointIndex(conversationHistory)]?.parts?.find(part => part.type === 'memory');
   const currentMemory = conversationMemory ?? (memoryPart?.type === 'memory' ? memoryPart.memory : null);
-  const prepared = prepareContextRequest({ history: renderConversationContext(conversationHistory, transcriptModel, currentMemory),
-    workspace, question, observations: availabilityNotes, policy: { mode: invocationPlan?.executionMode ?? 'act',
+  const renderedHistory = renderConversationContext(conversationHistory, transcriptModel, currentMemory);
+  const imageIndexesMessage = await buildPendingImageIndexesMessage({
+    root,
+    conversationId,
+    history: renderedHistory,
+    currentTurnImageIds: new Set(images.map(image => image.imageId))
+  });
+  const prepared = prepareContextRequest({ history: renderedHistory,
+    workspace, question, images, dynamicPreviewRunId, imageIndexesMessage, observations: availabilityNotes, policy: { mode: invocationPlan?.executionMode ?? 'act',
       write_policy: invocationPlan?.writePolicy ?? 'proposal_only', source_policy: invocationPlan?.sourcePolicy ?? 'mixed',
       required_tools: invocationPlan?.requiredToolIds ?? [] } });
   const initialMessages = [...prepared.messages.slice(0, prepared.historyLength), ...prepared.inputMessages];
@@ -268,6 +291,7 @@ export async function answerWithGroundedAgent({
   const driver = createAgentDriver({
     budget,
     settings,
+    dynamicImages,
     runStartIndex: recording.startIndex,
     initialMemory: currentMemory,
     initialUsage: execution?.get<AssistantContextUsage>('contextUsage:main') ?? latestContextUsage(conversationHistory, transcriptModel),

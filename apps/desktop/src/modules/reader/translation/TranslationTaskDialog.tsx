@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock3, Eye, RotateCcw } from 'lucide-react';
+import { Eye, RotateCcw } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { hasSegmentText } from './translationEligibility';
+import { ReaderTaskBody, ReaderTaskProgress, ReaderTaskRow, ReaderTaskStatus, ReaderTaskTable,
+  taskDialogClass, taskFooterClass, taskFilterRowClass, taskFiltersClass } from '../components/ReaderTaskLayout';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -11,7 +15,6 @@ import {
   DialogTitle
 } from '@/components/ui/dialog';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { Progress } from '@/components/ui/progress';
 import type { EntryTranslation, JobProgress, TranslatedSegmentStatus } from '@/shared/ipc/workspaceApi';
 import type { SegmentType, SourceSegment } from '@/shared/types/domain';
 import { ReadingExportButton } from '../export/ReadingExportButton';
@@ -74,7 +77,7 @@ export function TranslationTaskDialog({
     [translation]
   );
   const rows = useMemo(
-    () => segments.map((segment) => {
+    () => segments.filter(hasSegmentText).map((segment) => {
       const translated = statuses.get(segment.uid);
       return {
         segment,
@@ -97,6 +100,8 @@ export function TranslationTaskDialog({
     return current;
   }, { all: 0, pending: 0, translated: 0, failed: 0 });
   const completedCount = counts.translated;
+  const selectedCount = rows.filter(row => selected.has(row.segment.uid) && row.status !== 'skipped').length;
+  const blankCount = segments.length - rows.length;
   const paused = !busy && translation?.status === 'paused' && Boolean(translation.task);
   const taskLocked = busy || paused || Boolean(stopPending);
   const displayedCompleted = busy && progress ? progress.current : completedCount;
@@ -165,154 +170,130 @@ export function TranslationTaskDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-guide="translation-task" className="w-[min(92vw,64rem)] max-w-none gap-3 sm:max-w-none">
+      <DialogContent data-guide="translation-task" layout="bounded" className={taskDialogClass}>
         <DialogHeader>
           <DialogTitle>翻译任务</DialogTitle>
           <DialogDescription>
-            选择需要英译中的区域类型或具体 Block。行内公式与行间公式将保持原格式。
+            自动跳过空白片段。同一 API 自动排队，关闭窗口后任务继续。
           </DialogDescription>
         </DialogHeader>
 
-        <div
-          aria-live="polite"
-          className="grid gap-2 rounded-md border border-primary/20 bg-primary/5 px-3 py-2"
-          role="status"
-        >
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Clock3 aria-hidden="true" className="shrink-0 text-primary" size={15} />
-            <span>
-              {busy || stopPending
-                ? `${runningMessage || '正在翻译'} · ${displayedCompleted}/${displayedTotal}`
-                : `${translation?.status === 'paused' ? '已暂停' : translation?.status === 'canceled' ? '已取消' : '翻译进度'}：已完成 ${completedCount}/${rows.length}`}
-            </span>
-          </div>
-          <Progress value={progressValue} />
-          {(busy || paused) && (onPause || onCancel || onResume) ? <div className="flex flex-wrap items-center gap-2">
-            {paused && onResume ? <Button size="xs" disabled={Boolean(stopPending)} onClick={onResume}>继续翻译</Button> : null}
-            {onPause ? <Button size="xs" variant="outline" disabled={Boolean(stopPending)} onClick={onPause}>暂停翻译</Button> : null}
-            {onCancel ? <Button size="xs" variant="outline" disabled={Boolean(stopPending)} onClick={onCancel}>取消翻译</Button> : null}
-            <span className="text-xs text-muted-foreground">{paused ? `任务已保留，剩余 ${translation?.task?.remaining_segment_uids.length ?? 0} 个片段；继续后处理原选择范围。` : '暂停可继续当前任务；取消结束任务，已有译文保留。'}</span>
-          </div> : null}
-          {!busy && translation?.status === 'canceled' ? <p className="text-xs text-muted-foreground">翻译任务已取消，已有译文保留。如有需要，请重新选择内容创建新任务。</p> : null}
-          {!busy && translation?.error && counts.failed === 0 ? <p className="text-xs text-destructive" role="alert">翻译任务失败，已有译文已保留。请检查模型连接后重新选择未完成内容翻译。</p> : null}
-          {!busy && counts.failed > 0 ? <p className="text-xs text-destructive" role="alert">{counts.failed} 个片段翻译失败，已有译文已保留；可使用下方“重试失败项”。</p> : null}
-        </div>
+        <ReaderTaskBody>
+          <ReaderTaskProgress label="翻译进度" value={progressValue} title={busy || stopPending
+            ? `${runningMessage || '正在翻译'} · ${displayedCompleted}/${displayedTotal}`
+            : `${translation?.status === 'paused' ? '已暂停' : translation?.status === 'canceled' ? '已取消' : '翻译进度'}：已完成 ${completedCount}/${rows.length}`}>
+            {blankCount > 0 && <p className="text-xs text-muted-foreground">已跳过 {blankCount} 个空白片段</p>}
+            {(busy || paused) && (onPause || onCancel || onResume) ? <div className="flex flex-wrap items-center gap-2">
+              {paused && onResume ? <Button size="xs" disabled={Boolean(stopPending)} onClick={onResume}>继续翻译</Button> : null}
+              {onPause ? <Button size="xs" variant="outline" disabled={Boolean(stopPending)} onClick={onPause}>暂停翻译</Button> : null}
+              {onCancel ? <Button size="xs" variant="outline" disabled={Boolean(stopPending)} onClick={onCancel}>取消翻译</Button> : null}
+              <span className="text-xs text-muted-foreground">{paused ? `任务已保留，剩余 ${translation?.task?.remaining_segment_uids.length ?? 0} 个片段；继续后处理原选择范围。` : '暂停可继续当前任务；取消结束任务，已有译文保留。'}</span>
+            </div> : null}
+            {!busy && translation?.status === 'canceled' ? <p className="text-xs text-muted-foreground">翻译任务已取消，已有译文保留。如有需要，请重新选择内容创建新任务。</p> : null}
+            {!busy && translation?.error && counts.failed === 0 ? <p className="text-xs text-destructive" role="alert">翻译任务失败，已有译文已保留。请检查模型连接后重新选择未完成内容翻译。</p> : null}
+            {!busy && counts.failed > 0 ? <p className="text-xs text-destructive" role="alert">{counts.failed} 个片段翻译失败，已有译文已保留；可使用下方“重试失败项”。</p> : null}
+          </ReaderTaskProgress>
 
-        <div className="grid gap-2 rounded-md border p-2">
-          <div className="flex flex-wrap items-center gap-1.5 border-b pb-2">
-            <span className="mr-1 text-xs font-semibold text-muted-foreground">翻译状态</span>
-            {(['all', 'pending', 'translated', 'failed'] as Filter[]).map((value) => (
-              <Button key={value} size="xs" type="button" variant={filter === value ? 'secondary' : 'outline'} onClick={() => setFilter(value)}>
-                {filterLabel(value)} {counts[value]}
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-semibold text-muted-foreground">翻译内容类型</span>
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_SEGMENT_TYPES.map((segmentType) => {
-                const enabled = selectedTypes.has(segmentType);
-                const typeCount = rows.filter((row) => row.segment.segment_type === segmentType).length;
-                return (
-                  <Button
-                    aria-pressed={enabled}
-                    disabled={taskLocked || typeCount === 0}
-                    key={segmentType}
-                    size="xs"
-                    type="button"
-                    variant={enabled ? 'secondary' : 'outline'}
-                    onClick={() => toggleType(segmentType)}
-                  >
-                    {segmentTypeLabel(segmentType)} {typeCount}
-                  </Button>
-                );
-              })}
+          <div className={taskFiltersClass}>
+            <div className={taskFilterRowClass}>
+              <span className="mr-1 text-xs font-semibold text-muted-foreground">翻译状态</span>
+              {(['all', 'pending', 'translated', 'failed'] as Filter[]).map((value) => (
+                <Button key={value} aria-pressed={filter === value} size="xs" type="button" variant={filter === value ? 'secondary' : 'outline'} onClick={() => setFilter(value)}>
+                  {filterLabel(value)} {counts[value]}
+                </Button>
+              ))}
             </div>
-          </div>
-        </div>
-
-        <div className="max-h-[min(48vh,28rem)] overflow-auto rounded-md border">
-          {visible.length === 0 ? (
-            <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-              当前筛选条件下没有 Block。可切换状态或重新选择内容类型。
-            </div>
-          ) : (
-            <div className="min-w-[44rem] text-sm" role="table">
-              <div className="grid grid-cols-[2.5rem_5rem_7rem_minmax(0,1fr)_12rem] items-center gap-2 border-b bg-muted/30 px-3 py-2 text-xs font-semibold text-muted-foreground" role="row">
-                <input
-                  aria-label="全选当前列表"
-                  checked={allVisibleSelected}
-                  disabled={taskLocked || actionableVisible.length === 0}
-                  type="checkbox"
-                  onChange={() => setSelected((current) => {
-                    const next = new Set(current);
-                    if (allVisibleSelected) actionableVisible.forEach((row) => next.delete(row.segment.uid));
-                    else actionableVisible.forEach((row) => next.add(row.segment.uid));
-                    return next;
-                  })}
-                />
-                <span role="columnheader">页码</span>
-                <span role="columnheader">类型</span>
-                <span role="columnheader">内容</span>
-                <span className="text-right" role="columnheader">状态 / 操作</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-semibold text-muted-foreground">翻译内容类型</span>
+              <div className="flex flex-wrap gap-1.5">
+                {ALL_SEGMENT_TYPES.map((segmentType) => {
+                  const enabled = selectedTypes.has(segmentType);
+                  const typeCount = rows.filter((row) => row.segment.segment_type === segmentType).length;
+                  return (
+                    <Button
+                      aria-pressed={enabled}
+                      disabled={taskLocked || typeCount === 0}
+                      key={segmentType}
+                      size="xs"
+                      type="button"
+                      variant={enabled ? 'secondary' : 'outline'}
+                      onClick={() => toggleType(segmentType)}
+                    >
+                      {segmentTypeLabel(segmentType)} {typeCount}
+                    </Button>
+                  );
+                })}
               </div>
-              {visible.map(({ segment, status, error }) => {
-                const text = (segment.markdown ?? segment.text).trim();
-                return (
-                  <div className="grid grid-cols-[2.5rem_5rem_7rem_minmax(0,1fr)_12rem] items-center gap-2 border-b px-3 py-2 last:border-b-0 hover:bg-muted/50" key={segment.uid} role="row">
-                    <input
-                      aria-label={`选择第 ${segment.page_idx + 1} 页 ${segmentTypeLabel(segment.segment_type)}`}
-                      checked={selected.has(segment.uid)}
-                      disabled={taskLocked || status === 'skipped'}
-                      type="checkbox"
-                      onChange={() => setSelected((current) => {
-                        const next = new Set(current);
-                        if (next.has(segment.uid)) next.delete(segment.uid); else next.add(segment.uid);
-                        return next;
-                      })}
-                    />
-                    <span role="cell">第 {segment.page_idx + 1} 页</span>
-                    <span className="truncate text-muted-foreground" role="cell" title={segmentTypeLabel(segment.segment_type)}>{segmentTypeLabel(segment.segment_type)}</span>
-                    <span className="flex min-w-0 items-center gap-1" role="cell">
-                      <span className="min-w-0 flex-1 truncate" title={text || undefined}>{text || '无文本'}</span>
-                      <SourcePreview segment={segment} />
-                    </span>
-                    <span className="flex items-center justify-end gap-1.5" role="cell">
-                      <Status status={status} />
-                      {status === 'failed' ? (
-                        <Button
-                          aria-label={`重试第 ${segment.page_idx + 1} 页`}
-                          disabled={taskLocked}
-                          size="icon-xs"
-                          title="重试此 Block"
-                          type="button"
-                          variant="ghost"
-                          onClick={() => void onTranslate([segment], 'retry')}
-                        >
-                          <RotateCcw aria-hidden="true" size={13} />
-                        </Button>
-                      ) : null}
-                      {error ? <span className="sr-only">翻译失败，可重试</span> : null}
-                    </span>
-                  </div>
-                );
-              })}
             </div>
-          )}
-        </div>
+          </div>
 
-        <DialogFooter>
+          <ReaderTaskTable label="翻译片段列表" type="类型"
+            empty={!visible.length && (rows.length ? '当前筛选下没有片段，请调整内容类型或状态。' : '没有可翻译的文字。')}
+            selectAll={<Checkbox aria-label="全选当前列表"
+              checked={allVisibleSelected ? true : actionableVisible.some(row => selected.has(row.segment.uid)) ? 'indeterminate' : false}
+              disabled={taskLocked || actionableVisible.length === 0}
+              onCheckedChange={checked => setSelected(current => {
+                const next = new Set(current);
+                for (const row of actionableVisible) {
+                  if (checked) next.add(row.segment.uid); else next.delete(row.segment.uid);
+                }
+                return next;
+              })} />}>
+                {visible.map(({ segment, status, error }) => {
+                  const text = (segment.markdown ?? segment.text).trim();
+                  return (
+                    <ReaderTaskRow key={segment.uid}>
+                      <span role="cell"><Checkbox
+                        aria-label={`选择第 ${segment.page_idx + 1} 页 ${segmentTypeLabel(segment.segment_type)}`}
+                        checked={selected.has(segment.uid)}
+                        disabled={taskLocked || status === 'skipped'}
+                        onCheckedChange={checked => setSelected(current => {
+                          const next = new Set(current);
+                          if (checked) next.add(segment.uid); else next.delete(segment.uid);
+                          return next;
+                        })}
+                      /></span>
+                      <span role="cell">第 {segment.page_idx + 1} 页</span>
+                      <span className="truncate text-muted-foreground" role="cell" title={segmentTypeLabel(segment.segment_type)}>{segmentTypeLabel(segment.segment_type)}</span>
+                      <span className="flex min-w-0 items-center gap-1" role="cell">
+                        <span className="min-w-0 flex-1 truncate" title={text || undefined}>{text || '无文本'}</span>
+                        <SourcePreview segment={segment} />
+                      </span>
+                      <span className="flex items-center justify-end gap-1.5" role="cell">
+                        <Status status={status} />
+                        {status === 'failed' ? (
+                          <Button
+                            aria-label={`重试第 ${segment.page_idx + 1} 页`}
+                            disabled={taskLocked}
+                            size="icon-xs"
+                            title="重试此片段"
+                            type="button"
+                            variant="ghost"
+                            onClick={() => void onTranslate([segment], 'retry')}
+                          >
+                            <RotateCcw aria-hidden="true" size={13} />
+                          </Button>
+                        ) : null}
+                        {error ? <span className="sr-only">翻译失败，可重试</span> : null}
+                      </span>
+                    </ReaderTaskRow>
+                  );
+                })}
+          </ReaderTaskTable>
+        </ReaderTaskBody>
+
+        <DialogFooter className={taskFooterClass}>
           {exportContext ? <ReadingExportButton {...exportContext} disabled={busy || completedCount === 0}
             scope={{ kinds: ['translation'] }} label="导出已保存译文" scopeLabel="导出已保存译文" /> : null}
           <Button disabled={taskLocked || counts.failed === 0} size="sm" type="button" variant="outline"
             onClick={() => void onTranslate(rows.filter((row) => row.status === 'failed').map((row) => row.segment), 'retry')}>
             重试失败项（{counts.failed}）
           </Button>
-          <Button disabled={taskLocked || selected.size === 0} size="sm" type="button" variant="outline" onClick={() => run('force')}>
+          <Button disabled={taskLocked || selectedCount === 0} size="sm" type="button" variant="outline" onClick={() => run('force')}>
             重新翻译选中
           </Button>
-          <Button disabled={taskLocked || selected.size === 0} size="sm" type="button" onClick={() => run('pending')}>
-            翻译选中（{selected.size}）
+          <Button disabled={taskLocked || selectedCount === 0} size="sm" type="button" onClick={() => run('pending')}>
+            翻译选中（{selectedCount}）
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -353,14 +334,8 @@ function SourcePreview({ segment }: { segment: SourceSegment }) {
 }
 
 function Status({ status }: { status: TranslatedSegmentStatus }) {
-  if (status === 'translated') return <span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 size={13} />已翻译</span>;
-  if (status === 'failed') return <span className="flex items-center gap-1 text-xs text-destructive"><CircleAlert size={13} />失败</span>;
-  if (status === 'skipped') return <span className="flex items-center gap-1 text-xs text-muted-foreground"><Clock3 size={13} />已跳过</span>;
-  return <span className="flex items-center gap-1 text-xs text-muted-foreground"><Clock3 size={13} />待翻译</span>;
-}
-
-function actionableRows<T extends { status: TranslatedSegmentStatus }>(rows: T[]) {
-  return rows.filter((row) => isActionable(row.status));
+  const label = { translated: '已翻译', failed: '失败', skipped: '已跳过', pending: '待翻译' }[status];
+  return <ReaderTaskStatus tone={status === 'translated' ? 'done' : status === 'failed' ? 'error' : 'pending'}>{label}</ReaderTaskStatus>;
 }
 
 function isActionable(status: TranslatedSegmentStatus) {

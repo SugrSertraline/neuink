@@ -1,53 +1,31 @@
 import { useEffect, useState } from 'react';
 import {
-  getRerankSettings,
   getTextModelSettings,
-  getVisualEmbeddingSettings,
-  getVisualRuntimeState,
-  getVisualServiceStatus,
   installRecommendedTextModel,
   listRecommendedTextModels,
   listTextModels,
-  rebuildSearchIndex,
-  runRetrievalSelfCheck,
   saveTextModelSettings,
   testTextEmbeddingConnection,
   type RecommendedTextModelState,
-  type RerankSettingsState,
-  type RetrievalCheck,
   type TextEmbeddingProbeState,
   type TextEmbeddingProviderKind,
   type TextModelChoice,
   type TextModelSettingsInput,
-  type TextModelSettingsState,
-  type VisualEmbeddingSettingsState,
-  type VisualRuntimeState,
-  type VisualServiceStatus
+  type TextModelSettingsState
 } from '@/shared/ipc/workspaceApi';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
+import { buildSearchIndexes, indexModelChanged, useIndexJob } from '@/modules/search/indexJobs';
 import { SettingsGroup, SettingRow, SettingSelect } from './SettingsPrimitives';
 
-const CHECK_LABEL: Record<RetrievalCheck['name'], string> = {
-  text_model: '文本检索器',
-  library: '资料库',
-  visual_model: '视觉编码服务',
-  rerank: 'Reranker'
-};
-
-/**
- * Text retriever configuration plus the compact 3-channel overview and one-click self-check.
- * Visual encoding service and Reranker live in their own sibling sections below.
- */
 export function ModelAccessSettings({ active, root }: { active: boolean; root: string }) {
+  const indexJob = useIndexJob(root);
+  const settingUp = indexJob.active === 'text' && !!indexJob.preparing;
   const [choices, setChoices] = useState<TextModelChoice[]>([]);
   const [state, setState] = useState<TextModelSettingsState | null>(null);
   const [recommended, setRecommended] = useState<RecommendedTextModelState[]>([]);
-  const [visualRuntime, setVisualRuntime] = useState<VisualRuntimeState | null>(null);
-  const [serviceStatus, setServiceStatus] = useState<VisualServiceStatus | null>(null);
-  const [rerankState, setRerankState] = useState<RerankSettingsState | null>(null);
-  const [visualState, setVisualState] = useState<VisualEmbeddingSettingsState | null>(null);
   const [selected, setSelected] = useState<string>('');
   const [custom, setCustom] = useState('');
   const [provider, setProvider] = useState<TextEmbeddingProviderKind>('local_onnx');
@@ -59,28 +37,17 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportId, setExportId] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
   const [rebuildNote, setRebuildNote] = useState<string | null>(null);
-  const [checks, setChecks] = useState<RetrievalCheck[] | null>(null);
-  const [checking, setChecking] = useState(false);
 
   const reload = async () => {
-    const [models, current, textRecommended, service, rerank, visual, runtime] = await Promise.all([
-      listTextModels(),
-      getTextModelSettings(),
-      listRecommendedTextModels(),
-      getVisualServiceStatus().catch(() => null),
-      getRerankSettings().catch(() => null),
-      getVisualEmbeddingSettings().catch(() => null),
-      getVisualRuntimeState('qwen3-vl-embedding-2b').catch(() => null)
+    const [models, current, textRecommended] = await Promise.all([
+      listTextModels(), getTextModelSettings(), listRecommendedTextModels()
     ]);
     setChoices(models);
     setState(current);
     setRecommended(textRecommended);
-    setServiceStatus(service);
-    setRerankState(rerank);
-    setVisualState(visual);
-    setVisualRuntime(runtime);
     setSelected(current.model_dir ?? models.find((model) => model.bundled)?.path ?? '');
     setCustom(current.model_dir ?? '');
     setProvider(current.provider);
@@ -91,7 +58,7 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
   };
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || settingUp) return;
     let cancelled = false;
     void reload().catch(() => {
       if (!cancelled) setError('未能读取模型设置。');
@@ -99,7 +66,7 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, settingUp]);
 
   const installText = async (id: string) => {
     setInstalling(id);
@@ -138,6 +105,7 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
     setProbe(null);
     try {
       const saved = await saveTextModelSettings(textModelPayload());
+      indexModelChanged(root, 'text');
       setState(saved);
       setApiKey('');
       setRebuildNote(
@@ -169,26 +137,16 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
     setBusy(true);
     setError(null);
     try {
-      const response = await rebuildSearchIndex(root, { segmentsOnly: true });
-      setRebuildNote(`索引已重建：${response.rebuilt_vector_count} 个向量。`);
+      const result = await buildSearchIndexes(root, { text: true, visual: false });
+      if (!result) return;
+      if (!result.text) throw new Error(result.errors.text);
+      setRebuildNote(result.text.status.semantic_status === 'needs_build'
+        ? '构建期间有新内容，请继续更新索引。'
+        : `索引已更新，共处理 ${result.text.rebuilt_vector_count} 个向量。`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '未能重建检索索引。');
     } finally {
       setBusy(false);
-    }
-  };
-
-  const check = async () => {
-    setChecking(true);
-    setError(null);
-    try {
-      const results = await runRetrievalSelfCheck(root);
-      setChecks(results);
-      await reload().catch(() => undefined);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '自检失败。');
-    } finally {
-      setChecking(false);
     }
   };
 
@@ -200,112 +158,8 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
   }));
 
   return (
-    <SettingsGroup
-      id="tools-model-access"
-      title="文本检索器"
-      description="配置本地 ONNX 或 OpenAI 兼容文本嵌入模型，并查看全部三条检索通道状态。"
-      action={
-        <Button size="sm" variant="outline" disabled={checking || !root} onClick={() => void check()}>
-          {checking ? '自检中…' : '一键自检'}
-        </Button>
-      }
-    >
+    <SettingsGroup id="tools-model-access">
       {error && <p role="alert" className="mt-2 text-xs leading-5 text-destructive">{error}</p>}
-
-      <div className="mt-2 overflow-hidden rounded-md border border-border">
-        <table className="w-full border-collapse text-xs leading-5" data-testid="channel-overview">
-          <thead>
-            <tr className="bg-muted/40 text-left text-muted-foreground">
-              <th className="w-24 px-3 py-1.5 font-medium">通道</th>
-              <th className="w-24 px-3 py-1.5 font-medium">后端</th>
-              <th className="px-3 py-1.5 font-medium">当前状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr className="border-t border-border align-top">
-              <td className="px-3 py-1.5 font-medium text-foreground">文本检索器</td>
-              <td className="px-3 py-1.5 text-muted-foreground">{provider === 'api' ? '远程 API' : '本地 ONNX'}</td>
-              <td className={`px-3 py-1.5 ${state?.available ? 'text-muted-foreground' : 'text-warning'}`}>
-                {state?.available
-                  ? `${state.loaded_model_name ?? '未知模型'}${state.loaded_dimensions ? ` · ${state.loaded_dimensions} 维` : ''}`
-                  : (state?.message ?? '未检测到可用模型')}
-              </td>
-            </tr>
-            <tr className="border-t border-border align-top">
-              <td className="px-3 py-1.5 font-medium text-foreground">视觉编码服务</td>
-              <td className="px-3 py-1.5 text-muted-foreground">
-                {visualState?.provider === 'qwen_api' ? '远程 API' : '本地服务'}
-              </td>
-              <td
-                className={`px-3 py-1.5 ${
-                  serviceStatus?.running || visualState?.provider === 'qwen_api'
-                    ? 'text-muted-foreground'
-                    : 'text-warning'
-                }`}
-              >
-                {visualState?.provider === 'qwen_api'
-                  ? visualState.endpoint
-                    ? `已配置 ${visualState.endpoint}`
-                    : '未填写地址与密钥'
-                  : serviceStatus?.running
-                    ? `服务运行中${serviceStatus.dimensions ? ` · ${serviceStatus.dimensions} 维` : ''}`
-                    : visualRuntime?.dependencies_installed && visualRuntime?.model_present
-                      ? '已就绪（未启动）'
-                      : '未安装'}
-              </td>
-            </tr>
-            <tr className="border-t border-border align-top">
-              <td className="px-3 py-1.5 font-medium text-foreground">Reranker</td>
-              <td className="px-3 py-1.5 text-muted-foreground">
-                {rerankState?.mode === 'cross_encoder'
-                  ? rerankState.transport === 'api'
-                    ? '远程 API'
-                    : '本地 ONNX'
-                  : '关闭'}
-              </td>
-              <td className="px-3 py-1.5 text-muted-foreground">
-                {rerankState?.mode === 'cross_encoder'
-                  ? rerankState.transport === 'api'
-                    ? rerankState.api_endpoint
-                      ? `已配置 · ${rerankState.api_model ?? '缺模型名'}`
-                      : '未填写地址'
-                    : rerankState.model_present
-                      ? '本地模型已就绪'
-                      : '未检测到本地模型'
-                  : '未启用'}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {checks && (
-        <div className="mt-2 overflow-hidden rounded-md border border-border">
-          <table className="w-full border-collapse text-xs leading-5" data-testid="self-check-results">
-            <thead>
-              <tr className="bg-muted/40 text-left text-muted-foreground">
-                <th className="w-14 px-3 py-1.5 font-medium">结果</th>
-                <th className="w-24 px-3 py-1.5 font-medium">项目</th>
-                <th className="px-3 py-1.5 font-medium">说明</th>
-                <th className="w-16 px-3 py-1.5 text-right font-medium">耗时</th>
-              </tr>
-            </thead>
-            <tbody>
-              {checks.map((result) => (
-                <tr key={result.name} className="border-t border-border align-top">
-                  <td className={`px-3 py-1.5 font-medium ${result.ok ? 'text-foreground' : 'text-destructive'}`}>
-                    {result.ok ? '通过' : '未通过'}
-                  </td>
-                  <td className="px-3 py-1.5 text-foreground">{CHECK_LABEL[result.name]}</td>
-                  <td className="px-3 py-1.5 text-muted-foreground">{result.detail}</td>
-                  <td className="px-3 py-1.5 text-right text-muted-foreground">{result.ms} ms</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
       <SettingSelect
         id="tools-text-provider"
         label="编码方式"
@@ -368,14 +222,16 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
           <SettingRow
             id="tools-text-api-key"
             label="访问密钥"
-            description="只写字段：不填则保留已保存的密钥。"
+            description="留空沿用已保存的密钥。"
           >
-            <Input
+            <ServiceKeyInput
               aria-label="文本嵌入 API 密钥"
-              type="password"
+              serviceName="文本嵌入"
+              stored={state?.has_api_key && endpoint.trim() === (state.endpoint ?? '').trim()
+                ? { service: 'text', endpoint } : undefined}
               className="w-full min-w-0 font-mono text-xs"
               disabled={busy}
-              placeholder={state?.has_api_key ? '已保存（留空不修改）' : '尚未设置'}
+              placeholder="输入 API 密钥"
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
             />
@@ -420,7 +276,7 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={busy || !state} onClick={() => void apply()}>
+        <Button size="sm" disabled={busy || !state || !!indexJob.active || !!installing} onClick={() => void apply()}>
           应用模型
         </Button>
         {provider === 'api' && (
@@ -428,8 +284,8 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
             {testing ? '测试中…' : '测试连接'}
           </Button>
         )}
-        <Button size="sm" variant="outline" disabled={busy || !root} onClick={() => void rebuild()}>
-          重建检索索引
+        <Button size="sm" variant="outline" disabled={busy || !root || !!indexJob.active || !!installing} onClick={() => void rebuild()}>
+          {settingUp ? '正在准备文本模型…' : indexJob.active === 'text' ? '正在构建文本索引…' : '重建检索索引'}
         </Button>
       </div>
       {probe && (
@@ -477,24 +333,27 @@ export function ModelAccessSettings({ active, root }: { active: boolean; root: s
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={installing !== null}
+                        disabled={!!installing || !!indexJob.active || busy}
                         onClick={() => void installText(entry.model.id)}
                       >
                         {installing === entry.model.id ? '下载中…' : '一键安装'}
                       </Button>
                     ) : (
-                      <Badge variant="outline">需手动导出</Badge>
+                      <Button size="xs" variant="outline" aria-expanded={exportId === entry.model.id}
+                        disabled={!entry.model.export_hint} onClick={() => setExportId(exportId === entry.model.id ? null : entry.model.id)}>
+                        {exportId === entry.model.id ? '收起命令' : '手动导出'}
+                      </Button>
                     )}
                   </div>
                 </div>
                 <p className="mt-1 text-muted-foreground">{entry.model.note}</p>
-                {entry.model.export_hint && (
-                  <details className="mt-1.5 text-muted-foreground">
-                    <summary className="cursor-pointer select-none hover:text-foreground">查看导出命令</summary>
-                    <code className="mt-1 block select-all whitespace-pre-wrap rounded bg-muted px-2 py-1.5 font-mono text-[11px] leading-4 text-foreground">
+                {exportId === entry.model.id && entry.model.export_hint && (
+                  <section className="mt-1.5 text-muted-foreground">
+                    <h4 className="font-medium">导出命令</h4>
+                    <code className="mt-1 block select-all whitespace-pre-wrap break-all rounded bg-muted px-2 py-1.5 font-mono text-[11px] leading-4 text-foreground">
                       {entry.model.export_hint}
                     </code>
-                  </details>
+                  </section>
                 )}
               </li>
             ))}

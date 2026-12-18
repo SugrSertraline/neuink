@@ -8,21 +8,21 @@ import { LibrarySourceReviewDialog } from '@/modules/import/LibrarySourceReviewD
 import { useLibrarySourceCatalog } from '@/modules/library/useLibrarySourceCatalog';
 import { useAssistantContextState } from './useAssistantContextState';
 import { fetchEntryPdf } from '@/shared/ipc/entryPdfApi';
-import { Library, ListFilter, MessageSquare, PanelRight, Search, Settings } from 'lucide-react';
-import { OnboardingGuide } from '@/modules/onboarding/OnboardingGuide';
-import { ONBOARDING_GUIDE_VISIBLE } from '@/modules/onboarding/availability';
-import { importOnboardingPaper } from '@/shared/ipc/onboardingApi';
+import { PanelRight } from 'lucide-react';
 import {
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore
+  useSyncExternalStore,
+  Profiler
 } from 'react';
+import { metric } from '@/shared/lib/performanceLog';
+function measurePanel(id: string, _: string, duration: number) {
+  if (duration > 8) metric('react.' + id, duration);
+}
 
 import { Button } from '@/components/ui/button';
 import { usePdfParseQueue } from '@/shared/hooks/usePdfParseQueue';
@@ -36,11 +36,6 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger
-} from '@/components/ui/tooltip';
 import {
   findSurfacePane,
   defaultEntryContentId,
@@ -100,7 +95,7 @@ import {
   saveMarkdownNotesForOwner,
   saveMarkdownNoteBeforeClose
 } from '../modules/notes/editor/noteDirtyRegistry';
-import { LibrarySidebar, type LibraryEntry, type LibraryView } from '../modules/library/components/LibrarySidebar';
+import { LibrarySidebar, type LibraryView } from '../modules/library/components/LibrarySidebar';
 import { isEntrySourceHidden, isSourceEntryVisible } from '../modules/library/utils/sourceVisibility';
 import { buildTagPathById, collectDescendantTagIds } from '../modules/library/utils/tagTree';
 import { hasUnsavedEntrySegmentEditors, saveSegmentEditorsBeforeClose, saveEntrySegmentEditorsBeforeCopy } from '../modules/reader/components/segmentEditorDirtyRegistry';
@@ -111,10 +106,9 @@ import { useSurfaceCloseGuard } from './useSurfaceCloseGuard';
 import { useSidebarResize } from './useSidebarResize';
 import { useUnsavedWindowCloseGuard } from './useUnsavedWindowCloseGuard';
 import { UnsavedWindowDialog } from './UnsavedWindowDialog';
-import { RecoveryCenter } from './useRecoveryCenter';
 import { EditRecoveryRoot } from '@/shared/hooks/useFormRecovery';
-import { recoverySurface, unsavedSurface } from './editRecoveryNavigation';
-import type { PdfJumpRequest, SidePaneState, SidePaneTarget } from '../modules/reader/types';
+import { unsavedSurface } from './editRecoveryNavigation';
+import type { PdfJumpRequest } from '../modules/reader/types';
 import { SearchDialog } from '../modules/search/components/SearchDialog';
 import { AssistantReplyActionsContext } from '../modules/assistant/components/AssistantReplyActionsContext';
 import { ResearchPaperActionsProvider } from '../modules/assistant/components/ResearchPaperActions';
@@ -122,7 +116,7 @@ import { ActivityNavigation } from './ActivityNavigation';
 import { AppearanceExit } from '../shared/components/AppearanceExit';
 import { SearchPanel } from '../modules/search/components/SearchPanel';
 import { useSearchIndexBuildStatus } from '../modules/search/hooks/useSearchIndexBuildStatus';
-import { useSearchIndexStatus } from '../modules/search/hooks/useSearchIndexStatus';
+import { useSearchIndexStatus, WorkspaceIndexContext } from '../modules/search/hooks/useSearchIndexStatus';
 import { JobStatusDock } from '../shared/components/JobStatusDock';
 import { TitleBar } from '../shared/components/TitleBar';
 import { useToast } from '../shared/hooks/useToast';
@@ -155,7 +149,7 @@ import {
   readStoredReaderPreferences,
   type ReaderPreferences
 } from '../shared/lib/readerPreferences';
-import { getEffectiveParserEndpoint } from '../shared/lib/parserSettings';
+import { getEffectiveParserEndpoint, isOxrParserEndpoint, parserCredential, parserDisplayName, OXR_PARSER_KEY_CHANGED, readOxrParserApiKey } from '../shared/lib/parserSettings';
 import {
   applyNoteProposal,
   isSciverseConversationSource,
@@ -167,9 +161,7 @@ import {
   prepareSciversePaperImport
 } from '../modules/sciverse/api/sciverseApi';
 import type {
-  AssistantActiveNote,
   AssistantActiveSegment,
-  AssistantActiveSurfaceSnapshot,
   AssistantContextAddOptions,
   AssistantContextInput,
   AssistantNoteProposal,
@@ -177,7 +169,6 @@ import type {
   AssistantTagProposal
 } from '../shared/types/assistant';
 import type {
-  AnnotationCatalogRecord,
   Job,
   SearchHit
 } from '../shared/ipc/workspaceApi';
@@ -195,9 +186,7 @@ type PendingMarkdownNoteDelete = {
 
 import {
   ACTIVE_PARSE_STATUSES,
-  EMPTY_SIDE_PANE,
   LIBRARY_VIEW_STORAGE_KEY,
-  PARSER_API_KEY_STORAGE_KEY,
   PARSER_ENDPOINT_STORAGE_KEY,
   PARSE_POLL_INTERVAL_MS,
   RECENT_READING_STORAGE_KEY,
@@ -211,7 +200,6 @@ import {
   conversationToMarkdown,
   formatVectorStatus,
   getWorkspaceSplitContainerWidth,
-  noteIdFromContentId,
   readStoredLibraryView,
   readStoredRecentReading,
   readStoredSidePanel,
@@ -277,20 +265,23 @@ export function App() {
   }, [workspace.root, librarySourceSync.root, librarySourceSync.running, librarySourceSync.scanVersion, librarySourceSync.changes.length, librarySourceSync.issues.length, librarySourceSync.error, librarySourceSync.truncated]);
   const sourceSyncForLibrary = { ...librarySourceSync, review: () => setSourceReviewOpen(true) };
   const sourceAlertCount = librarySourceSync.changes.length + librarySourceSync.issues.length + (librarySourceSync.error ? 1 : 0) + (librarySourceSync.truncated ? 1 : 0);
-  const onboardingRootRef = useRef(workspace.root);
-  onboardingRootRef.current = workspace.root;
+  const currentWorkspaceRootRef = useRef(workspace.root);
+  currentWorkspaceRootRef.current = workspace.root;
   const { dismiss, notify } = useToast();
   const sciverseImportTasksRef = useRef(
     new Map<string, Promise<SciverseLibraryImportResult>>()
   );
   const [sciverseBackgroundJobs, setSciverseBackgroundJobs] = useState<Job[]>([]);
   const [mineruEndpoint, setMineruEndpoint] = useParserSource();
-  const [parserApiKey, setParserApiKey] = useState(() => {
-    if (typeof window === 'undefined') {
-      return '';
-    }
-    return window.localStorage.getItem(PARSER_API_KEY_STORAGE_KEY) ?? '';
-  });
+  const [oxrApiKey, setOxrApiKey] = useState(readOxrParserApiKey);
+  useEffect(() => {
+    const refresh = () => setOxrApiKey(readOxrParserApiKey());
+    window.addEventListener(OXR_PARSER_KEY_CHANGED, refresh);
+    return () => window.removeEventListener(OXR_PARSER_KEY_CHANGED, refresh);
+  }, []);
+  const usesOxr = isOxrParserEndpoint(mineruEndpoint);
+  const parserApiKey = parserCredential(mineruEndpoint, oxrApiKey);
+  const parserConfigured = Boolean(mineruEndpoint.trim()) && (!usesOxr || Boolean(parserApiKey.trim()));
   const [surfaceLayout, dispatchSurface] = useWorkspaceSession({
     root: workspace.root, status: workspace.status, entries: workspace.entries, tags: workspace.tags,
     onSaveError: () => notify({ tone: 'danger', title: '阅读会话未能保存', description: '当前阅读不受影响，但下次打开时可能无法恢复。' })
@@ -307,8 +298,6 @@ export function App() {
   const workspaceSplitPreviewWidthRef = useRef<number | null>(workspaceSplitLeftWidth);
   const workspaceSplitInitialWidthRef = useRef(workspaceSplitLeftWidth);
   const workspaceSplitDesiredRatioRef = useRef<number | null>(readStoredWorkspaceSplitRatio());
-  const [activeContentByEntryId, setActiveContentByEntryId] = useState<Record<string, string | null>>({});
-  const [sidePane, setSidePane] = useState<SidePaneState>(EMPTY_SIDE_PANE);
   const [markdownNoteRefreshById, setMarkdownNoteRefreshById] = useState<Record<string, number>>({});
   const [pdfJumpByEntryId, setPdfJumpByEntryId] = useState<Record<string, PdfJumpRequest | null>>({});
   const [pdfReaderReloadByEntryId, setPdfReaderReloadByEntryId] = useState<Record<string, number>>({});
@@ -342,7 +331,7 @@ export function App() {
   const [pendingMarkdownNoteDelete, setPendingMarkdownNoteDelete] =
     useState<PendingMarkdownNoteDelete | null>(null);
   const parseRefreshDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const parserErrorToastRef = useRef<{ message: string; id: string } | null>(null);
+  const workspaceErrorToastRef = useRef<{ message: string; id: string; persistent: boolean } | null>(null);
   const pendingMarkdownDeleteRef = useRef(new Set<string>());
   const pdfJumpCounter = useRef(0);
   const tagPathById = useMemo(() => buildTagPathById(workspace.tags), [workspace.tags]);
@@ -356,7 +345,7 @@ export function App() {
   }), [entries, librarySourceCatalog.sources, librarySourceSync.enabledSources]);
   const taskEntryTitles = useMemo(() => Object.fromEntries(workspace.entries.map(entry => [entry.id, entry.title])), [workspace.entries]);
   const parseQueue = usePdfParseQueue(workspace.status === 'ready' ? workspace.root : null,
-    mineruEndpoint, parserApiKey,
+    parserConfigured ? mineruEndpoint : "", parserApiKey,
     workspace.entries.map(entry => `${entry.id}:${entry.pdf?.parse.status}`).join('|'),
     () => workspace.refreshEntries());
   const [mineruDrop, setMineruDrop] = useState<{ path: string; nonce: number } | null>(null);
@@ -389,7 +378,7 @@ export function App() {
     workspace.entries.length,
     workspace.isParsingPdf,
     workspace.isRefreshingParseStatus,
-    vectorBuildStatus?.updated_at_ms ?? 0
+    vectorBuildStatus?.state === 'ready' || vectorBuildStatus?.state === 'failed' ? vectorBuildStatus.updated_at_ms : 0
   ].join(':');
   const { searchIndexError: vectorIndexError, searchIndexStatus: vectorIndexStatus } =
     useSearchIndexStatus({
@@ -401,6 +390,9 @@ export function App() {
     () => formatVectorStatus(vectorIndexStatus, vectorIndexError, vectorBuildStatus),
     [vectorBuildStatus, vectorIndexError, vectorIndexStatus]
   );
+  const workspaceIndex = useMemo(() => ({
+    root: workspace.root, status: vectorIndexStatus, error: vectorIndexError, build: vectorBuildStatus
+  }), [workspace.root, vectorIndexStatus, vectorIndexError, vectorBuildStatus]);
   const { jobs: recentJobs } = useWorkspaceJobs(workspace.root);
   const localBackgroundJobs = useSyncExternalStore(subscribeLocalBackgroundJobs, getLocalBackgroundJobs);
   const showAssistantTasks = useCallback(() => { setSidePanel('assistant'); setSidebarOpen(true); }, []);
@@ -423,8 +415,6 @@ export function App() {
     await saveEditsBeforeWorkspaceChange();
   }, [activeBackgroundJobCount]);
   const resetWorkspaceUi = useCallback(() => {
-    setActiveContentByEntryId({});
-    setSidePane(EMPTY_SIDE_PANE);
     setMarkdownNoteRefreshById({});
     setPdfJumpByEntryId({});
     setPdfReaderReloadByEntryId({});
@@ -577,9 +567,6 @@ export function App() {
   const librarySidebarMode = resolveLibrarySidebarMode(sidePanel, Boolean(sidebarEntry), Boolean(sidebarNote));
   const readingContext = useSameTagContext(workspace.root, surfaceLayout, entries, workspace.tags, activeTag, sidebarOpen && sidePanel === 'same-tag' && workspace.status === 'ready');
   const sameTagId = readingContext.tagId;
-  const activeContentId = entryContentId(focusedSurface);
-  const openContentTabs = [];
-
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -651,9 +638,25 @@ export function App() {
   }, [surfaceLayout.left, surfaceLayout.right]);
 
   const updateReaderPreferences = useCallback((nextPreferences: ReaderPreferences) => {
-    persistReaderPreferences(nextPreferences);
     setReaderPreferences(nextPreferences);
   }, []);
+  const savedPreferences = useRef(readerPreferences);
+  useEffect(() => {
+    if (readerPreferences === savedPreferences.current) return;
+    const save = () => {
+      try {
+        persistReaderPreferences(readerPreferences);
+        savedPreferences.current = readerPreferences;
+      } catch { /* Keep reading when local preferences are unavailable. */ }
+    };
+    // Keep synchronous storage off the click path and coalesce rapid changes.
+    const timer = window.setTimeout(save, 100);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [readerPreferences]);
 
   useEffect(() => {
     const message = workspace.error?.trim() ?? '';
@@ -661,31 +664,19 @@ export function App() {
       message.toLowerCase().includes('parser') ||
       message.toLowerCase().includes('parse') ||
       message.toLowerCase().includes('解析');
-    const currentToast = parserErrorToastRef.current;
-
-    if (!message || !isParserError) {
-      if (currentToast) {
-        dismiss(currentToast.id);
-        parserErrorToastRef.current = null;
-      }
-      return;
-    }
-
-    if (currentToast?.message === message) {
-      return;
-    }
-
-    if (currentToast) {
-      dismiss(currentToast.id);
-    }
+    const currentToast = workspaceErrorToastRef.current;
+    if (currentToast?.message === message) return;
+    if (currentToast?.persistent) dismiss(currentToast.id);
+    workspaceErrorToastRef.current = null;
+    if (!message) return;
 
     const id = notify({
-      durationMs: Infinity,
+      durationMs: isParserError ? Infinity : 6000,
       tone: 'danger',
-      title: '解析请求失败',
+      title: isParserError ? '解析请求失败' : '资料库操作失败',
       description: message
     });
-    parserErrorToastRef.current = { id, message };
+    workspaceErrorToastRef.current = { id, message, persistent: isParserError };
   }, [dismiss, notify, workspace.error]);
 
   useEffect(() => {
@@ -747,10 +738,10 @@ export function App() {
     openSetting('data-cloud-sync');
   };
   const pdfParseAction: PdfParseAction = {
-    configured: Boolean(mineruEndpoint.trim()),
+    configured: parserConfigured,
     disabled: workspace.status !== 'ready' || !workspace.root,
     onStart: entryId => workspace.startQueuedPdfParseForEntry(entryId, mineruEndpoint, parserApiKey),
-    onConfigure: () => openSetting('parser-zip')
+    onConfigure: () => openSetting('parser-default')
   };
   const openSettingsTab = () => {
     dispatchSurface({ type: 'open', surface: { kind: 'settings' } });
@@ -777,9 +768,6 @@ export function App() {
     if (workspace.selectedEntryId !== entryId) {
       workspace.setSelectedEntryId(entryId);
     }
-    setActiveContentByEntryId((current) =>
-      current[entryId] === contentId ? current : { ...current, [entryId]: contentId }
-    );
     if (contentId !== 'pdf') {
       setActiveAssistantSegment((current) =>
         current?.entryId === entryId ? null : current
@@ -811,21 +799,7 @@ export function App() {
     openEntryContentTab(entryId, contentId, 'right', { contextTagId: activeTag ?? undefined });
   };
 
-  const openEntryContentTabToRight = (entryId: string, contentId: string) => {
-    openEntryContentTab(entryId, contentId, 'right', sidebarContext?.entryId === entryId ? sidebarContext : undefined);
-  };
-
   const clearEntryUiState = (entryId: string) => {
-    setActiveContentByEntryId((current) => {
-      const next = { ...current };
-      delete next[entryId];
-      return next;
-    });
-    setSidePane((current) =>
-      current.target?.kind === 'markdown-note' && current.target.entryId === entryId
-        ? { ...current, target: null }
-        : current
-    );
     setPdfJumpByEntryId((current) => {
       const next = { ...current };
       delete next[entryId];
@@ -862,28 +836,6 @@ export function App() {
     }
 
     openEntryContentTab(sidebarContext.entryId, contentId, sidebarContext.pane, sidebarContext);
-  };
-
-  const openSidePaneMarkdownNote = (target: SidePaneTarget) => {
-    setSidePane((current) => ({
-      ...current,
-      requestKey: current.requestKey + 1,
-      target
-    }));
-  };
-
-  const closeSidePane = () => {
-    setSidePane((current) => ({
-      ...current,
-      target: null
-    }));
-  };
-
-  const toggleSidePanePinned = () => {
-    setSidePane((current) => ({
-      ...current,
-      pinned: !current.pinned
-    }));
   };
 
   const openMarkdownInPdfPane = (entryId: string, noteId: string, origin?: { contextTagId?: string }) => {
@@ -926,12 +878,6 @@ export function App() {
         ? 'note:' + nextNote.note_id
         : null;
 
-    setActiveContentByEntryId((current) => {
-      if (current[entryId] !== deletedContentId) {
-        return current;
-      }
-      return { ...current, [entryId]: nextContentId };
-    });
     if (nextContentId) {
       const nextSurface = entryContentSurface(entryId, nextContentId);
       if ('entryId' in surfaceLayout.left && surfaceLayout.left.entryId === entryId && entryContentId(surfaceLayout.left) === deletedContentId) {
@@ -941,13 +887,6 @@ export function App() {
         dispatchSurface({ type: 'open', pane: 'right', surface: nextSurface });
       }
     }
-    setSidePane((current) =>
-      current.target?.kind === 'markdown-note' &&
-      current.target.entryId === entryId &&
-      current.target.noteId === noteId
-        ? { ...current, target: null }
-        : current
-    );
     notify({
       durationMs: 2000,
       tone: 'success',
@@ -1010,9 +949,12 @@ export function App() {
       });
       if (result) {
         reloadPdfReaders(result.completedEntryIds);
+        if (result.translationNotices?.length) {
+          notify({ title: 'PDF 已解析，自动翻译未启动', description: result.translationNotices.join('；') });
+        }
       }
     },
-    [mineruEndpoint, parserApiKey, reloadPdfReaders, workspace.refreshParsingEntries]
+    [mineruEndpoint, parserApiKey, reloadPdfReaders, workspace.refreshParsingEntries, notify]
   );
 
   const selectLibraryView = (view: LibraryView, preserveTag = false) => changeLibraryContext(() => {
@@ -1056,7 +998,7 @@ export function App() {
     try {
       await fetchEntryPdf(root, entryId, entry.title, async review => {
         const confirmed = await duplicateReview.confirm(review);
-        return confirmed && onboardingRootRef.current === root;
+        return confirmed && currentWorkspaceRootRef.current === root;
       });
     } catch (caught) {
       if (!(caught instanceof PdfDuplicateCancelledError)) throw caught;
@@ -1421,29 +1363,6 @@ export function App() {
       }
     }));
     openEntryContentTab(entryId, 'pdf', pane);
-  };
-
-  const openAnnotationRecord = (record: AnnotationCatalogRecord) => {
-    const targetEntry = entries.find((entry) => entry.id === record.entry_id) ?? null;
-    if (!targetEntry) {
-      return;
-    }
-    const segment = record.segment;
-
-    if (segment) {
-      pdfJumpCounter.current += 1;
-      setPdfJumpByEntryId((current) => ({
-        ...current,
-        [record.entry_id]: {
-          kind: 'annotation',
-          annotationId: record.annotation.annotation_id,
-          segmentUid: record.annotation.segment_uid,
-          pageIdx: segment.page_idx,
-          requestKey: pdfJumpCounter.current
-        }
-      }));
-    }
-    openEntryContentTab(record.entry_id, 'pdf');
   };
 
   const reloadPdfReader = (entryId: string) => {
@@ -1848,10 +1767,7 @@ export function App() {
         if (!await saveMarkdownNotesForOwner(entryId) || !await saveEntrySegmentEditorsBeforeCopy(entryId)) throw new Error('来源条目仍有未保存内容。请保存笔记或条目信息后再导入本地副本。');
       }}>
     <div className="app gap-0">
-      <TitleBar onOpenSearch={() => setSearchDialogOpen(true)} recoveryAction={<RecoveryCenter root={workspace.root} onOpen={draft => {
-        const surface = recoverySurface(draft);
-        openWorkspaceSurface(['note', 'owned-note', 'segment-notes', 'entry-overview'].includes(surface.kind) ? { ...surface, viewId: `recovery:${crypto.randomUUID()}` } : surface);
-      }} />} />
+      <TitleBar onOpenSearch={() => setSearchDialogOpen(true)} />
       {duplicateReview.dialog}
       {pdfDropImport.dragActive ? (
         <div
@@ -1886,6 +1802,8 @@ export function App() {
       ) : null}
       <SearchDialog
         open={searchDialogOpen}
+        index={{ status: vectorIndexStatus, error: vectorIndexError }}
+        buildStatus={vectorBuildStatus}
         root={workspace.root}
         status={workspace.status}
         onOpenChange={setSearchDialogOpen}
@@ -2008,6 +1926,7 @@ export function App() {
           onOpenRight={page => openActivityPage(page, 'right')}
           onSelectTool={selectSidePanel}
           onCloseSidebar={() => setSidebarOpen(false)} />
+        <Profiler id="sidebar" onRender={measurePanel}>
         <WorkspaceSidebar open={sidebarOpen}>
         <SidebarPanelSlot active={sidebarOpen && sidePanel === 'ideation'}>
           {workspace.root && <IdeationSidebar key={workspace.root} root={workspace.root} entries={entries} onOpenEntry={openEntryTab} onOpenCards={id => openEntryContentTab(id, 'paper-cards')} onOpenSource={openMarkdownSourceLink} />}
@@ -2107,6 +2026,7 @@ export function App() {
           />
         ) : sidebarOpen && sidePanel === 'search' ? (
           <SearchPanel
+            index={{ status: vectorIndexStatus, error: vectorIndexError }}
             buildStatus={vectorBuildStatus}
             root={workspace.root}
             status={workspace.status}
@@ -2120,7 +2040,7 @@ export function App() {
           />
         ) : null}
         <SidebarPanelSlot active={sidebarOpen && sidePanel === 'same-tag'}>
-          <SameTagSidebar key={workspace.root} entries={entries} tags={workspace.tags} tagId={sameTagId} descendants={readingContext.descendants}
+          <SameTagSidebar active={sidebarOpen && sidePanel === 'same-tag'} key={workspace.root} entries={entries} tags={workspace.tags} tagId={sameTagId} descendants={readingContext.descendants}
             onEditTags={openTagEditorTab}
             workspaceRoot={workspace.root} contextKey={readingContext.contextKey} contextReason={readingContext.reason} currentEntryId={readingContext.entryId}
             status={workspace.status} error={workspace.error} layout={surfaceLayout}
@@ -2172,6 +2092,7 @@ export function App() {
           />
         </SidebarPanelSlot>
         </WorkspaceSidebar>
+        </Profiler>
         <SidebarBoundaryControl open={sidebarOpen} width={effectiveSidebarWidth} minWidth={SIDEBAR_MIN_WIDTH} maxWidth={sidebarMaxWidth}
           onExpand={() => setSidebarOpen(true)} onPointerDown={startSidebarResize} onKeyDown={resizeSidebarWithKeyboard} />
         {sidebarOpen ? (
@@ -2182,6 +2103,8 @@ export function App() {
             hidden
           />
         ) : null}
+        <Profiler id="reader" onRender={measurePanel}>
+        <WorkspaceIndexContext.Provider value={workspaceIndex}>
         <CardWorkspace directory={cardDirectory} entry={directoryEntry} entries={entries}
           onOpenEntry={openEntryTab} onOpenSource={openMarkdownSourceLink}
           onOpenIdeation={() => openWorkspaceSurface({ kind: 'ideation' })}>
@@ -2195,13 +2118,11 @@ export function App() {
           onOpenSurface={openWorkspaceSurface}
           onReplaceNewTab={replaceNewTab}
           onOpenTagReading={openTagReading}
-          onFocusSurface={(pane) => dispatchSurface({ type: 'focus', pane })}
+          onFocusSurface={pane => { if (pane !== surfaceLayout.focusedPane) dispatchSurface({ type: 'focus', pane }); }}
           activeTag={activeTag}
-          annotationRecords={workspace.annotationRecords}
           markdownNoteRefreshById={markdownNoteRefreshById}
           pdfJumpByEntryId={pdfJumpByEntryId}
           pdfReaderReloadByEntryId={pdfReaderReloadByEntryId}
-          sidePane={sidePane}
           entries={entries}
           trashedEntries={trashedEntries}
           trashItems={workspace.trashItems}
@@ -2248,7 +2169,6 @@ export function App() {
           onImportMarkdownNoteSegmentAsset={workspace.importMarkdownNoteSegmentAsset}
           onCreateTagPath={workspace.createTagPath}
           onDeleteEntry={deleteEntry}
-          onDeleteMarkdownNote={deleteMarkdownNote}
           onDeleteTag={async (tagId) => {
             const affected = collectDescendantTagIds(workspace.tags, tagId);
             for (const affectedId of affected) {
@@ -2264,9 +2184,7 @@ export function App() {
           onOpenEntryExplorer={openEntryTab}
           onOpenEntryInSidePane={openEntryTabToRight}
           onOpenEntryNote={openEntryNote}
-          onOpenAnnotation={openAnnotationRecord}
           onOpenSourceLink={openMarkdownSourceLink}
-          onCloseSidePane={closeSidePane}
           onPurgeEntry={purgeEntry}
           onEmptyEntryTrash={workspace.emptyWorkspaceEntryTrash}
           onPurgeTrashItem={workspace.purgeWorkspaceTrashItem}
@@ -2279,21 +2197,14 @@ export function App() {
           onStartPdfParse={(entryId) =>
             workspace.startQueuedPdfParseForEntry(entryId, mineruEndpoint, parserApiKey)
           }
-          onRefreshAnnotations={workspace.refreshAnnotationCatalog}
           onBeforeWorkspaceChange={prepareWorkspaceChange}
           onCreateWorkspaceRoot={createWorkspace}
           onResetWorkspaceRoot={openDefaultWorkspace}
           parserEndpoint={mineruEndpoint}
-          parserApiKey={parserApiKey}
           readerPreferences={readerPreferences}
           onParserEndpointChange={value => {
             window.localStorage.setItem(PARSER_ENDPOINT_STORAGE_KEY, getEffectiveParserEndpoint(value));
             setMineruEndpoint(value);
-          }}
-          onParserApiKeyChange={value => {
-            if (value.trim()) window.localStorage.setItem(PARSER_API_KEY_STORAGE_KEY, value);
-            else window.localStorage.removeItem(PARSER_API_KEY_STORAGE_KEY);
-            setParserApiKey(value);
           }}
           onReaderPreferencesChange={updateReaderPreferences}
           onThemePresetChange={value => {
@@ -2303,7 +2214,6 @@ export function App() {
           onUiScaleChange={value => { persistUiScale(value); setUiScale(value); }}
           onReadPdfReader={workspace.readEntryPdfReader}
           onReadMarkdownNote={workspace.readMarkdownNote}
-          onToggleSidePanePinned={toggleSidePanePinned}
           onRestoreEntry={restoreEntry}
           onRestoreTrashItem={workspace.restoreWorkspaceTrashItem}
           onAddAssistantContext={addAssistantContext}
@@ -2336,6 +2246,8 @@ export function App() {
           status={workspace.status}
         />
         </CardWorkspace>
+        </WorkspaceIndexContext.Provider>
+        </Profiler>
       </main>
       </IdeationProvider>
       </DailyProvider>
@@ -2343,67 +2255,14 @@ export function App() {
       </NoteReviewProvider>
       </AssistantReplyActionsContext.Provider>
       </ResearchPaperActionsProvider>
-      {ONBOARDING_GUIDE_VISIBLE && <OnboardingGuide root={workspace.root} ready={workspace.status === 'ready'} entries={workspace.entries}
-        selectedEntryId={workspace.selectedEntryId} layout={surfaceLayout}
-        onImportSample={async () => {
-          const root = workspace.root;
-          if (!root) throw new Error('请先打开资料库。');
-          const entry = await importOnboardingPaper(root);
-          await workspace.refreshEntries(root);
-          if (onboardingRootRef.current !== root) throw new Error('资料库已切换，演示资料保留在原资料库。请在当前资料库重新打开引导。');
-          return entry.id;
-        }}
-        onRoute={(route, entryId) => {
-          if (route === 'library') { setSidePanel('library'); setSidebarOpen(true); openWorkspaceSurface({ kind:'library' }); }
-          else if (route === 'library-sidebar') { setSidePanel('library'); setSidebarOpen(true); }
-          else if (route === 'search') { setSidePanel('search'); setSidebarOpen(true); }
-          else if (route === 'tag-reading') { setSidePanel('same-tag'); setSidebarOpen(true); }
-          else if (route === 'settings') openSettingsTab();
-          else if (route === 'create') openWorkspaceSurface({ kind:'create-entry' });
-          else if (route === 'mineru-guide') openWorkspaceSurface({ kind:'mineru-client-guide' });
-          else if (route === 'parser') openSetting('parser-service');
-          else if (route === 'parser-zip') openSetting('parser-zip');
-          else if (route === 'models') openSetting('models-connections');
-          else if (route === 'translation') openSetting('translation-model');
-          else if (route === 'onboarding-settings') openSetting('data-onboarding');
-          else if (route === 'note' && entryId) {
-            const notes = entries.find(entry => entry.id === entryId)?.contents ?? [];
-            const note = notes.slice().reverse().find(item => item.kind === 'note');
-            if (note?.kind === 'note') openEntryContentTab(entryId, `note:${note.note_id}`);
-            else { openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          }
-          else if (route === 'pdf-note' && entryId) {
-            const notes = entries.find(entry => entry.id === entryId)?.contents ?? [];
-            const note = notes.slice().reverse().find(item => item.kind === 'note');
-            if (note?.kind === 'note') openMarkdownInPdfPane(entryId, note.note_id);
-            else { openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          }
-          else if (route === 'split-pdf' && entryId) {
-            const leftPdf = surfaceLayout.left.kind === 'pdf' && surfaceLayout.left.entryId === entryId;
-            const rightPdf = surfaceLayout.right?.kind === 'pdf' && surfaceLayout.right.entryId === entryId;
-            if (!leftPdf && !rightPdf) {
-              const source = entryContentSurface(entryId, 'pdf');
-              openEntryContentTab(entryId, 'pdf', 'left');
-              dispatchSurface({ type:'duplicate', key:surfaceKey(source), pane:'right', viewId:crypto.randomUUID() });
-            } else if (!rightPdf && leftPdf) {
-              dispatchSurface({ type:'duplicate', key:surfaceKey(surfaceLayout.left), pane:'right', viewId:crypto.randomUUID() });
-            } else if (!leftPdf && rightPdf && surfaceLayout.right) {
-              dispatchSurface({ type:'duplicate', key:surfaceKey(surfaceLayout.right), pane:'left', viewId:crypto.randomUUID() });
-            }
-          }
-          else if ((route === 'pdf' || route === 'reflow') && entryId) openEntryContentTab(entryId, route);
-          else if (route === 'details' && entryId) { workspace.setSelectedEntryId(entryId); openEntryContentTab(entryId, 'overview'); setSidePanel('details'); setSidebarOpen(true); }
-          else if (route === 'assistant') { if (entryId) openEntryContentTab(entryId, 'pdf'); setSidePanel('assistant'); setSidebarOpen(true); }
-        }} />}
       <footer className="statusbar">
         <AppearanceExit />
-        <button type="button">侧栏</button>
-        <span>严格来源：已开启</span>
-        <span>解析器：{workspace.isParsingPdf ? '运行中' : '就绪'}</span>
-        <span title={mineruEndpoint}>Parser: {mineruEndpoint}</span>
-        <span>{vectorStatusText}</span>
-        <span>{entries.length} 个条目</span>
-        <span>{selectedEntry?.title ?? '未选择条目'}</span>
+        <Button type="button" variant="ghost" size="xs" aria-pressed={sidebarOpen}
+          title={sidebarOpen ? '收起侧栏' : '展开侧栏'} onClick={() => setSidebarOpen(value => !value)}>侧栏</Button>
+        <span className="statusbar-parser">解析服务 · {parserDisplayName(mineruEndpoint)}{workspace.isParsingPdf ? ' · 解析中' : mineruEndpoint && !parserConfigured ? ' · 未就绪' : ''}</span>
+        <span className="statusbar-index" title={vectorStatusText}>{vectorStatusText}</span>
+        <span>资料库共 {entries.length} 个条目</span>
+        <span className="statusbar-entry" title={selectedEntry?.title}>{selectedEntry?.title ?? '未选择条目'}</span>
         <JobStatusDock jobs={visibleBackgroundJobs} assistantTasks={dockTasks} entryTitles={taskEntryTitles}
           onOpenAssistantTask={id => {
             if (id !== RESEARCH_DOCK_ID) { assistantTaskDock.openTask(id); return; }
@@ -2411,7 +2270,17 @@ export function App() {
             if (taskId) researchModel.select(taskId);
             setResearchOpenRequest(value => value + 1); showAssistantTasks();
           }} onStopAssistantTask={id => { if (id === RESEARCH_DOCK_ID) void researchModel.command({ kind: 'cancel' }); else assistantTaskDock.stopTask(id); }}
-          onOpenNotification={item => { if (item.navigation?.kind === 'cloud-sync') openSyncIssues(item.navigation.root); }}
+          onOpenNotification={({ navigation }) => {
+            if (!navigation) return;
+            if (navigation.kind === 'cloud-sync') { openSyncIssues(navigation.root); return; }
+            if (!workspace.root || !sameWorkspacePath(workspace.root, navigation.root)) {
+              notify({ title: '请先切换到这篇论文所在的资料库' }); return;
+            }
+            if (!workspace.entries.some(entry => entry.id === navigation.entryId)) {
+              notify({ title: '原条目已不可用', description: '请在条目库或回收站核对。' }); return;
+            }
+            openEntryContentTab(navigation.entryId, 'overview');
+          }}
           onOpenJob={job => {
             if (job.id.startsWith('cloud-task:') && job.scope) { openSyncIssues(job.scope.root); return; }
             const scope = job.scope;
@@ -2421,7 +2290,6 @@ export function App() {
             openEntryContentTab(entry.id, job.kind === 'folding' ? 'reflow' : entry.pdf ? 'pdf' : 'overview');
             if (job.kind === 'parser') { setSidePanel('library'); setSidebarOpen(true); }
           }} />
-        <button type="button">辅助栏</button>
       </footer>
     </div>
     </SourceLocalCopyProvider>

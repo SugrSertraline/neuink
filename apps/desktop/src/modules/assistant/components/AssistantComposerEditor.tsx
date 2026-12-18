@@ -1,9 +1,18 @@
 import type { JSONContent } from '@tiptap/core';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { FileText, TextQuote } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FileText, ImagePlus, Paperclip, TextQuote } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { AssistantComposerImageStrip } from './AssistantComposerImageStrip';
 import { AssistantComposerTargetPicker } from './AssistantComposerTargetPicker';
+import {
+  extractClipboardImageFiles,
+  extractDroppedImageFiles,
+  hasDraggedImageFiles,
+  type PendingComposerImage
+} from './useAssistantComposerImages';
 import { usePdfBlockComposerDrop } from './usePdfBlockComposerDrop';
 import { useInlineSegmentContext } from './useInlineSegmentContext';
 import { ContextMention } from './AssistantContextMention';
@@ -31,6 +40,7 @@ type AssistantComposerEditorProps = {
   contextItems?: AssistantContextItem[];
   disabled: boolean;
   draftQuestion: string | null;
+  appendReadingQuestion?: boolean;
   entries: LibraryEntry[];
   tags: TagMeta[];
   onChange: (
@@ -42,6 +52,12 @@ type AssistantComposerEditorProps = {
   onSubmit: () => void;
   resetKey: number;
   workspaceRoot?: string | null;
+  pendingImages?: readonly PendingComposerImage[];
+  showImageButton?: boolean;
+  onPickImages?: () => void;
+  onAddImageFiles?: (files: File[]) => void;
+  onRemoveImage?: (id: string) => void;
+  onPreviewImage?: (image: { src: string; title: string; subtitle?: string }) => void;
 };
 
 export type AssistantComposerDraft = {
@@ -55,15 +71,28 @@ export function AssistantComposerEditor({
   contextItems = [],
   disabled,
   draftQuestion,
+  appendReadingQuestion,
   entries,
   tags,
   onChange,
   onDraftQuestionConsumed,
   onSubmit,
   resetKey,
-  workspaceRoot = null
+  workspaceRoot = null,
+  pendingImages = [],
+  showImageButton = false,
+  onPickImages,
+  onAddImageFiles,
+  onRemoveImage,
+  onPreviewImage
 }: AssistantComposerEditorProps) {
   const lastResetKeyRef = useRef(resetKey);
+  const appliedQuestion = useRef<string | null>(null);
+  const onAddImageFilesRef = useRef(onAddImageFiles);
+  onAddImageFilesRef.current = onAddImageFiles;
+  const onSubmitRef = useRef(onSubmit);
+  onSubmitRef.current = onSubmit;
+  const [imageDragActive, setImageDragActive] = useState(false);
   const suggestionListId = useId();
   const suggestionListRef = useRef<HTMLDivElement>(null);
   const activeOptionRef = useRef<HTMLButtonElement>(null);
@@ -121,10 +150,18 @@ export function AssistantComposerEditor({
 
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
-          onSubmit();
+          onSubmitRef.current();
           return true;
         }
         return false;
+      },
+      handlePaste: (_view, event) => {
+        if (disabled || !onAddImageFilesRef.current) return false;
+        const pastedImages = extractClipboardImageFiles(event.clipboardData);
+        if (!pastedImages.length) return false;
+        event.preventDefault();
+        onAddImageFilesRef.current(pastedImages);
+        return true;
       }
     },
     extensions: [
@@ -172,16 +209,20 @@ export function AssistantComposerEditor({
   }, [disabled, editor]);
 
   useEffect(() => {
-    if (!editor || !draftQuestion) {
-      return;
-    }
-    if (serializeComposer(editor.getJSON()).text.trim()) {
+    if (!draftQuestion) { appliedQuestion.current = null; return; }
+    if (!editor || appliedQuestion.current === draftQuestion) return;
+    appliedQuestion.current = draftQuestion;
+    const snapshot = serializeComposer(editor.getJSON());
+    if (snapshot.text.trim() || snapshot.mentions.length) {
+      if (appendReadingQuestion) {
+        editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] });
+      }
       onDraftQuestionConsumed();
       return;
     }
     editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] }] });
     onDraftQuestionConsumed();
-  }, [draftQuestion, editor, onDraftQuestionConsumed]);
+  }, [draftQuestion, editor, onDraftQuestionConsumed, appendReadingQuestion]);
 
   useEffect(() => {
     if (!editor) {
@@ -191,7 +232,8 @@ export function AssistantComposerEditor({
       return;
     }
     lastResetKeyRef.current = resetKey;
-    editor.commands.clearContent();
+    // Programmatic reset is owned by the parent; avoid publishing a stale onChange overwrite.
+    editor.commands.clearContent(false);
     setSuggestionRange(null);
     setDismissedSuggestion(null);
   }, [editor, resetKey]);
@@ -244,10 +286,38 @@ export function AssistantComposerEditor({
     setSuggestionRange(null);
   };
 
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (disabled || !onAddImageFiles || !hasDraggedImageFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setImageDragActive(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!imageDragActive) return;
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setImageDragActive(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!imageDragActive && !hasDraggedImageFiles(event.dataTransfer)) return;
+    setImageDragActive(false);
+    if (disabled || !onAddImageFiles) return;
+    const droppedImages = extractDroppedImageFiles(event.dataTransfer);
+    if (!droppedImages.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onAddImageFiles(droppedImages);
+  };
+
   return (
     <div ref={blockDrop.ref} data-material="composer" data-block-drop-active={blockDrop.active || undefined}
+      data-image-drop-active={imageDragActive || undefined}
       data-disabled={disabled || undefined}
-      className={`relative min-w-0 rounded-md border border-input bg-muted text-foreground transition-colors ${disabled ? 'opacity-60' : blockDrop.active ? '' : 'focus-within:border-ring focus-within:bg-card focus-within:ring-2 focus-within:ring-ring/15'}`}>
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={`relative min-w-0 rounded-md border border-input bg-muted text-foreground transition-colors ${disabled ? 'opacity-60' : blockDrop.active || imageDragActive ? '' : 'focus-within:border-ring focus-within:bg-card focus-within:ring-2 focus-within:ring-ring/15'}`}>
       {blockDrop.active ? (
         <div role="status" className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 rounded-[inherit] bg-background/90 px-3 text-center backdrop-blur-[2px]">
           <div className="absolute inset-0 rounded-[inherit] bg-primary/10" aria-hidden="true" />
@@ -255,6 +325,21 @@ export function AssistantComposerEditor({
           <div className="relative text-sm font-medium text-foreground">松开鼠标，加入此片段</div>
           <div className="relative text-xs text-muted-foreground">作为引用附加到当前问题</div>
         </div>
+      ) : imageDragActive ? (
+        <div role="status" className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1 rounded-[inherit] border-2 border-dashed border-primary/60 bg-background/90 px-3 text-center backdrop-blur-[2px]">
+          <div className="absolute inset-0 rounded-[inherit] bg-primary/10" aria-hidden="true" />
+          <ImagePlus className="relative mb-1 text-primary" size={24} aria-hidden="true" />
+          <div className="relative text-sm font-medium text-foreground">松开鼠标，添加图片</div>
+          <div className="relative text-xs text-muted-foreground">支持 PNG、JPEG、WebP、GIF、BMP（最多 10 张）</div>
+        </div>
+      ) : null}
+      {pendingImages.length > 0 && onRemoveImage && onPreviewImage ? (
+        <AssistantComposerImageStrip
+          images={pendingImages}
+          disabled={disabled}
+          onRemove={onRemoveImage}
+          onPreview={onPreviewImage}
+        />
       ) : null}
       <div className="min-w-0 px-3 pb-2 pt-2.5">
         <div className="relative min-w-0">
@@ -268,7 +353,26 @@ export function AssistantComposerEditor({
         </div>
       </div>
       <div className="flex min-w-0 items-center justify-between gap-2 rounded-b-[inherit] border-t border-input/70 bg-card/50 px-2 py-1.5">
-        <AssistantComposerTargetPicker items={pickerItems} disabled={disabled} onSelect={insertPickedTarget} />
+        <div className="flex min-w-0 items-center gap-1">
+          <AssistantComposerTargetPicker items={pickerItems} disabled={disabled} onSelect={insertPickedTarget} />
+          {showImageButton && onPickImages ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  disabled={disabled}
+                  aria-label="添加图片"
+                  onClick={onPickImages}
+                >
+                  <Paperclip size={13} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">添加图片</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
         {actions ? <div className="flex min-w-0 items-center justify-end gap-2">{actions}</div> : null}
       </div>
       {showSuggestions ? (

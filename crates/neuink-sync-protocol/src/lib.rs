@@ -31,6 +31,8 @@ pub enum ObjectKind {
     Translation,
     Fold,
     ParseSnapshot,
+    ReadingState,
+    UserCollection,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

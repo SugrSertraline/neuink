@@ -6,6 +6,24 @@ mod fixtures;
 use fixtures::{content, write, Fixture};
 
 #[test]
+fn reading_progress_survives_legacy_pdf_hash_normalization() {
+    let fixture = Fixture::new();
+    let state = neuink_domain::ReadingState {
+        document_hash: Some("legacy hash".into()),
+        current_page_idx: Some(2), page_count: 10, visited_pages: vec![1, 2],
+        total_active_ms: 12345, ..Default::default()
+    };
+    fs::write(fixture.path("paper.reading.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    let bundle = fixture.export();
+    let reading = bundle.manifest.documents.iter().find(|d| d.kind == ObjectKind::ReadingState).unwrap();
+    let entry = bundle.manifest.documents.iter().find(|d| d.kind == ObjectKind::Entry).unwrap();
+    assert_eq!(reading.payload["state"]["document_hash"], entry.payload["entry"]["pdf"]["content_hash"]);
+    assert_eq!(reading.payload["state"]["current_page_idx"], 2);
+    assert_eq!(reading.payload["state"]["total_active_ms"], 12345);
+    assert_eq!(serde_json::from_slice::<neuink_domain::ReadingState>(&fs::read(fixture.path("paper.reading.json")).unwrap()).unwrap(), state);
+}
+
+#[test]
 fn incremental_export_does_not_reread_unchanged_pdf_after_note_edit() {
     let fixture = Fixture::new();
     export_entry_incremental(fixture.dir.path(), fixture.entry.id.as_str()).unwrap();

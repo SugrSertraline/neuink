@@ -2,6 +2,7 @@ import { visibleSettingsTab } from '../settingsCatalog';
 import { ArrowLeft } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
+import { LoadingStatus } from '@/components/ui/loading-status';
 import { Tabs } from '@/components/ui/tabs';
 import type { LlmApiProtocol } from '@/shared/ipc/assistantApi';
 import type { ReaderPreferences } from '@/shared/lib/readerPreferences';
@@ -30,6 +31,7 @@ type LlmProfileLike = {
 };
 
 type SettingsStateLike = {
+  model_routing?: import('@/shared/lib/modelRouting').ModelRouting;
   profiles: LlmProfileLike[];
   assistant_profile_id: string | null;
   translation_profile_id: string | null;
@@ -64,14 +66,11 @@ export type SettingsPanelLayoutProps = {
   baseUrl: string;
   busy: boolean;
   cachedModelCatalog: { models: ModelPreset[]; updatedAt: string } | null;
-  customParserEndpoint: string;
-  customParserApiKey: string;
+  parserEndpoint: string;
   readerPreferences: ReaderPreferences;
-  draftAssistantProfileId: string | null;
-  draftTranslationProfileId: string | null;
+  assignments: import('@/shared/lib/modelRouting').ModelAssignments;
   editingId: string | null;
   editingProfile: LlmProfileLike | null;
-  effectiveParserEndpointLabel: string;
   maxContextLength: string;
   maxOutputTokens: string;
   model: string;
@@ -92,7 +91,6 @@ export type SettingsPanelLayoutProps = {
   onNameChange: (value: string) => void;
   onNewProfile: () => void;
   onParserEndpointChange: (value: string) => void;
-  onParserApiKeyChange: (value: string) => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onProviderPresetSelect: (label: string) => void;
   onProviderMetadataSelect?: (preset: ProviderPreset) => void;
@@ -105,7 +103,7 @@ export type SettingsPanelLayoutProps = {
   onAddAgent: () => void;
   onRemoveAgent: (agentId: string) => void;
   onSelectAgent: (agentId: string) => void;
-  onSetTaskProfile: (task: 'assistant' | 'translation', profileId: string) => void;
+  onAssignmentsChange: (value: import('@/shared/lib/modelRouting').ModelAssignments) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
   onUiScaleChange: (value: UiScale) => void;
   onTest: () => void;
@@ -176,7 +174,8 @@ export function SettingsPanelLayout(props: SettingsPanelLayoutProps) {
           </fieldset>
         </div>
         {props.feedback?.length ? <div className="settings-feedback" aria-live="polite">{props.feedback.map(item => <div key={item.key} className={item.error ? 'text-destructive' : 'text-muted-foreground'}>
-          <span>{item.message}</span>{item.retry && <Button size="xs" variant="outline" onClick={item.retry}>重试</Button>}
+          {item.key === 'loading' ? <LoadingStatus label={item.message} /> : <span>{item.message}</span>}
+          {item.retry && <Button size="xs" variant="outline" onClick={item.retry}>重试</Button>}
         </div>)}</div> : null}
       </div>
     </Tabs>

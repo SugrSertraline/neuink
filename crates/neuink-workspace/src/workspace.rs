@@ -493,6 +493,20 @@ impl Workspace {
         reading_snapshot::invalidate(self, entry_id)?;
         let path = self.layout.entry_segments_file(entry_id);
         if path.exists() {
+            let mut notes = self.read_segment_notes(entry_id)?;
+            if notes.iter().any(|note| note.source_snapshot.is_none()) {
+                let segments = self.read_segments(entry_id)?;
+                let mut changed = false;
+                for note in notes.iter_mut().filter(|note| note.source_snapshot.is_none()) {
+                    if let Some(segment) = neuink_domain::find_source_segment(&segments, &note.segment_uid) {
+                        note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
+                        changed = true;
+                    }
+                }
+                if changed {
+                    atomic_write_json(self.layout.entry_segment_notes_file(entry_id), &notes)?;
+                }
+            }
             fs::remove_file(path)?;
         }
         Ok(())
@@ -866,7 +880,8 @@ impl Workspace {
     ) -> Result<Vec<SegmentBlockNote>, WorkspaceError> {
         let _guard = self.begin_tag_safe_mutation()?;
         validate_segment_note_text(&text)?;
-        let segment_uid = self.resolve_source_segment(entry_id, &segment_uid)?.uid;
+        let segment = self.resolve_source_segment(entry_id, &segment_uid)?;
+        let segment_uid = segment.uid.clone();
         let mut notes = self.read_segment_notes(entry_id)?;
         let current = notes
             .iter()
@@ -881,8 +896,11 @@ impl Workspace {
             .find(|note| note.segment_uid == segment_uid)
         {
             note.update_text(text);
+            note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
         } else {
-            notes.push(SegmentBlockNote::new(segment_uid, text));
+            let mut note = SegmentBlockNote::new(segment_uid, text);
+            note.source_snapshot = Some(neuink_domain::AnnotationSegmentSnapshot::from(&segment));
+            notes.push(note);
         }
         atomic_write_json(self.layout.entry_segment_notes_file(entry_id), &notes)?;
         Ok(notes)
@@ -1142,12 +1160,15 @@ impl Workspace {
             &[".md"],
             &["_layout.pdf", "_span.pdf"],
         )?;
-        promote_first_matching_file(
-            output_dir,
-            &output_dir.join("paper_middle.json"),
-            &["_middle.json"],
-            &[],
-        )?;
+        // Official MinerU ZIPs use layout.json. Keep the reader's canonical name
+        // and prefer local *_middle.json when both are in the same archive.
+        let middle = output_dir.join("paper_middle.json");
+        promote_first_matching_file(output_dir, &middle, &["_middle.json"], &[])?;
+        if !middle.exists() {
+            if let Some(layout) = find_first_matching_file(output_dir, |name| name == "layout.json")? {
+                atomic_write(middle, &fs::read(layout)?)?;
+            }
+        }
         promote_first_matching_file(
             output_dir,
             &output_dir.join("paper_model.json"),
@@ -1633,7 +1654,10 @@ fn promote_first_matching_file(
     include_suffixes: &[&str],
     exclude_suffixes: &[&str],
 ) -> Result<(), WorkspaceError> {
-    let Some(source) = find_first_matching_file(root, include_suffixes, exclude_suffixes)? else {
+    let Some(source) = find_first_matching_file(root, |name| {
+        include_suffixes.iter().any(|suffix| name.ends_with(suffix))
+            && !exclude_suffixes.iter().any(|suffix| name.ends_with(suffix))
+    })? else {
         return Ok(());
     };
 
@@ -1651,8 +1675,7 @@ fn promote_first_matching_file(
 
 fn find_first_matching_file(
     root: &std::path::Path,
-    include_suffixes: &[&str],
-    exclude_suffixes: &[&str],
+    matches: impl Fn(&str) -> bool,
 ) -> Result<Option<PathBuf>, WorkspaceError> {
     let mut stack = vec![root.to_path_buf()];
 
@@ -1667,16 +1690,7 @@ fn find_first_matching_file(
             let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if exclude_suffixes
-                .iter()
-                .any(|suffix| file_name.ends_with(suffix))
-            {
-                continue;
-            }
-            if include_suffixes
-                .iter()
-                .any(|suffix| file_name.ends_with(suffix))
-            {
+            if matches(file_name) {
                 return Ok(Some(path));
             }
         }

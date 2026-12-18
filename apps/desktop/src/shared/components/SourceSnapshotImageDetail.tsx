@@ -1,19 +1,44 @@
-import { useId, useLayoutEffect, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { useImageViewport } from './useImageViewport';
+import { useImageGuides } from './useImageGuides';
+import { ImageGalleryContext, ImageViewerTools, WipeHandle, type GalleryItem } from './ImageViewerTools';
 
-/** Ephemeral viewer state; the canvas owns zoom/pan, Radix owns focus and dismissal. */
-export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', loadError = false, onRetry, onImageError, onCloseAutoFocus }: {
+/** Keep the source and focus in one dialog when adding or removing a companion figure. */
+export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', loadError = false, onRetry, onImageError, onClose, onCloseAutoFocus, figureId, supplement }: {
+  supplement?: React.ReactNode;
+  figureId?: string;
   alt: string; src: string | null; title?: string; loadError?: boolean;
-  onRetry?: () => void; onImageError?: () => void; onCloseAutoFocus?: () => void;
+  onClose: () => void; onRetry?: () => void; onImageError?: () => void; onCloseAutoFocus?: () => void;
 }) {
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
-  const hintId = useId();
-  const image = useImageViewport(natural);
+  const pressedContent = useRef(false);
+  const gallery = useContext(ImageGalleryContext);
+  const first = gallery.find(item => item.id === figureId);
+  const options = useMemo(() => first ? gallery.filter(item => item !== first) : [], [first, gallery]);
+  const [secondId, setSecondId] = useState<string>();
+  const second = options.find(item => item.id === secondId);
+  const [overlay, setOverlay] = useState(false);
+  const wipe = Boolean(second && overlay);
+  const [divider, setDivider] = useState(50);
+  const [locateError, setLocateError] = useState(false);
+  const columns = second && !wipe ? 2 : 1;
+  const image = useImageViewport(natural, columns);
+  const guides = useImageGuides(columns, image.focus);
+  const change = (item?: GalleryItem, overlay = false) => {
+    setSecondId(item?.id);
+    setOverlay(overlay);
+    setDivider(50);
+    setLocateError(false);
+    guides.clear();
+    image.fit();
+    image.focus();
+  };
   useLayoutEffect(() => {
     setNatural({ width: 0, height: 0 });
     setStatus('loading');
@@ -21,8 +46,9 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
   }, [src]);
   const failed = loadError || status === 'error';
   const ready = Boolean(src) && !failed && status === 'ready';
-  return <DialogContent showCloseButton={false} layout="bounded"
-    className="h-[min(38rem,calc(100%-2rem))] max-w-[56rem] gap-2 sm:max-w-[56rem]"
+  const transform = `translate(-50%, -50%) translate(${image.offset.x}px, ${image.offset.y}px)`;
+  const placement = wipe ? 'absolute inset-0 overflow-hidden bg-background' : 'relative min-w-0 flex-1 overflow-hidden bg-background';
+  return <DialogContent closeLabel="关闭大图" overlayClassName="reader-image-shade" className="reader-image-viewer"
     onClick={event => event.stopPropagation()}
     onDoubleClick={event => event.stopPropagation()}
     onPointerUp={event => event.stopPropagation()}
@@ -33,43 +59,60 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
     onOpenAutoFocus={event => { event.preventDefault(); image.focus(); }}
     onCloseAutoFocus={onCloseAutoFocus ? event => { event.preventDefault(); onCloseAutoFocus(); } : undefined}
     onEscapeKeyDown={event => { if (image.endDrag(true)) event.preventDefault(); }}>
-    <div className="flex min-w-0 shrink-0 items-center gap-3">
-      <div className="min-w-0 flex-1 space-y-1">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription className="truncate" title={alt}>{alt}</DialogDescription>
-      </div>
-      <DialogClose asChild><Button size="xs" variant="outline">关闭大图</Button></DialogClose>
-    </div>
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="图片缩放">
-      <Button size="xs" variant={image.isFitted ? 'secondary' : 'outline'} disabled={!ready} onClick={image.fit}>适应窗口</Button>
-      <Button size="xs" variant="outline" disabled={!ready} onClick={image.original}>原始大小</Button>
-      <div className="flex items-center gap-1">
-        <Button size="xs" variant="outline" aria-label="缩小图片" disabled={!ready || image.scale <= image.minScale} onClick={() => image.zoomBy(1 / 1.25)}>−</Button>
-        <span className="min-w-10 text-center text-xs tabular-nums" aria-label="图片缩放比例">{ready ? `${Math.round(image.scale * 100)}%` : '—'}</span>
-        <Button size="xs" variant="outline" aria-label="放大图片" disabled={!ready || image.scale >= 4} onClick={() => image.zoomBy(1.25)}>+</Button>
-      </div>
-    </div>
-    <div ref={image.setViewport} role="region" aria-label="图片详情内容" aria-describedby={hintId} tabIndex={0}
-      aria-busy={!ready && !failed} {...image.handlers}
-      className={cn('relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden overscroll-contain rounded-md bg-muted outline-none select-none focus-visible:ring-2 focus-visible:ring-ring',
-        image.dragging ? 'cursor-grabbing' : image.canPan ? 'cursor-grab' : 'cursor-default')}>
-      {src && <img key={`${src}:${attempt}`} alt={alt} src={src} draggable={false} decoding="async"
-        onLoad={event => {
-          setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
-          setStatus('ready');
+    <DialogTitle className="sr-only">{title}</DialogTitle>
+    <DialogDescription className="sr-only">
+      {alt}。滚轮居中缩放，拖动图片或用方向键移动，按加减键缩放，按 0 复位。启用辅助线后按 F 固定参考线。按 Esc 关闭。
+    </DialogDescription>
+    <div className="flex h-full min-h-0 flex-col">
+      <div ref={image.setViewport} role="region" aria-label={second ? '图表同步视口' : '图片详情内容'} tabIndex={0}
+        aria-busy={!ready && !failed} {...image.handlers}
+        onKeyDown={event => {
+          if (guides.enabled && event.key.toLowerCase() === 'f' && !event.metaKey && !event.ctrlKey && !event.altKey &&
+            !event.shiftKey && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+            event.preventDefault();
+            if (!event.repeat) guides.freeze();
+          } else image.handlers.onKeyDown(event);
         }}
-        onError={() => { setNatural({ width: 0, height: 0 }); setStatus('error'); onImageError?.(); }}
-        className="pointer-events-none absolute top-1/2 left-1/2 block max-w-none select-none"
-        style={{ width: natural.width * image.scale, height: natural.height * image.scale,
-          visibility: ready ? 'visible' : 'hidden',
-          transform: `translate(-50%, -50%) translate(${image.offset.x}px, ${image.offset.y}px)` }} />}
-      {!ready && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
-        {!failed ? '正在加载图片…' : <>
-          图片无法读取。
-          <Button size="xs" variant="outline" onClick={() => { image.fit(); setStatus('loading'); setAttempt(value => value + 1); onRetry?.(); }}>重试图片</Button>
-        </>}
-      </div>}
+        onPointerMoveCapture={guides.handlers.onPointerMoveCapture}
+        onPointerDownCapture={event => { pressedContent.current = event.target !== event.currentTarget; guides.handlers.onPointerDownCapture(event); }}
+        onClick={event => {
+          if (event.target === event.currentTarget && !pressedContent.current) onClose();
+        }}
+        className={cn('relative flex min-h-0 flex-1 touch-none select-none overflow-hidden overscroll-contain outline-none',
+          second ? 'bg-border' : 'px-[min(2%,1rem)] py-3')}>
+        <div className={second ? placement : 'contents'}>
+          {src && <img key={`${src}:${attempt}`} alt={alt} src={src} draggable={false} decoding="async"
+            onLoad={event => {
+              setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+              setStatus('ready');
+            }}
+            onError={() => { setNatural({ width: 0, height: 0 }); setStatus('error'); onImageError?.(); }}
+            className={cn('absolute top-1/2 left-1/2 block max-w-none select-none object-contain', image.dragging ? 'cursor-grabbing' : 'cursor-grab')}
+            style={{ ...(second ? image.frame : { width: natural.width * image.scale, height: natural.height * image.scale }),
+              visibility: ready ? 'visible' : 'hidden', transform }} />}
+          {!ready && <div role="status" className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
+            {!failed ? <><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />正在加载图片…</> : <>
+              图片无法读取。
+              <Button size="xs" variant="outline" onClick={() => { image.fit(); setStatus('loading'); setAttempt(value => value + 1); onRetry?.(); }}>重试图片</Button>
+            </>}
+          </div>}
+        </div>
+        {second && <div key={second.id} className={cn(placement, !wipe && 'border-l')}
+          style={wipe ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined}>
+          {second.detail({ ...image.frame, transform })}
+        </div>}
+        {ready && guides.overlay}
+        {wipe && <WipeHandle value={divider} change={setDivider} />}
+      </div>
+      <div className="relative flex max-h-[45%] shrink-0 flex-col items-center gap-1.5 overflow-y-auto overscroll-contain px-2 pb-3 pt-1">
+        {locateError && <span role="alert" className="rounded bg-popover px-2 text-xs text-destructive">暂时找不到原文位置</span>}
+        {first && second && <div className="flex max-w-full gap-4 rounded-md bg-popover px-3 py-1 text-xs text-popover-foreground" aria-live="polite">
+          <span className="truncate">A · {first.label}</span><span className="truncate">B · {second.label}</span>
+        </div>}
+        {!second && supplement}
+        <ImageViewerTools view={image} guides={guides} ready={ready} first={first} options={options} second={second} wipe={wipe}
+          change={change} locate={item => { if (item.locate()) onClose(); else setLocateError(true); }} />
+      </div>
     </div>
-    <p id={hintId} className="shrink-0 text-xs text-muted-foreground">滚轮缩放 · 放大后按住拖动 · 方向键移动 · 0 适应窗口 · 点击外侧空白关闭</p>
   </DialogContent>;
 }

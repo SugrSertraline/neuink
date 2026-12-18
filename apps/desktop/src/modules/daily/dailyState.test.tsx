@@ -99,7 +99,10 @@ it('soft deletes and restores the original todo rather than copying it', async (
   const ui = setup(); await waitFor(() => expect(ui.getByText('Existing')).toBeTruthy());
   fireEvent.keyDown(ui.getByRole('button', { name: '待办操作：Existing' }), { key: 'Enter' });
   fireEvent.click(ui.getByText('删除')); await waitFor(() => expect(saved.todos[0].deleted).toBe(true));
-  fireEvent.click(ui.getByText('恢复')); await waitFor(() => expect(saved.todos[0].deleted).toBe(false));
+  fireEvent.click(await ui.findByRole('button', { name: '已删除 1 项' }));
+  fireEvent.click(ui.getByRole('button', { name: '恢复' }));
+  await waitFor(() => expect(saved.todos[0].deleted).toBe(false));
+  expect(ui.queryByRole('dialog', { name: '已删除的待办' })).toBeNull();
   expect(saved.todos).toHaveLength(1);
 });
 it('shows the optional date only while composing and saves it with the new todo', async () => {

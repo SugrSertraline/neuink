@@ -5,7 +5,7 @@ import { answerWithGroundedAgent } from './qna';
 import { createAssistantTools } from './tools';
 import { DEFAULT_AGENT_RUNTIME_SETTINGS } from '@/shared/lib/agentRuntimeSettings';
 import { invokeAssistantTool, invokeMcpTool, listTools, listMcpTools, loadPrompt, type LlmProfile } from '@/shared/ipc/assistantApi';
-import { ResearchImportNotApprovedError, runResearchTool, previewResearchImport, previewSelectedImport } from '@/shared/ipc/researchApi';
+import { ResearchImportNotApprovedError, runResearchTool, previewSelectedImport } from '@/shared/ipc/researchApi';
 import { requestToolApproval, getToolApprovals } from '../runtime/toolApproval';
 import { saveAgentExecution } from '@/shared/ipc/agentExecutionApi';
 import { DurableExecution } from '../runtime/durableExecution';

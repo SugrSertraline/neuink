@@ -55,12 +55,14 @@ function clamp(value: number, min: number, max: number) { return Math.max(min, M
  * Pointer movement updates only this DOM node, never a whole PDF/reflow document.
  */
 export function PointerPreview({
-  anchor, width, maxHeight, interactive = false, onMoveReady, className, children, ...props
+  anchor, width, maxHeight, interactive = false, getScrollFallback, onMoveReady, inert, className, children, ...props
 }: Omit<ComponentProps<'div'>, 'style'> & {
   anchor: PreviewAnchor;
   width: number;
   maxHeight?: number;
   interactive?: boolean;
+  inert?: boolean;
+  getScrollFallback?: () => HTMLElement | null;
   onMoveReady?: (move: (anchor: PreviewAnchor) => void) => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -124,6 +126,28 @@ export function PointerPreview({
   }, [onMoveReady]);
 
   useLayoutEffect(() => { anchorRef.current = anchor; repositionRef.current(); }, [anchor, width, maxHeight]);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!interactive || !surface) return;
+    const scrollPreview = (event: WheelEvent) => {
+      if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey
+        || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !event.deltaY) return;
+      const scrollOwner = surface.scrollHeight > surface.clientHeight ? surface : getScrollFallback?.();
+      if (!scrollOwner) return;
+      const limit = scrollOwner.scrollHeight - scrollOwner.clientHeight;
+      if (limit <= 0) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollOwner.clientHeight : 1;
+      // This portal owns vertical scrolling while the pointer is inside the card.
+      event.preventDefault();
+      event.stopPropagation();
+      scrollOwner.scrollTop = clamp(scrollOwner.scrollTop + event.deltaY * unit, 0, limit);
+    };
+    surface.addEventListener('wheel', scrollPreview, { passive: false });
+    return () => surface.removeEventListener('wheel', scrollPreview);
+  }, [getScrollFallback, interactive]);
+  useLayoutEffect(() => {
+    surfaceRef.current?.toggleAttribute('inert', Boolean(inert));
+  }, [inert]);
   if (typeof document === 'undefined') return null;
   return createPortal(<ViewportOverlay enabled layer="reader-preview" ref={viewportRef} interactive={interactive}>
     <div {...props} ref={surfaceRef} data-slot="pointer-preview" data-hover-surface="true"

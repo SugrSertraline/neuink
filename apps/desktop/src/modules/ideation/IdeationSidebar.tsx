@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { WorksheetRecommendations } from './WorksheetRecommendations';
 import { addWorksheetCard, sectionForNode, worksheetSections } from './researchWorksheet';
 import { fieldForKind } from './researchWorksheet';
@@ -28,9 +29,6 @@ import { PaperCardBody } from './PaperCardBody';
 import { useSidebarDraftCards } from './useSidebarDraftCards';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogBody } from '@/components/ui/dialog';
 import { IdeationBoardList, IdeationBoardDialog } from './IdeationBoardList';
-import { usePointerItemDrag } from '@/shared/lib/usePointerItemDrag';
-import { PointerPreview } from '@/components/ui/pointer-preview';
-import { ideationCardDrag, type IdeationDragItem } from './ideationDrag';
 import { updateBoardGraph } from './ideationBoards';
 import { candidateKinds } from './ideationBranches';
 
@@ -39,7 +37,6 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
 }) {
   const context = useIdeationContext();
   const openCardManager = onOpenCards ?? onOpenEntry;
-  const drag = usePointerItemDrag<IdeationDragItem>(`${root}:${context?.activeBoard?.id}:${context?.sidebarTab}`, ideationCardDrag);
   const candidatePanel = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
@@ -76,7 +73,7 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
     return () => { unregister(); setSegmentEditorDirty('ideation', owner, false); };
   }, [root, title, body, generation]);
   if (!context) return <aside className="app-sidebar p-3 text-xs">请先打开资料库。</aside>;
-  const { state, update, entryId, setEntryId, selectedCardId, setSelectedCardId, selectedSlot, selectSlot, background } = context;
+  const { state, update, entryId, setEntryId, setSelectedCardId, selectedSlot, selectSlot, background } = context;
   const accepted = new Set(state?.cards.map(card => card.id) ?? []);
   const search = query.trim().toLowerCase();
   const matches = (text: string) => !search || text.toLowerCase().includes(search);
@@ -92,17 +89,12 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
   const sectionLabel = worksheetSections.find(f => f.key === context.worksheetSection)?.label;
   const alreadyAdded = (id: string) => Boolean(context.worksheetSection && state?.placements.some(p => { const card=state.cards.find(c=>c.id===p.card_id); return p.card_id===id && card && sectionForNode({...p,card})===context.worksheetSection; }));
   const addLabel = context.worksheetSection ? `加入${sectionLabel}` : context.branchTarget ? '填入空位' : branchNode ? '接入分支' : '加入方案';
-  const dragProps = (data: string, card: { title: string; kind: CardKind }) => {
-    const item = { workspaceRoot: root, boardId: context.activeBoard?.id ?? '', data, title: card.title, kind: card.kind, x: 0, y: 0 };
-    return { ...drag.handlers(item), onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
-      if (!context.activeBoard || ('origin' in card && card.origin === 'ai_draft') || (data.startsWith('draft:') && (!('origin' in card) || card.origin !== 'ai_reviewed'))) return;
-      // Worksheet uses explicit Add buttons; dragging must not capture text selection.
-    }, onClickCapture: (event: React.MouseEvent<HTMLElement>) => { if (drag.consumeDragClick()) { event.preventDefault(); event.stopPropagation(); } },
-    draggable: false, onDragStart: (event: React.DragEvent) => event.preventDefault() };
+  // Worksheet cards use explicit Add actions. Keep their text selectable.
+  const cardProps = {
+    draggable: false,
+    onDragStart: (event: React.DragEvent) => event.preventDefault()
   };
-  const titleDrag = (data: string, card: { title: string; kind: CardKind }) => (event: React.PointerEvent<HTMLElement>) => {
-    event.stopPropagation(); dragProps(data, card).onPointerDown(event);
-  };
+  const stopTitlePointer = (event: React.PointerEvent<HTMLElement>) => event.stopPropagation();
   const openDraft = async (id: string) => {
     if (loading || generation) return;
     setLoading(true); setError(null); setNotice(null); setConfirmationError(null);
@@ -184,7 +176,7 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         {notice && <p role="status" className="text-xs text-warning">{notice}</p>}
         {loading && <p role="status" className="text-xs text-muted-foreground">正在读取卡片…</p>}
-        <Dialog open={Boolean(generation)} onOpenChange={open => { if (!open && !mutating) setGeneration(null); }}><DialogContent layout="bounded" showCloseButton={!mutating}><DialogHeader><DialogTitle>核对论文卡片</DialogTitle><DialogDescription>核对内容与原文后，选择保存或加入当前构思。</DialogDescription></DialogHeader><DialogBody>{generation && <section aria-label="AI 卡片草稿" className="space-y-2">
+        <Dialog open={Boolean(generation)} onOpenChange={open => { if (!open && !mutating) setGeneration(null); }}><DialogContent layout="bounded" closeDisabled={mutating}><DialogHeader><DialogTitle>核对论文卡片</DialogTitle><DialogDescription>核对内容与原文后，选择保存或加入当前构思。</DialogDescription></DialogHeader><DialogBody>{generation && <section aria-label="AI 卡片草稿" className="space-y-2">
           <div className="text-xs font-medium">核对草稿 · {entriesById.get(generation.entryId)?.title ?? '论文'}</div>
           <p className="text-xs text-muted-foreground">模型：{generation.model}。{generation.partial ? '仅完成部分整理（旧草稿可能仅分析了部分正文，或本次有失败批次／达到 300 张上限），请核对覆盖范围；成功结果已保留。' : '已分析提供的正文。'}请核对来源后添加；重新整理的结果在添加前是临时预览，旧草稿保留。</p>
           {(generation.relations?.length ?? 0) > 0 && <p className="text-xs text-muted-foreground">识别到 {generation.relations?.length} 条关系，仅作为来源记录保留；关系为 AI 归纳，需核对。</p>}
@@ -210,21 +202,20 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
         </section></DialogBody></DialogContent></Dialog>
         <section aria-label="卡片列表" className="space-y-2"><div className="text-xs text-muted-foreground">{rows.length} 张卡片 · 草稿需核对</div>
           {!rows.length && <p className="py-2 text-xs text-muted-foreground">没有匹配的卡片。可点击顶部加号创建，或调整来源与关键词。</p>}
-          {rows.slice(0, limit).map(row => row.type === 'saved' ? <Card size="sm" key={row.card.id} {...dragProps(`card:${row.card.id}`, row.card)} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs">
+          {rows.slice(0, limit).map(row => row.type === 'saved' ? <Card size="sm" key={row.card.id} {...cardProps} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs">
             <div className="flex items-center justify-between gap-1"><span className="rounded border border-border/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"><CardTypeLabel kind={row.card.kind} />{row.card.origin === 'ai_draft' ? ' · AI 待核对' : ''}</span><Button size="sm" variant="outline" disabled={!context.activeBoard || alreadyAdded(row.card.id)} onClick={() => add(row.card.id)}>{row.card.origin === 'ai_draft' ? '前往核对' : alreadyAdded(row.card.id) ? '已添加' : addLabel}</Button></div>
-            <button className="line-clamp-2 block w-full break-words text-left text-sm font-semibold leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={titleDrag(`card:${row.card.id}`, row.card)} onClick={() => { setSelectedCardId(row.card.id); setEntryId(row.card.entry_id); }}>{row.card.title}</button>
+            <button className="line-clamp-2 block w-full break-words text-left text-sm font-semibold leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={stopTitlePointer} onClick={() => { setSelectedCardId(row.card.id); setEntryId(row.card.entry_id); }}>{row.card.title}</button>
             <PaperCardBody card={row.card} /><p className="truncate border-t border-border/60 pt-2 text-[11px] text-muted-foreground">{row.card.entry_id === userEntryId ? '我的卡片' : row.card.entry_id === presetEntryId ? '研究模式' : entriesById.get(row.card.entry_id)?.title ?? '来源论文不可用'}</p>
-          </CardContent></Card> : row.type === 'preset' ? <Card size="sm" key={row.card.id} {...dragProps(`preset:${row.card.id}`, row.card)} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs"><div className="flex items-center justify-between"><span className="text-muted-foreground">{row.card.id.startsWith('research-pattern-') ? 'ResearchStudio 研究模式' : '通用解决方向'}</span><Button size="sm" variant="outline" disabled={!context.activeBoard} onClick={() => { if(context.worksheetSection){const section=context.worksheetSection;update(current=>addWorksheetCard(current,row.card,section));}else{const p=nextPosition(),target=targetFor(row.card.kind);placeCard(update,row.card,p.x,p.y,target);context.completeBranchTarget(target);} }}>{addLabel}</Button></div><div className="line-clamp-2 break-words text-sm font-semibold leading-5">{row.card.title}</div><PaperCardBody card={row.card} />{researchPatterns.find(p => p.cardId === row.card.id) && <p className="text-muted-foreground">适用性需结合问题判断</p>}</CardContent></Card> : <Card size="sm" key={row.card.id} {...dragProps(`draft:${row.card.entryId}:${row.card.id}`, row.card)} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs"><div className="flex items-center justify-between"><span className="rounded border border-border/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"><CardTypeLabel kind={row.card.kind} /> · {('origin' in row.card && row.card.origin === 'ai_reviewed') ? '已确认' : '待核对'}</span><Button size="sm" variant="outline" disabled={!context.activeBoard || loading || alreadyAdded(row.card.id)} onClick={() => ('origin' in row.card && row.card.origin === 'ai_reviewed') ? void addDraft(row.card.entryId, row.card.id, row.card.kind) : openCardManager(row.card.entryId)}>{('origin' in row.card && row.card.origin === 'ai_reviewed') ? (alreadyAdded(row.card.id) ? '已添加' : addLabel) : '核对卡片'}</Button></div><button className="line-clamp-2 block w-full break-words text-left text-sm font-semibold leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={titleDrag(`draft:${row.card.entryId}:${row.card.id}`, row.card)} disabled={loading || Boolean(generation)} onClick={() => void openDraft(row.card.entryId)}>{row.card.title}</button>{row.card.body && <PaperCardBody card={row.card} />}<p className="truncate border-t border-border/60 pt-2 text-[11px] text-muted-foreground">{entriesById.get(row.card.entryId)?.title ?? '来源论文不可用'} · 点击标题核对</p><Button size="sm" variant="ghost" disabled={loading || Boolean(generation)} onClick={() => openCardManager(row.card.entryId)}>管理论文卡片</Button></CardContent></Card>)}
+          </CardContent></Card> : row.type === 'preset' ? <Card size="sm" key={row.card.id} {...cardProps} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs"><div className="flex items-center justify-between"><span className="text-muted-foreground">{row.card.id.startsWith('research-pattern-') ? 'ResearchStudio 研究模式' : '通用解决方向'}</span><Button size="sm" variant="outline" disabled={!context.activeBoard} onClick={() => { if(context.worksheetSection){const section=context.worksheetSection;update(current=>addWorksheetCard(current,row.card,section));}else{const p=nextPosition(),target=targetFor(row.card.kind);placeCard(update,row.card,p.x,p.y,target);context.completeBranchTarget(target);} }}>{addLabel}</Button></div><div className="line-clamp-2 break-words text-sm font-semibold leading-5">{row.card.title}</div><PaperCardBody card={row.card} />{researchPatterns.find(p => p.cardId === row.card.id) && <p className="text-muted-foreground">适用性需结合问题判断</p>}</CardContent></Card> : <Card size="sm" key={row.card.id} {...cardProps} className="gap-0 border bg-card py-2 shadow-none transition-colors hover:border-primary/40" data-testid={`library-card-${row.card.id}`}><CardContent className="min-w-0 space-y-1.5 px-3 text-xs"><div className="flex items-center justify-between"><span className="rounded border border-border/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"><CardTypeLabel kind={row.card.kind} /> · {('origin' in row.card && row.card.origin === 'ai_reviewed') ? '已确认' : '待核对'}</span><Button size="sm" variant="outline" disabled={!context.activeBoard || loading || alreadyAdded(row.card.id)} onClick={() => ('origin' in row.card && row.card.origin === 'ai_reviewed') ? void addDraft(row.card.entryId, row.card.id, row.card.kind) : openCardManager(row.card.entryId)}>{('origin' in row.card && row.card.origin === 'ai_reviewed') ? (alreadyAdded(row.card.id) ? '已添加' : addLabel) : '核对卡片'}</Button></div><button className="line-clamp-2 block w-full break-words text-left text-sm font-semibold leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring" onPointerDown={stopTitlePointer} disabled={loading || Boolean(generation)} onClick={() => void openDraft(row.card.entryId)}>{row.card.title}</button>{row.card.body && <PaperCardBody card={row.card} />}<p className="truncate border-t border-border/60 pt-2 text-[11px] text-muted-foreground">{entriesById.get(row.card.entryId)?.title ?? '来源论文不可用'} · 点击标题核对</p><Button size="sm" variant="ghost" disabled={loading || Boolean(generation)} onClick={() => openCardManager(row.card.entryId)}>管理论文卡片</Button></CardContent></Card>)}
           {rows.length > limit && <Button variant="ghost" size="sm" onClick={() => setLimit(limit + 30)}>显示更多</Button>}
         </section>
         <p className="border-t pt-2 text-xs text-muted-foreground">卡片仅在你手动点击生成时整理。前往论文的卡片管理页生成、核对和确认。</p>
         {background.error && <p role="alert" className="text-xs text-destructive">{background.error}<Button size="sm" variant="ghost" onClick={() => void background.refresh()}>重新读取</Button></p>}
         {background.draftErrors.length > 0 && <p role="status" className="text-xs text-warning">有 {background.draftErrors.length} 篇论文草稿读取失败。原文件已保留，其余草稿仍可查看。</p>}
         <p className="text-xs text-muted-foreground">研究模式参考 ResearchStudio-Idea；用于启发，并非论文结论。<a className="underline" href={researchStudioUrl} target="_blank" rel="noreferrer">查看来源</a></p>
-        <details className="text-xs text-muted-foreground"><summary>研究模式许可</summary><pre className="mt-1 whitespace-pre-wrap break-words">{researchStudioLicense}</pre></details>
+        <ContentPreviewDialog label="研究模式许可"><pre className="mt-1 whitespace-pre-wrap break-words">{researchStudioLicense}</pre></ContentPreviewDialog>
       </>}
     </div>
-    {drag.preview && <PointerPreview anchor={{ x: drag.preview.x, top: drag.preview.y, bottom: drag.preview.y }} width={240}><div className="p-2 text-xs"><p className="font-medium">{drag.preview.item.title}</p><p className="mt-1 text-muted-foreground">拖入画布或对应空位 · Esc 取消</p></div></PointerPreview>}
     {creatingBoard && <IdeationBoardDialog board="new" onClose={() => setCreatingBoard(false)} />}
   </aside>;
 }

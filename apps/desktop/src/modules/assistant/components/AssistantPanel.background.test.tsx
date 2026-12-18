@@ -122,18 +122,17 @@ it('does not fall back to a cloud model while the remembered Agent is disabled o
   expect(ui.getByRole('button', { name: '发送' }).hasAttribute('disabled')).toBe(true);
   expect(readLastAssistantEngine()).toBe('claude');
 });
-it('keeps the latest Agent choice when an earlier cloud model save completes late', async () => {
+it('does not change the global default when switching engines in a conversation', async () => {
   setLocalAgentEnabled(true);
   saveLastAssistantEngine('claude');
-  let finish!: (value: Awaited<ReturnType<typeof setTaskLlmProfile>>) => void;
-  vi.mocked(setTaskLlmProfile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(setTaskLlmProfile).mockClear();
   const ui = render(<TooltipProvider><AssistantPanel {...props} /></TooltipProvider>);
   await waitFor(() => expect(detectLocalAgent).toHaveBeenCalledWith('claude'));
   fireEvent.keyDown(ui.getByRole('combobox', { name: '对话模型' }), { key: 'ArrowDown' });
   fireEvent.click(await ui.findByRole('option', { name: 'test · test' }));
   fireEvent.keyDown(ui.getByRole('combobox', { name: '对话模型' }), { key: 'ArrowDown' });
   fireEvent.click(await ui.findByRole('option', { name: 'Claude Code · 本地 Agent' }));
-  await act(async () => finish({ profiles: [{ id: 'test', name: 'test', model: 'test' }], assistant_profile_id: 'test' } as Awaited<ReturnType<typeof setTaskLlmProfile>>));
+  expect(setTaskLlmProfile).not.toHaveBeenCalled();
   expect(readLastAssistantEngine()).toBe('claude');
   ui.unmount();
   const reopened = render(<TooltipProvider><AssistantPanel {...props} /></TooltipProvider>);
@@ -201,9 +200,10 @@ it('enables Claude from settings, uses the existing composer and resumes its sav
   fireEvent.click(ui.getByRole('button',{name:'发送'}));
   await waitFor(() => expect(runLocalAgentHarness).toHaveBeenCalledTimes(2));
   expect(vi.mocked(runLocalAgentHarness).mock.calls[1][1]).toEqual(identity);
-  await waitFor(() => expect(ui.getByRole('button',{name:'发送'}).hasAttribute('disabled')).toBe(false));
+  await waitFor(() => expect(ui.getByRole('combobox',{name:'对话模型'}).hasAttribute('disabled')).toBe(false));
+  expect(ui.getByRole('button',{name:'发送'}).hasAttribute('disabled')).toBe(true);
   act(() => setLocalAgentEnabled(false));
-  expect(ui.getByText('本地 Agent 已关闭，请在设置 → 检索与工具中启用。')).toBeTruthy();
+  expect(ui.getByText('本地 Agent 已关闭，请在设置 → Agent 与权限中启用。')).toBeTruthy();
   fireEvent.change(ui.getByLabelText('输入问题'),{target:{value:'disabled'}});
   expect(ui.getByRole('button',{name:'发送'}).hasAttribute('disabled')).toBe(true);
   expect(mocks.disks.get('conversation-1')!.messages.length).toBe(4);

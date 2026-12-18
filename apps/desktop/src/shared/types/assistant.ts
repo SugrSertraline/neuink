@@ -1,4 +1,4 @@
-import type { EntryId, NoteId, TagId } from './domain';
+import type { EntryId, NoteId, SegmentType, TagId } from './domain';
 
 export type AssistantSegmentContextItem = {
   id: string;
@@ -6,6 +6,7 @@ export type AssistantSegmentContextItem = {
   entryId: EntryId;
   entryTitle: string;
   segmentUid: string;
+  segmentType?: SegmentType;
   pageIdx: number;
   text: string;
   addedAt: string;
@@ -63,10 +64,37 @@ export type AssistantComposerMention = {
   marker: string;
   pageIdx?: number | null;
   role?: AssistantComposerMentionRole | null;
+  segmentType?: SegmentType | null;
   segmentUid?: string | null;
   tagId?: TagId | null;
   tagName?: string | null;
   text?: string | null;
+};
+
+export type AssistantImageSummaryStatus = 'pending' | 'ready' | 'failed';
+
+export type AssistantImageSummary = {
+  status: AssistantImageSummaryStatus;
+  text?: string | null;
+  model?: string | null;
+  updatedAt: string;
+  error?: string | null;
+};
+
+export type AssistantImageAttachment = {
+  imageId: string;
+  originalHash: string;
+  imageUrl: string;
+  previewAbsPath: string;
+  fileName?: string | null;
+  width: number;
+  height: number;
+  previewWidth: number;
+  previewHeight: number;
+  sizeBytes: number;
+  bitmapAvailable?: boolean;
+  deduplicated?: boolean;
+  summary?: AssistantImageSummary | null;
 };
 
 export type AssistantComposerSnapshot = {

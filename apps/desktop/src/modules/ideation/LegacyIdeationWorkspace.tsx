@@ -66,7 +66,7 @@ function ActiveWorkspace({ root, entries, onOpenEntry, onOpenSource }: Props) {
     if (from === to) { setConnecting(null); return; }
     const existing = links.find(link => link.from === from && link.to === to);
     if (existing) { selectLink(existing.id); return; }
-    const id = crypto.randomUUID(), a = byId.get(from), b = byId.get(to);
+    const id = crypto.randomUUID();
     const kind = 'related';
     update(current => ({ ...current, links: [...(current.links ?? []), { id, from, to, kind, origin: 'user' }] }));
     selectLink(id);

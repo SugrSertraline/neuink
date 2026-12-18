@@ -70,6 +70,40 @@ describe('PDF block attachments', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it('does not re-insert a segment mention after resetKey increments, and still allows adding the same segment later', async () => {
+    const onChange = vi.fn();
+    const item = { id: `segment:${dropEntry.id}:block-4`, kind: 'segment' as const, entryId: dropEntry.id,
+      entryTitle: dropEntry.title, pageIdx: 3, segmentUid: 'block-4', text: '发送后不应回填的片段', addedAt: 'first' };
+    const props = { ...editorProps(textDraft('解释这段')), entries: [dropEntry], workspaceRoot: 'library-a', onChange };
+    const view = render(<AssistantComposerEditor {...props} contextItems={[item]} resetKey={0} />);
+    await waitFor(() => expect(view.container.querySelectorAll('[data-context-mention]')).toHaveLength(1));
+
+    // Even if resetKey increments in the same commit before parent contextItems clears,
+    // the cleared composer must stay empty after microtasks flush.
+    onChange.mockClear();
+    view.rerender(<AssistantComposerEditor {...props} contextItems={[item]} resetKey={1} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(view.container.querySelectorAll('[data-context-mention]')).toHaveLength(0);
+    expect(view.getByRole('textbox', { name: '输入问题' }).textContent).toBe('');
+    expect(view.container.querySelector('[data-composer-placeholder]')).not.toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Once parent clears contextItems, re-adding the same segment via menu or drag works cleanly.
+    view.rerender(<AssistantComposerEditor {...props} contextItems={[]} resetKey={1} />);
+    await act(async () => { await Promise.resolve(); });
+    view.rerender(<AssistantComposerEditor {...props} contextItems={[{ ...item, addedAt: 'second' }]} resetKey={1} />);
+    await waitFor(() => expect(view.container.querySelectorAll('[data-context-mention]')).toHaveLength(1));
+
+    // Manual removal still works and allows dragging the same block again.
+    fireEvent.click(view.getByRole('button', { name: /移除引用/ }));
+    expect(view.container.querySelectorAll('[data-context-mention]')).toHaveLength(0);
+    view.rerender(<AssistantComposerEditor {...props} contextItems={[]} resetKey={1} />);
+    const target = view.container.querySelector('[data-material="composer"]') as HTMLElement;
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 100, 300, 250));
+    act(() => { pdfBlockDrag.begin(block, 600, 200); pdfBlockDrag.finish(600, 200); });
+    await waitFor(() => expect(view.container.querySelectorAll('[data-context-mention]')).toHaveLength(1));
+  });
+
   it('waits for an editable composer before moving a pending menu reference into the draft', async () => {
     const props = { ...editorProps(textDraft('保留只读草稿')), contextItems: [{ id: 'pending', kind: 'segment' as const,
       entryId: dropEntry.id, entryTitle: dropEntry.title, pageIdx: 0, segmentUid: 'pending', text: '待附加证据', addedAt: '' }] };
@@ -140,6 +174,35 @@ describe('PDF block attachments', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(view.container.querySelector('.ProseMirror')?.textContent).toBe('保留草稿');
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('accepts a visual figure block without text and renders a clean figure chip label', () => {
+    const onChange = vi.fn();
+    const view = render(<AssistantComposerEditor {...editorProps(textDraft('分析一下 '))} entries={[dropEntry]}
+      workspaceRoot="library-a" onChange={onChange} />);
+    const target = view.container.querySelector('[data-material="composer"]') as HTMLElement;
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 100, 300, 250));
+    act(() => {
+      pdfBlockDrag.begin(
+        {
+          ...block,
+          segment: {
+            ...block.segment,
+            uid: 'fig-empty-text',
+            segment_type: 'figure',
+            text: '',
+            markdown: null,
+            asset_path: 'images/fig1.png'
+          }
+        },
+        600,
+        200
+      );
+      pdfBlockDrag.finish(600, 200);
+    });
+    const chipText = view.container.querySelector('[data-context-mention]')?.textContent ?? '';
+    expect(chipText).toContain('图 · 第 4 页');
+    expect(chipText).not.toContain('images/fig1.png');
   });
 
   it('shows feedback only over a valid target and clears it on leave, cancellation and disabling', () => {
@@ -349,6 +412,15 @@ describe('AssistantComposerEditor draft restoration', () => {
     await waitFor(() => expect(view.container.querySelector('[data-context-mention]')?.textContent).toContain('Methods'));
     expect(view.container.querySelector('[data-context-mention]')?.textContent).toContain('Tag');
   });
+});
+
+it('appends a reading prompt once and retains existing writing', async () => {
+  const props = { ...editorProps(textDraft('已有问题')), draftQuestion: '请对照方法', appendReadingQuestion: true };
+  const view = render(<AssistantComposerEditor {...props} />);
+  await waitFor(() => expect(view.container.textContent).toContain('请对照方法'));
+  view.rerender(<AssistantComposerEditor {...props} onDraftQuestionConsumed={vi.fn()} />);
+  expect(view.container.textContent).toContain('已有问题');
+  expect(view.container.textContent?.match(/请对照方法/g)).toHaveLength(1);
 });
 
 function textDraft(text: string): AssistantComposerDraft {

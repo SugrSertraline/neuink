@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 import type { EntryId, NoteId, TagId } from '../types/domain';
 import type {
@@ -7,6 +7,7 @@ import type {
   AssistantContextItem,
   AssistantContextPlan,
   AssistantEntryMetaProposal,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTaskState,
   AssistantTagProposal,
@@ -49,6 +50,7 @@ export type LlmProfile = {
 };
 
 export type LlmSettingsState = {
+  model_routing?: import('../lib/modelRouting').ModelRouting;
   profiles: LlmProfile[];
   assistant_profile_id: string | null;
   assistant_profile: LlmProfile | null;
@@ -208,6 +210,7 @@ export type AssistantMessagePart =
   | { type: 'local-agent'; provider: 'claude' | 'codex' | 'opencode'; sessionId: string; initialized: boolean;
       contextState?: import('../types/modelContext').NativeContextState }
   | { type: 'text'; markdown: string }
+  | { type: 'images'; images: AssistantImageAttachment[] }
   | { type: 'reasoning'; text: string }
   | { type: 'context'; items: AssistantContextItem[] }
   | {
@@ -314,6 +317,9 @@ export type ReadSegmentContentResponse = {
   segment_uid: string;
   page_idx: number;
   text: string;
+  segment_type?: import('../types/domain').SegmentType | null;
+  has_image?: boolean;
+  image_id?: string | null;
 };
 
 export type EntryAssistantSource = ConversationSourceLink;
@@ -401,6 +407,10 @@ export type AssistantPinnedSegmentSnapshot = {
   text: string;
   text_char_count: number;
   truncated: boolean;
+  segment_type?: import('../types/domain').SegmentType | null;
+  has_image?: boolean;
+  image_id?: string | null;
+  visual_segment_uid?: string | null;
 };
 
 export type AssistantContextSnapshot = {
@@ -482,11 +492,13 @@ export async function deleteLlmProfile(profileId: string): Promise<LlmSettingsSt
 
 export async function setTaskLlmProfile(
   task: 'assistant' | 'translation',
-  profileId: string | null
+  profileId: string | null,
+  routing?: import('../lib/modelRouting').ModelRouting
 ): Promise<LlmSettingsState> {
   const nextSettings = await invoke<LlmSettingsState>('set_task_llm_profile', {
     request: {
       task,
+      routing,
       profile_id: profileId
     }
   });

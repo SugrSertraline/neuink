@@ -167,6 +167,7 @@ export type SegmentBlockNote = {
   segment_uid: string;
   text: string;
   bookmarked?: boolean;
+  source_snapshot?: AnnotationSegmentSnapshot | null;
   created_at: string;
   updated_at: string;
 };

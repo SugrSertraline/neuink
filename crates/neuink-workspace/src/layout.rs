@@ -36,6 +36,10 @@ impl WorkspaceLayout {
         self.root.join("conversations")
     }
 
+    pub fn agent_image_store_dir(&self) -> PathBuf {
+        self.conversations_dir().join(".image-store")
+    }
+
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join(".neuink-cache")
     }
@@ -113,5 +117,30 @@ impl WorkspaceLayout {
 
     pub fn entry_mineru_output_zip(&self, entry_id: &EntryId) -> PathBuf {
         self.entry_mineru_output_dir(entry_id).join("full.zip")
+    }
+
+    pub fn search_cache_dir(&self) -> PathBuf {
+        self.cache_dir().join("search")
+    }
+
+    pub fn hd_softor_tracker_file(&self) -> PathBuf {
+        self.search_cache_dir().join("hd-softor-tracker.json")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorkspaceLayout;
+
+    #[test]
+    fn hd_softor_tracker_lives_under_the_search_cache() {
+        let layout = WorkspaceLayout::new("library");
+        assert_eq!(
+            layout.hd_softor_tracker_file(),
+            layout
+                .cache_dir()
+                .join("search")
+                .join("hd-softor-tracker.json")
+        );
     }
 }

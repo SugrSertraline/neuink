@@ -36,7 +36,7 @@ describe('reflow list item actions', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '附到助手对话' }));
     expect(attach).toHaveBeenCalledWith(expect.objectContaining({ uid: 'list:list-item:1', text: 'Beta' }));
     fireEvent.contextMenu(items[1]);
-    fireEvent.click(screen.getByRole('menuitem', { name: '为此处写笔记' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '打开片段记录' }));
     expect(note).toHaveBeenCalledWith(expect.objectContaining({ uid: 'list:list-item:1' }));
     fireEvent.contextMenu(items[1]);
     fireEvent.click(screen.getByRole('menuitem', { name: '添加整个列表到助手' }));

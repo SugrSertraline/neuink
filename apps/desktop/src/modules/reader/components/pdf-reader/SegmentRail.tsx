@@ -1,15 +1,16 @@
 import { listItemSegments } from '@/shared/lib/listItemSegments';
-import { Bookmark, ListTree } from 'lucide-react';
+import { Bookmark, ListTree, StickyNote, MessageSquare } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent
 } from 'react';
 
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import type { Annotation, SegmentBlockNote } from '@/shared/types/domain';
+import type { Annotation, SegmentBlockNote, SourceSegment } from '@/shared/types/domain';
 
 import type { PageSegments } from './types';
 import { buildAdaptiveRailLayout, RAIL_FALLBACK_HEIGHT } from './railLayout';
@@ -19,6 +20,7 @@ import { clamp, compareDocumentSegments, normalizeBbox } from './readerUtils';
 import { buildSegmentRailMarks, hasSegmentRailMark, segmentRailJumpTarget, summarizeSegmentRailMarks } from './segmentRailMarks';
 
 export function SegmentRail({
+  onOpenNote, onOpenAnnotation,
   flashSegmentUid,
   activeSegmentUid,
   annotationsBySegmentUid,
@@ -27,6 +29,8 @@ export function SegmentRail({
   selectedSegmentUid,
   onJumpToSegment
 }: {
+  onOpenNote?: (segment: SourceSegment) => void;
+  onOpenAnnotation?: (segment: SourceSegment, id: string) => void;
   flashSegmentUid: string | null;
   activeSegmentUid: string | null;
   annotationsBySegmentUid: Map<string, Annotation[]>;
@@ -46,6 +50,7 @@ export function SegmentRail({
   const [railWidth, setRailWidth] = useState(36);
   const [pointerY, setPointerY] = useState<number | null>(null);
   const [hoveredMarkerKey, setHoveredMarkerKey] = useState<string | null>(null);
+  const [outlineTab, setOutlineTab] = useState<'outline' | 'notes' | 'annotations'>('outline');
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [outlineFocusUid, setOutlineFocusUid] = useState<string | null>(null);
   const [markedOnly, setMarkedOnly] = useState(false);
@@ -198,18 +203,18 @@ export function SegmentRail({
     >
       <Button
         ref={outlineButtonRef}
-        aria-label="打开详细目录"
+        aria-label={outlineTab === 'notes' ? '打开笔记导航' : outlineTab === 'annotations' ? '打开批注导航' : '打开详细目录'}
         aria-expanded={outlineOpen}
-        className="w-full shrink-0"
+        className={cn('w-full shrink-0', outlineOpen && 'bg-primary text-primary-foreground ring-2 ring-primary/25 hover:bg-primary/90 hover:text-primary-foreground')}
         size="icon-sm"
-        title="详细目录"
+        title={onOpenNote ? "目录 / 笔记 / 批注" : "详细目录"}
         variant={outlineOpen ? 'secondary' : 'ghost'}
         onClick={() => {
           if (outlineOpen) setOutlineOpen(false);
           else openOutlineAt();
         }}
       >
-        <ListTree size={15} />
+        {outlineTab === 'notes' ? <StickyNote size={15}/> : outlineTab === 'annotations' ? <MessageSquare size={15}/> : <ListTree size={15}/>}
       </Button>
       <Tooltip>
         <TooltipTrigger asChild>
@@ -256,6 +261,9 @@ export function SegmentRail({
         {markedOnly && !markedCount ? <p role="status" className="px-0.5 py-3 text-center text-[10px] leading-4 text-muted-foreground">暂无标记</p> : null}
       </div>
       <SegmentOutlinePanel
+        initialView={outlineTab} onViewChange={setOutlineTab}
+        notesBySegmentUid={notesBySegmentUid} annotationsBySegmentUid={annotationsBySegmentUid}
+        onOpenNote={onOpenNote} onOpenAnnotation={onOpenAnnotation}
         activeSegmentUid={activeSegmentUid}
         focusSegmentUid={outlineFocusUid}
         open={outlineOpen}

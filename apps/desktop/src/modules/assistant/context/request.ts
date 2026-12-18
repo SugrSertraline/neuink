@@ -1,5 +1,7 @@
 import type { ModelMessage } from 'ai';
+import type { AssistantImageAttachment } from '@/shared/types/assistant';
 import type { RunContextPolicy, WorkspaceContext } from '@/shared/types/modelContext';
+import { formatAttachedImagesBlock, toAttachedImageDescriptor } from '../sdk/dynamicImageBlocks';
 import { latestContextState, contextJson, runPolicyMessage, workspaceMessage } from './workspace';
 
 /** The sole assembly point for new user turns. Earlier model messages are never rewritten. */
@@ -9,6 +11,9 @@ export function prepareContextRequest(options: {
   policy?: RunContextPolicy;
   question: string;
   observations?: readonly string[];
+  images?: readonly AssistantImageAttachment[];
+  dynamicPreviewRunId?: string;
+  imageIndexesMessage?: ModelMessage | null;
 }) {
   const previous = latestContextState(options.history);
   const inputMessages: ModelMessage[] = [];
@@ -16,9 +21,25 @@ export function prepareContextRequest(options: {
     inputMessages.push(workspaceMessage(options.workspace));
   if (options.policy && contextJson(previous.policy) !== contextJson(options.policy))
     inputMessages.push(runPolicyMessage(options.policy));
+  if (options.imageIndexesMessage) inputMessages.push(options.imageIndexesMessage);
   if (options.observations?.length) inputMessages.push({ role: 'user',
     content: `Host capability observations for this request:\n${options.observations.join('\n')}` });
-  inputMessages.push({ role: 'user', content: options.question });
+  if (options.images?.length) {
+    const descriptors = options.images.map(toAttachedImageDescriptor);
+    const questionText = options.question.trim() || '请查看并分析附带的图片。';
+    inputMessages.push({
+      role: 'user',
+      content: `${questionText}\n\n${formatAttachedImagesBlock(descriptors)}`,
+      providerOptions: {
+        neuink: {
+          attachedImages: descriptors,
+          ...(options.dynamicPreviewRunId ? { dynamicPreviewRunId: options.dynamicPreviewRunId } : {})
+        }
+      }
+    });
+  } else {
+    inputMessages.push({ role: 'user', content: options.question });
+  }
   return { messages: [...options.history, ...inputMessages], inputMessages, historyLength: options.history.length };
 }
 

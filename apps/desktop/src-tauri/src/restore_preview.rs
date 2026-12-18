@@ -73,8 +73,18 @@ fn pixel_count(width: i32, height: i32) -> Option<usize> {
         .checked_mul(4)
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> Handle;
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
+    fn LoadIconW(instance: Handle, name: *const u16) -> Handle;
+    #[cfg_attr(target_pointer_width = "32", link_name = "GetClassLongW")]
+    fn GetClassLongPtrW(window: Handle, index: i32) -> usize;
+    #[cfg_attr(target_pointer_width = "32", link_name = "SetClassLongW")]
+    fn SetClassLongPtrW(window: Handle, index: i32, value: isize) -> usize;
     fn CreateWindowExW(
         ex_style: u32,
         class: *const u16,
@@ -201,8 +211,33 @@ fn lock_preview() -> std::sync::MutexGuard<'static, Preview> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+// Tao sets the small title-bar icon independently from the large taskbar icon.
+// Use the shared executable resource for both the taskbar and the class fallback
+// so the shell can resolve an icon even when the event loop is busy.
+fn install_taskbar_icon(hwnd: Handle) {
+    const TAURI_ICON: usize = 32512;
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_BIG: usize = 1;
+    const GCLP_HICON: i32 = -14;
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return;
+        }
+        // LoadIconW returns a shared handle valid until process exit.
+        let icon = LoadIconW(module, TAURI_ICON as *const u16);
+        if !icon.is_null() {
+            if GetClassLongPtrW(hwnd, GCLP_HICON) == 0 {
+                SetClassLongPtrW(hwnd, GCLP_HICON, icon as isize);
+            }
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon as isize);
+        }
+    }
+}
+
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?.0 as Handle;
+    install_taskbar_icon(hwnd);
     let static_class: Vec<u16> = "STATIC\0".encode_utf16().collect();
     let mut rect = Rect::default();
     // WebView2's compositor paints above child HWNDs. An owned popup covers it.

@@ -2,7 +2,7 @@ import * as React from "react"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
-import { HOVER_TIMING, useHoverOpenState } from './hover-interactions'
+import { HOVER_SURFACE_CLASS, HOVER_TIMING, useHoverOpenState } from './hover-interactions'
 import { ViewportOverlay } from './viewport-overlay'
 
 const TooltipOpenContext = React.createContext(() => {})
@@ -66,13 +66,18 @@ function TooltipContent({
         collisionPadding={collisionPadding}
         hideWhenDetached
         className={cn(
-          "inline-flex w-fit max-w-[min(20rem,var(--radix-tooltip-content-available-width))] max-h-[var(--radix-tooltip-content-available-height)] items-center gap-1.5 overflow-hidden break-words rounded-md bg-foreground px-2.5 py-1.5 text-xs leading-4 text-background shadow-sm has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:rounded-sm",
+          HOVER_SURFACE_CLASS,
+          "inline-flex w-fit max-w-[min(20rem,var(--radix-tooltip-content-available-width))] max-h-[var(--radix-tooltip-content-available-height)] items-center gap-1.5 overflow-hidden whitespace-normal [overflow-wrap:anywhere] rounded-md px-2.5 py-1.5 text-xs leading-4 shadow-sm has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:rounded-sm",
           className
         )}
         {...props}
       >
         {children}
-        <TooltipPrimitive.Arrow className="fill-foreground" width={8} height={4} />
+        <TooltipPrimitive.Arrow asChild width={10} height={5}>
+          <svg viewBox="0 0 10 5" className="overflow-visible fill-popover stroke-border">
+            <path d="M0 -1 5 4 10 -1" strokeLinejoin="round" />
+          </svg>
+        </TooltipPrimitive.Arrow>
       </TooltipPrimitive.Content>
       </ViewportOverlay>
     </TooltipPrimitive.Portal>

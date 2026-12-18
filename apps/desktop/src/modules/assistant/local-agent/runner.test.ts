@@ -65,7 +65,7 @@ describe('Claude integration with production NeuInk tools', () => {
     vi.mocked(listTools).mockResolvedValue([{name:'read_entry_assistant_context',description:'Read paper',parameters_schema:{
       type:'object',properties:{root:{type:'string'},entry_id:{type:'string'}},required:['root','entry_id'],additionalProperties:false
     }}]);
-    vi.mocked(invokeAssistantTool).mockImplementation(async (_name,input) => ({entry_id:readEntry,
+    vi.mocked(invokeAssistantTool).mockImplementation(async () => ({entry_id:readEntry,
       entry_title:'Paper',has_pdf:true,parsed_segment_count:1,markdown:'[S1] segment_uid: s1\nEvidence.',
       sources:[{entry_id:readEntry,entry_title:'Paper',page_idx:0,segment_uid:'s1',quote:'Evidence.'}]
     } as never));

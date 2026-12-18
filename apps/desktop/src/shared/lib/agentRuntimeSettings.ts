@@ -21,6 +21,7 @@ const DEFAULT_MAIN_PROMPT = 'You are Neuink Main Assistant. Stay grounded in wor
 
 const DEFAULT_MAIN_TOOL_IDS: AgentToolId[] = [
   'read_context_reference',
+  'read_image',
   'read_pdf_pages', 'search_pdf_text',
   'search_papers', 'arxiv_search', 'search_web', 'read_webpage', 'import_papers',
   'read_browser_tab',
@@ -54,7 +55,7 @@ const EVIDENCE_TOOL_IDS: AgentToolId[] = [
   'read_sciverse_content'
 ];
 
-const CAPABILITY_REVISION = 6;
+const CAPABILITY_REVISION = 7;
 
 // Capability revision in which each tool joined a default grant. A tool not listed here was part
 // of the first grant (revision 0). A grant is complete at revision r when it holds every default
@@ -70,7 +71,8 @@ const MAIN_TOOL_ADDED_IN: Partial<Record<AgentToolId, number>> = {
   arxiv_search: 4,
   read_context_reference: 5,
   get_entry_outline: 6,
-  search_library: 6
+  search_library: 6,
+  read_image: 7
 };
 const EVIDENCE_TOOL_ADDED_IN: Partial<Record<AgentToolId, number>> = {
   get_entry_outline: 6,
@@ -392,6 +394,9 @@ function deniedToolReason(
   }
   if (toolId === 'read_browser_tab' && agent.kind !== 'main_assistant') {
     return 'browser tab access requires the main assistant frozen target';
+  }
+  if (toolId === 'read_image' && agent.kind !== 'main_assistant') {
+    return 'conversation image access requires the main assistant';
   }
   if (toolId === 'import_papers' && (agent.kind !== 'main_assistant' ||
       !agent.permissions.canWriteProposals || agent.sandbox === 'read-only')) {

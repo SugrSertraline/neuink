@@ -1,5 +1,6 @@
 import { getLlmSettings } from '@/shared/ipc/assistantApi';
 import { translateSelectionService } from '@/shared/ipc/selectionTranslationApi';
+import { hasTranslationText } from '../translation/translationEligibility';
 import { getTranslationRouting, resolvedTranslationSource } from '@/shared/ipc/translationRoutingApi';
 import { saveFoldTranslation, type FoldRecord } from '@/shared/ipc/foldingApi';
 import { runLocalBackgroundJob } from '@/shared/lib/localBackgroundJobs';
@@ -37,6 +38,7 @@ function drain() {
 export function translateFoldLevel(root: string, entryId: string, title: string, record: FoldRecord, level: Level, signal?: AbortSignal, language: FoldTranslationLanguage = foldDisplayTranslationLanguage(record)): Promise<void> {
   if (signal?.aborted) return Promise.reject(abortError());
   const source = level === 'brief' ? record.brief.join(' ') : record[level];
+  if (!hasTranslationText(source)) return Promise.resolve();
   const key = JSON.stringify([root, entryId, record.segment_uid, level, language, source]);
   let task = active.get(key);
   if (!task) {

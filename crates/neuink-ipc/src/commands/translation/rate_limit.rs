@@ -11,6 +11,8 @@ use reqwest::{
 use tokio::time::{sleep_until, timeout, Instant};
 
 use super::{LlmClient, LlmProfile, RequestActivity, Value};
+use super::scheduler::RequestScheduler;
+use tokio::sync::OwnedSemaphorePermit;
 
 const MAX_RETRIES: u32 = 5;
 const MAX_SERVER_WAIT: Duration = Duration::from_secs(300);
@@ -34,23 +36,38 @@ impl From<String> for RequestError {
 struct Cooldown {
     until: Instant,
     pace_until: Instant,
-    revision: u64,
+    next_start: Instant,
 }
 
 pub(super) struct RateLimitGate {
+    queue: RequestScheduler,
     cooldown: Mutex<Cooldown>,
     base_delay: Duration,
     spacing: Duration,
+}
+
+// Keep both permits through body/stream consumption. A queued task holds no global capacity.
+pub(crate) struct RequestSlot {
+    _global: OwnedSemaphorePermit,
+    _local: OwnedSemaphorePermit,
+    gate: Arc<RateLimitGate>,
+}
+
+impl RequestSlot {
+    pub(crate) fn rate_limited(&self, headers: &HeaderMap) {
+        self.gate.defer(0, headers);
+    }
 }
 
 impl RateLimitGate {
     fn new(base_delay: Duration, spacing: Duration) -> Self {
         let now = Instant::now();
         Self {
+            queue: RequestScheduler::new(1),
             cooldown: Mutex::new(Cooldown {
                 until: now,
                 pace_until: now,
-                revision: 0,
+                next_start: now,
             }),
             base_delay,
             spacing,
@@ -58,27 +75,26 @@ impl RateLimitGate {
     }
 
     pub(super) fn for_profile(profile: &LlmProfile) -> Arc<Self> {
+        Self::for_api(&profile.base_url, profile.api_key.as_deref().unwrap_or_default())
+    }
+
+    pub(super) fn for_api(endpoint: &str, credential: &str) -> Arc<Self> {
         static GATES: OnceLock<Mutex<HashMap<String, Arc<RateLimitGate>>>> = OnceLock::new();
-        // Models/profiles using the same endpoint and credential share the provider quota.
-        // Store only a digest, never an API key, as the in-memory identity.
-        let identity = format!(
-            "{}\0{}",
-            profile.base_url.trim().trim_end_matches('/'),
-            profile.api_key.as_deref().unwrap_or_default()
-        );
+        // SDK profiles use a base URL, dedicated services may supply a full route.
+        // The same key at the same origin shares a quota across models and documents.
+        let origin = reqwest::Url::parse(endpoint.trim())
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_else(|_| endpoint.trim().trim_end_matches('/').to_owned());
+        let identity = format!("{}\0{}", origin, credential.trim());
         let key = blake3::hash(identity.as_bytes()).to_hex().to_string();
         let mut gates = GATES
             .get_or_init(Mutex::default)
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         gates.retain(|_, gate| {
-            Arc::strong_count(gate) > 1
-                || gate
-                    .cooldown
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .pace_until
-                    > Instant::now()
+            if Arc::strong_count(gate) > 1 { return true; }
+            let state = gate.cooldown.lock().unwrap_or_else(|error| error.into_inner());
+            state.pace_until.max(state.next_start) > Instant::now()
         });
         if let Some(gate) = gates.get(&key) {
             return gate.clone();
@@ -88,12 +104,29 @@ impl RateLimitGate {
         gate
     }
 
+    pub(super) async fn acquire(
+        self: &Arc<Self>,
+        global: &RequestScheduler,
+        interactive: bool,
+        report: impl Fn(RequestActivity),
+    ) -> Result<RequestSlot, RequestError> {
+        report(RequestActivity::Queued);
+        let local = self.queue.acquire(interactive).await?;
+        self.wait_turn_with_progress(|ms| report(RequestActivity::RateLimited(ms))).await?;
+        let next = self.cooldown.lock().unwrap_or_else(|e| e.into_inner()).next_start;
+        if next > Instant::now() { sleep_until(next).await; }
+        let global = global.acquire(interactive).await?;
+        self.cooldown.lock().unwrap_or_else(|e| e.into_inner()).next_start =
+            Instant::now() + Duration::from_millis(250);
+        Ok(RequestSlot { _global: global, _local: local, gate: self.clone() })
+    }
+
     #[cfg(test)]
-    async fn wait_turn(&self) -> Result<u64, RequestError> {
+    async fn wait_turn(&self) -> Result<(), RequestError> {
         self.wait_turn_with_progress(|_| {}).await
     }
 
-    async fn wait_turn_with_progress(&self, report: impl Fn(u64)) -> Result<u64, RequestError> {
+    async fn wait_turn_with_progress(&self, report: impl Fn(u64)) -> Result<(), RequestError> {
         loop {
             let deadline = {
                 let mut cooldown = self
@@ -106,7 +139,7 @@ impl RateLimitGate {
                     if now < cooldown.pace_until {
                         cooldown.until = now + self.spacing;
                     }
-                    return Ok(cooldown.revision);
+                    return Ok(());
                 }
                 cooldown.until
             };
@@ -134,7 +167,6 @@ impl RateLimitGate {
             .until
             .max(now.checked_add(delay).unwrap_or(now + MAX_SERVER_WAIT));
         cooldown.pace_until = cooldown.until + Duration::from_secs(60);
-        cooldown.revision += 1;
         // Never retry sooner than a long Retry-After requested by the provider.
         delay <= MAX_SERVER_WAIT
     }
@@ -160,32 +192,11 @@ impl LlmClient {
         headers: &HeaderMap,
         body: &Value,
         request_timeout: Duration,
-    ) -> Result<(Response, tokio::sync::OwnedSemaphorePermit), RequestError> {
+    ) -> Result<(Response, RequestSlot), RequestError> {
         for attempt in 0..=MAX_RETRIES {
-            let slot = loop {
-                let revision = self
-                    .rate_limit
-                    .wait_turn_with_progress(|ms| {
-                        if let Some(report) = &self.activity {
-                            report(RequestActivity::RateLimited(ms));
-                        }
-                    })
-                    .await?;
-                if let Some(report) = &self.activity {
-                    report(RequestActivity::Queued);
-                }
-                let slot = self.scheduler.acquire(self.interactive).await?;
-                let current = self
-                    .rate_limit
-                    .cooldown
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .revision;
-                if current == revision {
-                    break slot;
-                }
-                drop(slot);
-            };
+            let slot = self.rate_limit.acquire(&self.scheduler, self.interactive, |phase| {
+                if let Some(report) = &self.activity { report(phase); }
+            }).await?;
             if let Some(report) = &self.activity {
                 report(RequestActivity::Generating);
             }

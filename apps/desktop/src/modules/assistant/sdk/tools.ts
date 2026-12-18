@@ -6,6 +6,12 @@ import { createAgentToolFailure, isAgentToolFailure } from '../agent-core/toolFa
 import { createBrowserTabTool } from './browserTabTool';
 import { createContextReferenceTool } from './contextReferenceTool';
 import { buildDiagramArtifact } from './diagramArtifact';
+import {
+  extractAllowedSegmentEntryIds,
+  extractConversationImageIds,
+  type DynamicImageRuntimeState
+} from './dynamicImageBlocks';
+import { createImageReadTool, modelExplicitlyDisallowsImageInput } from './imageTools';
 import { PDF_TOOL_NAMES } from './pdfTools';
 import { assertResearchRetry } from './researchRecovery';
 import { bindPaperSelections, resolvePaperSelections } from '../research/researchPaperSelection';
@@ -33,6 +39,7 @@ import type {
   AssistantContext,
   AssistantEntryMetaProposal,
   AssistantEntryMetaTarget,
+  AssistantImageAttachment,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan
@@ -115,6 +122,7 @@ import {
 
 const SUPPORTED_TOOL_NAMES = new Set([
   'read_context_reference',
+  'read_image',
   ...PDF_TOOL_NAMES,
   'search_papers', 'arxiv_search', 'search_web', 'read_webpage', 'import_papers',
   'search_segments',
@@ -209,7 +217,10 @@ type CreateAssistantToolsOptions = {
   contextSnapshot?: AssistantContextSnapshot | null;
   browserTabTarget?: BrowserTabTarget | null;
   contextBudget?: number;
+  conversationId?: string;
   conversationHistory?: ConversationMessage[];
+  images?: readonly AssistantImageAttachment[];
+  dynamicImages?: DynamicImageRuntimeState;
   tagMentionScopes?: Record<string, ScopeSnapshot>;
   currentEntry?: {
     id: string;
@@ -265,17 +276,6 @@ export type ToolRuntimeState = {
 
 type JsonObject = Record<string, unknown>;
 
-type ToolEvidence = {
-  entry_id: string;
-  entry_title: string;
-  marker: string;
-  page: number;
-  score?: number;
-  segment_uid: string;
-  snippet?: string;
-  text?: string;
-};
-
 export async function createAssistantTools({
   historicalSourceMarkers,
   execution,
@@ -292,7 +292,10 @@ export async function createAssistantTools({
   contextSnapshot,
   browserTabTarget,
   contextBudget = assistantContextCharBudget(null),
+  conversationId,
   conversationHistory = [],
+  images = [],
+  dynamicImages,
   tagMentionScopes = {},
   currentEntry,
   currentNote,
@@ -382,7 +385,7 @@ export async function createAssistantTools({
   const enabledToolIds = new Set<AgentToolId>(permissionAudit.allowedToolIds);
 
   if (enabledToolIds.has('read_context_reference')) {
-    tools.read_context_reference = createContextReferenceTool({ assistantContext, history: conversationHistory,
+    tools.read_context_reference = createContextReferenceTool({ assistantContext, contextSnapshot, history: conversationHistory,
       scopes: [scope, ...Object.values(tagMentionScopes)],
       signal: abortSignal, addSource, emit, observe: output => {
         observations.push({ output, toolName: 'read_context_reference' });
@@ -395,6 +398,38 @@ export async function createAssistantTools({
     tools.read_browser_tab = createBrowserTabTool({
       target: browserTabTarget ?? null, contextBudget, abortSignal, loopGuard, emit,
       observe: output => observations.push({ output, toolName: 'read_browser_tab' })
+    });
+  }
+
+  const allowedConversationImageIds = extractConversationImageIds(conversationHistory, images);
+  const allowedSegmentEntryIds = extractAllowedSegmentEntryIds({
+    scope,
+    retrievalScope,
+    history: conversationHistory,
+    contextSnapshot
+  });
+  const canReadConversationImages = allowedConversationImageIds.size > 0;
+  const canReadPaperSegmentImages =
+    allowedSegmentEntryIds.size > 0 && !modelExplicitlyDisallowsImageInput(defaultProfile);
+  if (
+    enabledToolIds.has('read_image') &&
+    (!activeExecution || activeExecution.agent.kind === 'main_assistant') &&
+    executionDepth === 0 &&
+    (canReadConversationImages || canReadPaperSegmentImages)
+  ) {
+    tools.read_image = createImageReadTool({
+      root,
+      conversationId,
+      allowedConversationImageIds,
+      allowedSegmentEntryIds: canReadPaperSegmentImages ? allowedSegmentEntryIds : new Set(),
+      dynamicImages,
+      signal: abortSignal,
+      addSource,
+      emit,
+      observe: (output) => {
+        observations.push({ output, toolName: 'read_image' });
+        loopGuard?.recordSuccess(output);
+      }
     });
   }
 

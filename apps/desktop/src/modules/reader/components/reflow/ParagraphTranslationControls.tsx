@@ -7,18 +7,19 @@ import { useParagraphTranslation, useParagraphProgress } from './ParagraphTransl
 import { SegmentMenuButton } from '../SegmentMenuButton';
 import { hasParagraphTranslation, paragraphTranslationRunning } from './paragraphTranslationState';
 import { SentenceAlignedTranslationContent } from './SentenceAlignedTranslationContent';
+import { hasSegmentText } from '../../translation/translationEligibility';
 
 export function ParagraphTranslationActions({ segment, close, viewControls = true, onTranslate, hasDocumentTranslation = false }: {
   segment: SourceSegment; close: () => void; viewControls?: boolean; onTranslate?: (view?: ParagraphTranslation['view']) => void; hasDocumentTranslation?: boolean;
 }) {
   const { context, record } = useParagraphTranslation(segment);
-  if (!context) return null;
+  if (!context || !hasSegmentText(segment)) return null;
   const submitting = context.pending.has(segment.uid);
   const running = paragraphTranslationRunning(record);
   const translated = hasParagraphTranslation(record) || hasDocumentTranslation;
   const failed = record?.paragraph.status === 'failed';
   const run = (retry: boolean) => { onTranslate?.(); context.translate(segment.uid, retry); close(); };
-  return <div className="my-1 border-y py-1" role="group" aria-label="段落翻译">
+  return <div role="group" aria-label="段落翻译">
     <SegmentMenuButton disabled={!context.ready || submitting || running} onClick={() => run(false)}
       icon={<Languages size={14} aria-hidden="true" />} label={running || submitting ? '正在翻译此段…' : translated ? '重新翻译此段' : '翻译此段'} />
     {failed ? <SegmentMenuButton disabled={submitting || running} onClick={() => run(true)} icon={<RotateCcw size={14} aria-hidden="true" />} label="重试失败的翻译" /> : null}

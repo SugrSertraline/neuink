@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import type { SourceSegment } from '@/shared/types/domain';
 import type { PendingPdfTextSelection } from '../pdf-reader/PdfTextSelectionToolbar';
+import { reflowSentence } from './reflowSentence';
 import { findSourceSegment, listItemAddress } from '@/shared/lib/listItemSegments';
 import { checkCardSelection, ineligibleCardSelection } from '../selectionCardEligibility';
 
@@ -48,7 +49,7 @@ export function readReflowSelection(root: HTMLElement, segments: SourceSegment[]
 }
 
 export function useReflowTextSelection(root: RefObject<HTMLDivElement>, segments: SourceSegment[], extractCard = false) {
-  const [pending, setPending] = useState<PendingPdfTextSelection | null>(null);
+  const [pending, setPending] = useState<(PendingPdfTextSelection & { sentence?: Range; translate: boolean }) | null>(null);
   const clear = useCallback(() => setPending(null), []);
   const close = useCallback(() => {
     clear();
@@ -58,7 +59,20 @@ export function useReflowTextSelection(root: RefObject<HTMLDivElement>, segments
       selection.removeAllRanges();
     }
   }, [clear, root]);
-  const capture = () => setPending(root.current ? readReflowSelection(root.current, segments, window.getSelection(), extractCard) : null);
+  const capture = (translate = false) => {
+    const selection = window.getSelection();
+    const next = root.current && readReflowSelection(root.current, segments, selection, extractCard);
+    if (!next || !selection) return clear();
+    const sentence = reflowSentence(selection.getRangeAt(0));
+    setPending({ ...next, translate, sentence: sentence?.toString().trim() !== next.selection.text ? sentence : undefined });
+  };
+  const selectSentence = (range: Range, translate = false) => {
+    if (!root.current?.contains(range.commonAncestorContainer) || range.collapsed) return;
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range.cloneRange());
+    capture(translate);
+  };
   useEffect(() => {
     if (!pending) return;
     const outside = (event: Event) => {
@@ -88,5 +102,7 @@ export function useReflowTextSelection(root: RefObject<HTMLDivElement>, segments
       window.removeEventListener('keydown', escape);
     };
   }, [clear, close, pending, root]);
-  return { pending, close, capture };
+  const sentence = pending?.sentence;
+  return { pending, close, capture: () => capture(), selectSentence,
+    expandSentence: sentence ? () => selectSentence(sentence) : undefined };
 }

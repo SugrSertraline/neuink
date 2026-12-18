@@ -70,7 +70,7 @@
 
 ## 新电脑连不上自行部署的服务器
 
-核对所用部署的完整协议、服务器地址、端口和可达网络。连接验证成功后才能登录；已连接的服务器可从“更改”弹窗调整。HTTPS 证书错误需由该部署的管理员检查证书与信任配置。部署方法见[后端源码与说明](https://github.com/SugrSertraline/neuink/blob/beta/deploy/server/README.md)。不使用云端时无需配置服务器。
+核对所用部署的完整协议、服务器地址、端口和可达网络。连接验证成功后才能登录；已连接的服务器可从“更改”弹窗调整。HTTPS 证书错误需由该部署的管理员检查证书与信任配置。部署方法见[后端源码与说明](https://github.com/SugrSertraline/neuink/blob/alpha/deploy/server/README.md)。不使用云端时无需配置服务器。
 
 ## 为什么注册按钮不能点击
 

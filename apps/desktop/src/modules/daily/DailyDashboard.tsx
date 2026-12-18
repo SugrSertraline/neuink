@@ -23,8 +23,8 @@ export function DailyDashboard({ root, status, onRefreshCatalog, ...props }: Das
   status: 'ready' | 'loading' | 'error';
   onRefreshCatalog: () => void;
 }) {
-  const reading = useLibraryReadingStates(root, status === 'ready');
-  return <DailyDashboardView {...props}
+  const reading = useLibraryReadingStates(root, props.active !== false && status === 'ready');
+  return <DailyDashboardView {...props} root={root}
     states={reading.states}
     loading={status === 'loading' || reading.loading}
     error={status === 'error' ? '资料库读取失败，无法统计阅读时长。' : reading.error ? '阅读记录读取失败，请重试。' : !root ? '请先打开资料库，再查看每日阅读记录。' : null}
@@ -32,7 +32,8 @@ export function DailyDashboard({ root, status, onRefreshCatalog, ...props }: Das
 }
 
 /** Dates and scrolling belong to this view; reading activity stays with the reader. */
-export function DailyDashboardView({ active = true, entries, states, loading, error, onRetry, onOpenEntry, onOpenLibrary }: DashboardProps & {
+export function DailyDashboardView({ root, active = true, entries, states, loading, error, onRetry, onOpenEntry, onOpenLibrary }: DashboardProps & {
+  root?: string | null;
   states: Record<string, EntryReadingState>;
   loading: boolean;
   error: string | null;
@@ -92,7 +93,7 @@ export function DailyDashboardView({ active = true, entries, states, loading, er
             <Metric label="近 7 天阅读" value={formatReadingDuration(overview.weekMs)} />
             <Metric label="累计阅读" value={formatReadingDuration(overview.totalMs)} />
           </dl>
-          <ReadingTrendChart entries={entries} states={states} date={date} onSelectDate={selectDate} />
+          <ReadingTrendChart key={root} root={root} active={active} onOpenEntry={onOpenEntry} entries={entries} states={states} date={date} onSelectDate={selectDate} />
         </> : null}
         </section>
         <RecommendationPanel active={active && date === today} />

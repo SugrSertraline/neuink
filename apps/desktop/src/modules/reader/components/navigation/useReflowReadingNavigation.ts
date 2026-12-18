@@ -18,9 +18,15 @@ export function useReflowReadingNavigation(scrollRef: RefObject<HTMLDivElement>,
   useEffect(() => {
     if (!groups.length) return;
     let frame = 0;
+    let stopCentering: (() => void) | undefined;
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      stopCentering?.();
+      stopCentering = undefined;
+    };
     const cancelResize = () => scrollRef.current?.dispatchEvent(new Event('neuink:reading-navigation'));
     const adapter: ReadingAdapter = {
-      cancelRestore: () => cancelAnimationFrame(frame),
+      cancelRestore: cancel,
       capture: () => {
         const scroll = scrollRef.current;
         if (!scroll || scroll.clientWidth <= 0) return null;
@@ -37,6 +43,7 @@ export function useReflowReadingNavigation(scrollRef: RefObject<HTMLDivElement>,
           offset: (viewport.top - rect.top) / rect.height, left: scroll.scrollLeft };
       },
       restore: position => {
+        cancel();
         const exactIndex = position.segmentUid ? groupIndex.get(position.segmentUid) : undefined;
         const index = exactIndex ?? (position.sourceKind === 'pdf' ? groups.findIndex(group => group.body.page_idx === position.pageIdx) : -1);
         if (index < 0) return;
@@ -66,11 +73,11 @@ export function useReflowReadingNavigation(scrollRef: RefObject<HTMLDivElement>,
       },
       navigate: target => {
         cancelResize();
-        cancelAnimationFrame(frame);
+        cancel();
         const index = target.segmentUid ? groupIndex.get(target.segmentUid)
           : groups.findIndex(group => group.body.page_idx === target.pageIdx);
         if (index === undefined || index < 0) return false;
-        virtualizer.scrollToIndex(index, { align: 'center' });
+        virtualizer.scrollToIndex(index, { align: target.segmentUid ? 'center' : 'start' });
         if (target.focus !== false) scrollRef.current?.focus({ preventScroll: true });
         const uid = target.segmentUid ?? groups[index].body.uid;
         setFlashUid(uid);
@@ -89,13 +96,39 @@ export function useReflowReadingNavigation(scrollRef: RefObject<HTMLDivElement>,
             });
           };
           settle(3);
+        } else if (target.segmentUid && groups[index]?.kind === 'visual' && scrollRef.current) {
+          // Lazy crops change the height of the target and preceding virtual rows.
+          // Wheel, pointer, key, history and subsequent navigation all call cancel().
+          const scroll = scrollRef.current;
+          const recenter = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(() => {
+              const row = scroll.querySelector<HTMLElement>('[data-reflow-virtual-item][data-index="' + index + '"]');
+              if (!row) return;
+              const view = scroll.getBoundingClientRect(), bounds = row.getBoundingClientRect();
+              const scale = view.width / scroll.offsetWidth;
+              const delta = bounds.top - view.top - Math.max(0, (view.height - bounds.height) / 2);
+              if (scale > 0 && bounds.height && Math.abs(delta) > 1) virtualizer.scrollToOffset(Math.max(0, scroll.scrollTop + delta / scale));
+            });
+          };
+          const surface = scroll.querySelector('[data-reflow-total-groups]');
+          const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recenter) : undefined;
+          if (surface) observer?.observe(surface);
+          scroll.addEventListener('load', recenter, true);
+          const expiry = window.setTimeout(cancel, 1400);
+          stopCentering = () => {
+            clearTimeout(expiry);
+            observer?.disconnect();
+            scroll.removeEventListener('load', recenter, true);
+          };
+          recenter();
         }
         return true;
       }
     };
     const unregister = register?.(adapter, scrollRef.current);
     const stopObserving = scrollRef.current ? observeReadingWidth(scrollRef.current, adapter) : undefined;
-    return () => { stopObserving?.(); cancelAnimationFrame(frame); unregister?.(); };
+    return () => { stopObserving?.(); cancel(); unregister?.(); };
   }, [groupIndex, groups, register, scrollRef, virtualizer]);
   return { flashUid, linkedTarget: navigation?.linkedTarget, remember: navigation?.remember, navigate: navigation?.navigate, beginUserNavigation: navigation?.beginUserNavigation,
     hasRetainedPosition: navigation?.hasRetainedPosition,

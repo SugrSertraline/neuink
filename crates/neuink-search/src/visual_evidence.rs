@@ -223,6 +223,11 @@ pub struct WithinPaperVisualOptions {
     pub head_window: usize,
     /// Raw Cross-Encoder confidence. `None` leaves Condition C off.
     pub ce_confidence: Option<CeConfidence>,
+    /// Document-level HD-SoftOR weights `(text, visual)`. Single-paper Condition C
+    /// ignores them and keeps the fixed 0.35 visual weight.
+    pub hd_softor_weights: Option<(f32, f32)>,
+    /// Settings that produced `hd_softor_weights`. Condition C reads the weights only.
+    pub hd_softor: Option<neuink_config::HdSoftorSettings>,
 }
 
 impl Default for WithinPaperVisualOptions {
@@ -234,6 +239,8 @@ impl Default for WithinPaperVisualOptions {
             max_snippet_overlap: 2,
             head_window: 10,
             ce_confidence: None,
+            hd_softor_weights: None,
+            hd_softor: None,
         }
     }
 }
@@ -399,7 +406,8 @@ pub fn apply_within_paper_visual_evidence(
             })
             .collect::<Vec<_>>();
         if !visual_tail.is_empty() {
-            let mut fused_tail = fuse_condition_c(&tail, &visual_tail, options);
+            let mut fused_tail =
+                fuse_condition_c(&tail, &visual_tail, options, routed_documents.len() > 1);
             fused_tail.retain(|hit| !locked_ids.contains(&hit_identity(hit)));
             let mut combined = locked;
             combined.extend(fused_tail);
@@ -700,10 +708,27 @@ fn condition_c_visual_lists(
     lists
 }
 
+/// Multi-document HD-SoftOR replaces the text weight and the fixed 0.35 visual
+/// weight. A single routed paper keeps both, including the head lock's caller.
+fn condition_c_channel_weights(options: WithinPaperVisualOptions, multi_doc: bool) -> (f32, f32) {
+    if multi_doc {
+        if let Some((text_weight, visual_weight)) = options.hd_softor_weights {
+            if text_weight.is_finite() && visual_weight.is_finite() {
+                return (text_weight.max(0.0), visual_weight.max(0.0));
+            }
+        }
+    }
+    (
+        options.text_weight.max(0.01),
+        CONDITION_C_VISUAL_WEIGHT.min(options.visual_weight),
+    )
+}
+
 fn fuse_condition_c(
     text_hits: &[SearchHit],
     visual_lists: &[(f32, Vec<SearchHit>)],
     options: WithinPaperVisualOptions,
+    multi_doc: bool,
 ) -> Vec<SearchHit> {
     let mut by_key = BTreeMap::<String, SearchHit>::new();
     let mut lists = Vec::new();
@@ -717,8 +742,8 @@ fn fuse_condition_c(
         })
         .collect::<Vec<_>>();
     lists.push(text_keys);
-    weights.push(options.text_weight.max(0.01));
-    let base_visual = CONDITION_C_VISUAL_WEIGHT.min(options.visual_weight);
+    let (text_weight, base_visual) = condition_c_channel_weights(options, multi_doc);
+    weights.push(text_weight);
     for (decay, hits) in visual_lists {
         if *decay <= 0.0 || base_visual <= 0.0 {
             continue;
@@ -1888,5 +1913,118 @@ mod tests {
         let fig_a = fused.iter().position(|hit| uid_of(hit) == "figa").unwrap();
         let fig_b = fused.iter().position(|hit| uid_of(hit) == "figb").unwrap();
         assert!(fig_a < fig_b, "fig A at {fig_a}, fig B at {fig_b}");
+    }
+
+    #[test]
+    fn condition_c_single_paper_ignores_hd_softor_weights() {
+        let mut docs = vec![seg_doc(
+            "e1",
+            "p0",
+            1,
+            SegmentType::Paragraph,
+            "optimizer learning rate schedule for adamw training runs",
+        )];
+        let mut hits = vec![seg_hit(
+            "e1",
+            "p0",
+            1,
+            SegmentType::Paragraph,
+            "optimizer learning rate schedule for adamw training runs",
+            0.95,
+        )];
+        for index in 1..5 {
+            let uid = format!("p{index}");
+            let snippet = format!("background paragraph {index}");
+            docs.push(seg_doc("e1", &uid, 1, SegmentType::Paragraph, &snippet));
+            hits.push(seg_hit(
+                "e1",
+                &uid,
+                1,
+                SegmentType::Paragraph,
+                &snippet,
+                0.8,
+            ));
+        }
+        docs.push(seg_doc("e1", "fig", 4, SegmentType::Figure, "Figure 4 latency."));
+        hits.push(seg_hit(
+            "e1",
+            "fig",
+            4,
+            SegmentType::Figure,
+            "Figure 4 latency.",
+            0.2,
+        ));
+        let segments = VisualPageSegments::from_documents(&docs);
+        let parents = [parent("e1", 4, 0.80, Some(SegmentType::Figure))];
+        let plain = apply_c(
+            hits.clone(),
+            &parents,
+            &segments,
+            &["e1"],
+            with_gap(0.40),
+        );
+        let mut weighted = with_gap(0.40);
+        weighted.hd_softor_weights = Some((0.0, 1.0));
+        let moved = apply_c(hits, &parents, &segments, &["e1"], weighted);
+        assert!(plain.1 && moved.1);
+        let uids = |fused: &[SearchHit]| {
+            fused.iter().map(|hit| uid_of(hit).to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(uids(&plain.0), uids(&moved.0));
+        let fig_at = plain.0.iter().position(|hit| uid_of(hit) == "fig").unwrap();
+        assert!((3..5).contains(&fig_at), "figure landed at {fig_at}");
+    }
+
+    #[test]
+    fn condition_c_multi_doc_zero_visual_weight_keeps_text_order() {
+        let overlap = "optimizer learning rate schedule for adamw training runs";
+        let docs = vec![
+            seg_doc("a", "pa", 1, SegmentType::Paragraph, overlap),
+            seg_doc("b", "pb", 1, SegmentType::Paragraph, "paper b background paragraph"),
+            seg_doc("b", "figb", 2, SegmentType::Figure, "Figure B curve."),
+            seg_doc("a", "fill", 1, SegmentType::Paragraph, "extra filler paragraph"),
+            seg_doc("a", "figa", 4, SegmentType::Figure, "Figure A curve."),
+        ];
+        let segments = VisualPageSegments::from_documents(&docs);
+        let hits = vec![
+            seg_hit("a", "pa", 1, SegmentType::Paragraph, overlap, 0.95),
+            seg_hit(
+                "b",
+                "pb",
+                1,
+                SegmentType::Paragraph,
+                "paper b background paragraph",
+                0.9,
+            ),
+            seg_hit(
+                "a",
+                "fill",
+                1,
+                SegmentType::Paragraph,
+                "extra filler paragraph",
+                0.8,
+            ),
+            seg_hit("b", "figb", 2, SegmentType::Figure, "Figure B curve.", 0.5),
+            seg_hit("a", "figa", 4, SegmentType::Figure, "Figure A curve.", 0.3),
+        ];
+        let mut options = with_gap(0.40);
+        options.hd_softor_weights = Some((1.0, 0.0));
+        let (fused, applied) = apply_c(
+            hits,
+            &[
+                parent("a", 4, 0.70, Some(SegmentType::Figure)),
+                parent("b", 2, 0.90, Some(SegmentType::Figure)),
+            ],
+            &segments,
+            &["a", "b"],
+            options,
+        );
+        assert!(applied);
+        assert_eq!(uid_of(&fused[0]), "pa");
+        assert_eq!(uid_of(&fused[1]), "pb");
+        assert_eq!(uid_of(&fused[2]), "fill");
+        let fig_a = fused.iter().position(|hit| uid_of(hit) == "figa").unwrap();
+        let fig_b = fused.iter().position(|hit| uid_of(hit) == "figb").unwrap();
+        assert!(fig_b < fig_a, "fig B at {fig_b}, fig A at {fig_a}");
     }
 }

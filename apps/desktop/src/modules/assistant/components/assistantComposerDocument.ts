@@ -33,6 +33,7 @@ export function serializeComposer(doc: unknown): AssistantComposerSnapshot {
         marker,
         pageIdx: attrs.pageIdx ?? null,
         role: attrs.role ?? null,
+        segmentType: attrs.segmentType ?? null,
         segmentUid: attrs.segmentUid ?? null,
         tagId: attrs.tagId ?? null,
         tagName: attrs.tagName ?? null,

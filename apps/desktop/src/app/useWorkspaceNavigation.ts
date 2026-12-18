@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { workspacePagePanel } from './activityBarState';
 import { hasUnsavedSurface } from './editSafety';
 import { workspaceSurfaceOpenActions, type WorkspacePaneId, type WorkspaceSurface, type WorkspaceSurfaceAction, type WorkspaceSurfaceLayout } from './workspaceSurface';
 
@@ -19,7 +20,8 @@ export function useWorkspaceNavigation({ layout, dispatch, prepareSplit, onBlock
     }
     if (pane === 'right' && !layout.right) prepareSplit(surface);
     actions.forEach(action => dispatch(action));
-    if (surface.kind === 'library' || surface.kind === 'daily-dashboard' || surface.kind === 'ideation') onSelectPage(surface.kind);
+    const page = workspacePagePanel(surface.kind);
+    if (page) onSelectPage(page);
     return true;
   }, [layout, dispatch, prepareSplit, onBlockedMove, onSelectPage]);
 }

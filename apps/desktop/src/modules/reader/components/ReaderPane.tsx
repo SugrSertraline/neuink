@@ -1,7 +1,14 @@
+import { RetainedReaderTab } from './RetainedReaderTab';
 import { readFieldDefinitions, type FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { Button } from '@/components/ui/button';
 import { FieldDefinitionsPage } from '@/modules/library/components/FieldDefinitionsPage';
-import { ReaderLoading } from './pdf-reader/ReaderLoading';
+import { RecoveryDailyEditor } from '@/app/RecoveryDailyEditor';
+import { RecoveryCenter } from '@/app/useRecoveryCenter';
+import { recoverySurface } from '@/app/editRecoveryNavigation';
+
+import { ReaderLoading } from './ReaderLoading';
+import { LoadingStatus } from '@/components/ui/loading-status';
+import { Settings2 } from 'lucide-react';
 import { OtherSourceImportPage } from '@/modules/import/OtherSourceImportPage';
 import type { LibrarySourceSync } from '@/modules/import/useLibrarySourceSync';
 import type { LibrarySourceCatalog } from '@/modules/library/useLibrarySourceCatalog';
@@ -47,7 +54,7 @@ import {
   getWorkspaceSplitWidthBounds
 } from '@/app/workspaceSplit';
 import type { CreateEntryRequest, CreateEntryResult } from '@/shared/hooks/useWorkspace';
-import type { AnnotationCatalogRecord, PdfReaderResponse } from '@/shared/ipc/workspaceApi';
+import type { PdfReaderResponse } from '@/shared/ipc/workspaceApi';
 import type {
   AssistantActiveSegment,
   AssistantContextAddOptions,
@@ -67,7 +74,6 @@ import type { TagMeta, TrashItem } from '@/shared/types/domain';
 import type {
   MarkdownNoteTarget,
   PdfJumpRequest,
-  SidePaneState,
   SourceBacklink,
 } from '../types';
 import type { AppThemePreset, AppThemePresetId } from '@/shared/lib/themePresets';
@@ -108,11 +114,9 @@ type ReaderPaneProps = EntryPdfHandlers & {
   onReplaceNewTab: (id: string, destination: NewTabDestination) => void;
   onFocusSurface: (pane: WorkspacePaneId) => void;
   activeTag: string | null;
-  annotationRecords: AnnotationCatalogRecord[];
   markdownNoteRefreshById: Record<string, number>;
   pdfJumpByEntryId: Record<string, PdfJumpRequest | null>;
   pdfReaderReloadByEntryId: Record<string, number>;
-  sidePane: SidePaneState;
   entries: LibraryEntry[];
   trashedEntries: LibraryEntry[];
   trashItems: TrashItem[];
@@ -151,23 +155,18 @@ type ReaderPaneProps = EntryPdfHandlers & {
   ) => Promise<{ markdown_path: string; file_path: string }>;
   onCreateTagPath: (path: string) => Promise<void> | void;
   onDeleteEntry: (entryId: string) => Promise<void> | void;
-  onDeleteMarkdownNote: (entryId: string, noteId: string) => Promise<void> | void;
   onDeleteTag: (tagId: string) => Promise<void> | void;
   onOpenCreateEntryTab: () => void;
   onOpenEntryExplorer: (entryId: string, explicitContentId?: 'overview') => void;
   onOpenEntryInSidePane: (entryId: string) => void;
   onOpenEntryNote: (entryId: string, noteId: string) => void;
-  onOpenAnnotation: (record: AnnotationCatalogRecord) => void;
-  onCloseSidePane: () => void;
   onOpenSourceLink: (target: SourceLinkOpenTarget) => void;
   onPurgeEntry: (entryId: string) => Promise<void> | void;
   onEmptyEntryTrash: (entryId: string) => Promise<void> | void;
   onPurgeTrashItem: (entryId: string, trashId: string) => Promise<void> | void;
   parserEndpoint: string;
-  parserApiKey: string;
   readerPreferences: ReaderPreferences;
   onParserEndpointChange: (value: string) => void;
-  onParserApiKeyChange: (value: string) => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
   onUiScaleChange: (value: UiScale) => void;
@@ -176,13 +175,11 @@ type ReaderPaneProps = EntryPdfHandlers & {
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
   pdfParseAction?: PdfParseAction;
-  onRefreshAnnotations: () => Promise<unknown> | unknown;
   onBeforeWorkspaceChange: () => Promise<void>;
   onCreateWorkspaceRoot: (root: string) => Promise<void>;
   onResetWorkspaceRoot: () => Promise<void>;
-  onReadPdfReader: (entryId: string) => Promise<PdfReaderResponse>;
+  onReadPdfReader: (entryId: string, recordsOnly?: boolean) => Promise<PdfReaderResponse>;
   onReadMarkdownNote: (entryId: string, noteId: string) => Promise<NoteDocument>;
-  onToggleSidePanePinned: () => void;
   onRestoreEntry: (entryId: string) => Promise<void> | void;
   onRestoreTrashItem: (entryId: string, trashId: string) => Promise<void> | void;
   onAddAssistantContext?: (
@@ -241,11 +238,9 @@ export function ReaderPane({
   onReplaceNewTab,
   onFocusSurface,
   activeTag,
-  annotationRecords,
   markdownNoteRefreshById,
   pdfJumpByEntryId,
   pdfReaderReloadByEntryId,
-  sidePane,
   entries,
   trashedEntries,
   trashItems,
@@ -274,23 +269,18 @@ export function ReaderPane({
   onImportMarkdownNoteSegmentAsset,
   onCreateTagPath,
   onDeleteEntry,
-  onDeleteMarkdownNote,
   onDeleteTag,
   onOpenCreateEntryTab,
   onOpenEntryExplorer,
   onOpenEntryInSidePane,
   onOpenEntryNote,
-  onOpenAnnotation,
-  onCloseSidePane,
   onOpenSourceLink,
   onPurgeEntry,
   onEmptyEntryTrash,
   onPurgeTrashItem,
   parserEndpoint,
-  parserApiKey,
   readerPreferences,
   onParserEndpointChange,
-  onParserApiKeyChange,
   onReaderPreferencesChange,
   onThemePresetChange,
   onUiScaleChange,
@@ -299,13 +289,11 @@ export function ReaderPane({
   onRetryPdfParse,
   onStartPdfParse,
   pdfParseAction,
-  onRefreshAnnotations,
   onBeforeWorkspaceChange,
   onCreateWorkspaceRoot,
   onResetWorkspaceRoot,
   onReadPdfReader,
   onReadMarkdownNote,
-  onToggleSidePanePinned,
   onRestoreEntry,
   onRestoreTrashItem,
   onAddAssistantContext,
@@ -657,7 +645,7 @@ export function ReaderPane({
     onWorkspaceSplitLeftWidthPreview(width);
     onWorkspaceSplitLeftWidthChange(width);
   };
-  const renderLibraryView = (standalone = false) =>
+  const renderLibraryView = (standalone: boolean, visible: boolean) =>
     <EntryLibraryView
         onApplyEntryTagPaths={onApplyEntryTagPaths}
         pdfParseAction={pdfParseAction}
@@ -671,7 +659,7 @@ export function ReaderPane({
         onOpenTagNote={(target, label) => onOpenSurface(noteSurface(target, label))}
         onOpenTrash={onOpenTrash}
         entries={entries}
-        standalone={standalone}
+        standalone={standalone} visible={visible}
         trashedEntries={trashedEntries}
         trashItems={trashItems}
         isRefreshingParseStatus={isRefreshingParseStatus}
@@ -777,10 +765,6 @@ export function ReaderPane({
       return standalone ? <EmptyPane /> : null;
     }
 
-    const sidePaneEntry =
-      sidePane.target?.kind === 'markdown-note'
-        ? entries.find((item) => item.id === sidePane.target?.entryId) ?? null
-        : null;
     const linkedSegment = linkedSegmentByEntryId[openEntry.id] ?? null;
     const siblingParsed = siblingTabId ? parseEntryContentTab(siblingTabId) : null;
     const currentSurface = entryContentSurface(parsed.entryId, parsed.contentId);
@@ -805,7 +789,7 @@ export function ReaderPane({
     const externalPdfJump = jumpForSurface(pdfJumpByEntryId[parsed.entryId] ?? null, editorScopeOverride ?? surfaceKey(currentSurface));
 
     return (
-      <Suspense fallback={<ReaderLoading />}>
+      <Suspense fallback={<ReaderLoading reflow={parsed.contentId === 'reflow'} />}>
       <EntryWorkspaceView
         editRequestId={editRequestId}
         activeContentId={parsed.contentId}
@@ -829,8 +813,6 @@ export function ReaderPane({
 	        pendingSourceLinkInsertion={pendingSourceLinkInsertion}
 	        pendingNoteImageInsertion={pendingNoteImageInsertion}
 	        sourceBacklinksBySegmentUid={sourceBacklinksByEntryId[openEntry.id] ?? {}}
-	        sidePane={sidePane}
-        sidePaneEntry={sidePaneEntry}
         readerPreferences={readerPreferences}
         tags={tags}
         trashItems={trashItems.filter(
@@ -856,7 +838,6 @@ export function ReaderPane({
         onReadPdfReader={onReadPdfReader}
         onRetryPdfParse={onRetryPdfParse}
         onStartPdfParse={onStartPdfParse}
-        onCloseSidePane={onCloseSidePane}
 	        onOpenSourceLink={onOpenSourceLink}
 	        onOpenSourceBacklink={(backlink) => backlink.noteTarget ? onOpenSurface(noteSurface(backlink.noteTarget, backlink.noteTitle), pane === 'left' ? 'right' : 'left') : backlink.noteEntryId && onOpenEntryNote(backlink.noteEntryId, backlink.noteId)}
 	        onOpenSegmentNotesSurface={(segmentUid, mode = 'note') => {
@@ -878,7 +859,6 @@ export function ReaderPane({
             pane === 'left' ? 'right' : 'left'
           );
         }}
-	        onShowAllSegmentNotes={() => onOpenSurface({ kind: 'segment-notes', entryId: openEntry.id }, pane)}
 	        onAddAssistantContext={onAddAssistantContext}
         onActiveSegmentChange={(segment) => {
           onActiveSegmentChange?.(segment);
@@ -955,7 +935,6 @@ export function ReaderPane({
         onQueuePendingNoteImageInsertion={(entryId, noteId, image) =>
           setPendingNoteImageInsertion({ entryId, noteId, ...image })
         }
-        onToggleSidePanePinned={onToggleSidePanePinned}
         onSaveMarkdownNote={onSaveMarkdownNote}
         onSaveAnnotation={saveLinkedAnnotation}
         onSaveSegmentNote={saveLinkedSegmentNote}
@@ -985,31 +964,16 @@ export function ReaderPane({
       onOpenMineruClientGuide={onOpenMineruClientGuide}
     />
   );
-  const renderTagEditorPage = () => (
-    <TagEditorPage
-      workspaceRoot={workspaceRoot}
-      onRestoreTagArchive={onRestoreTagArchive}
-      activeTag={activeTag}
-      entries={entries}
-      tags={tags}
-      onCreateTagPath={onCreateTagPath}
-      onDeleteTag={onDeleteTag}
-      onRenameTag={onRenameTag}
-      onSelectTag={onSelectTag}
-    />
-  );
   const renderSettingsPanel = (surface: Extract<WorkspaceSurface, { kind: 'settings' }>) => (
     <SettingsPanel
       navigationTarget={surface.target}
       onOpenMineruClientGuide={onOpenMineruClientGuide}
       parserEndpoint={parserEndpoint}
-      parserApiKey={parserApiKey}
       readerPreferences={readerPreferences}
       themePreset={themePreset}
       themePresets={themePresets}
       uiScale={uiScale}
       onParserEndpointChange={onParserEndpointChange}
-      onParserApiKeyChange={onParserApiKeyChange}
       onReaderPreferencesChange={onReaderPreferencesChange}
       workspaceRoot={workspaceRoot}
       onBeforeWorkspaceChange={onBeforeWorkspaceChange}
@@ -1147,10 +1111,10 @@ export function ReaderPane({
             onOpenSourceLink({ sourceEntryId: evidence.source.entry_id, page: evidence.source.page, segmentUid: evidence.source.segment_uid, originPane: pane });
           }} />;
       case 'library':
-        return renderLibraryView(true);
+        return renderLibraryView(true, surfaceLayout[pane]?.kind === 'library');
       case 'settings':
         return <div className="h-full min-h-0 overflow-hidden">
-          <Suspense fallback={<div className="px-4 py-3 text-sm text-muted-foreground" role="status">正在载入设置…</div>}>
+          <Suspense fallback={<LoadingStatus label="正在载入设置…" icon={Settings2} />}>
             {renderSettingsPanel(surface)}
           </Suspense>
         </div>;
@@ -1176,13 +1140,17 @@ export function ReaderPane({
     activeSurface: boolean
   ) => {
     const key = surfaceKey(surface);
+    const dirty = hasUnsavedSegmentEditors(key);
     const shouldMount =
-      activeSurface || hasUnsavedSegmentEditors(key) || !isHeavyReaderSurface(surface) || !expiredHeavySurfaceKeys.has(key);
+      activeSurface || dirty || !isHeavyReaderSurface(surface) || !expiredHeavySurfaceKeys.has(key);
     return (
         <RelationReturnFrame visible={hasRelationsPage && relationOrigins.has(key)} onReturn={() => onOpenSurface({ kind: 'relations' })}>
           <ReadingStateRetention key={workspaceRoot} storageKey={surface.kind === 'pdf' || surface.kind === 'reflow' ? readingViewStorageKey(workspaceRoot, key) : undefined}>
             <ReadingViewSession surface={surface} workspaceRoot={workspaceRoot} active={activeSurface} linkMode={readerPreferences.readingLinkMode}>
-            {shouldMount ? renderSurface(surface, sibling, pane) : null}
+            {shouldMount ? <RetainedReaderTab active={activeSurface}
+                paused={!dirty && ['pdf', 'reflow', 'library', 'entry-overview', 'daily-dashboard'].includes(surface.kind)}>
+                {() => renderSurface(surface, sibling, pane)}
+              </RetainedReaderTab> : null}
             </ReadingViewSession>
           </ReadingStateRetention>
         </RelationReturnFrame>
@@ -1196,6 +1164,11 @@ export function ReaderPane({
       className="app-editor"
       data-workspace-pair-relation={activePairing?.relation ?? 'single'}
     >
+        <RecoveryCenter root={workspaceRoot} renderEditor={draft => {
+          if (workspaceRoot && (draft.kind === 'daily-state' || draft.kind === 'todo')) return <RecoveryDailyEditor root={workspaceRoot} draft={draft} />;
+          const surface = recoverySurface(draft);
+          return renderSurface(surface.kind === 'entry-overview' ? { ...surface, editRequestId: draft.key } : surface, null, 'left');
+        }} />
         <div className="m-0 h-full min-h-0 min-w-0">
           <div
             className={

@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://sugrsertraline.github.io/neuink/">Website & handbook</a> ·
   <a href="https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip">Download for Windows</a> ·
-  <a href="https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832">GitHub release</a> ·
+  <a href="https://github.com/SugrSertraline/neuink/releases">Previous GitHub releases</a> ·
   <a href="README.md">简体中文</a>
 </p>
 <p align="center">
@@ -39,7 +39,7 @@ Look up a term, translate a selected sentence, or read a passage or full-paper t
 
 ## Connect MinerU and Zotero to keep using your materials
 
-**MinerU** parses papers into paragraphs, equations, tables, and figures for reflow, translation, and source-linked notes. Neuink can read complete result folders or import ZIP/RAR results. You can also connect a compatible self-hosted MinerU service or use the account-based parsing queue in a Neuink backend you deploy.
+**MinerU** parses papers into paragraphs, equations, tables, and figures for reflow, translation, and source-linked notes. Neuink can read complete result folders or import ZIP/RAR results. Online parsing options include the official MinerU service, the NeuInk account queue, OXR and SoMark.
 
 **Zotero** papers and notes can be browsed and imported as needed. Source caches and independent local copies are managed separately: an item becomes a Neuink local copy only when you explicitly import it.
 
@@ -107,9 +107,11 @@ Close Neuink before backing up the entire `data` folder, and preserve that folde
 
 Neuink supports **Windows 10 / Windows 11 x64 only**.
 
-**[Download the Windows portable ZIP](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [SHA-256 checksums](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt) · [GitHub release](https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832)
+**[Download the Windows portable ZIP](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [SHA-256 checksums](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt) · [Previous GitHub releases](https://github.com/SugrSertraline/neuink/releases)
 
-The current portable ZIP is about 593 MB: version `0.1.4-beta.3`, build `20261118.234832`, packaged on November 19, 2026. The CDN and GitHub links above provide the same build. A separate GitHub build tag preserves previous releases.
+The Windows preview on the CDN is **0.1.5-alpha.1**, build `20261217.002925` (725.1 MB), from [alpha commit 5e3585f](https://github.com/SugrSertraline/neuink/commit/5e3585f5819d4f9337bdf2d4e9242fb0fba7dbed). GitHub Releases lists earlier builds.
+
+[Release notes in Chinese](https://sugrsertraline.github.io/neuink/updates.html) · [Build metadata](https://cdn.sugrsertraline.top/neuink/releases/current/build-info.json)
 
 1. Extract the complete archive into a writable folder and run `Neuink.exe`.
 2. Import parsed papers using the recommended setup above, open a PDF directly, or connect Zotero.

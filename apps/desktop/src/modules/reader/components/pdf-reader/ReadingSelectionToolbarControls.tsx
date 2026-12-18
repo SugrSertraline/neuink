@@ -1,4 +1,4 @@
-import { ClipboardCopy, Highlighter, Info, Languages, Loader2, MessageSquareText, Pin, X } from 'lucide-react';
+import { ClipboardCopy, Highlighter, Info, Languages, Lightbulb, Loader2, MessageSquareText, Pin, TextSelect, X } from 'lucide-react';
 import type { HTMLAttributes } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -7,7 +7,7 @@ import type { SelectionCardEligibility } from '../selectionCardEligibility';
 /** Presentation only. The reader owns requests and edits; tutorials provide no action handlers. */
 export function ReadingSelectionToolbarControls({
   text, translationLabel, demonstration = false, saving = false, translating = false, translationFailed = false,
-  panel = null, onClose, onTranslate, onAsk, onHighlight, onAnnotate, onCopy,
+  panel = null, onClose, onExpandSentence, onTranslate, onAsk, onIdea, onHighlight, onAnnotate, onCopy,
   pinned = false, onTogglePin, dragHandleProps, selectionAvailable = true, cardOnly = false, cardEligibility, onExtractCard
 }: {
   text: string;
@@ -18,8 +18,10 @@ export function ReadingSelectionToolbarControls({
   translationFailed?: boolean;
   panel?: 'annotation' | 'translation' | null;
   onClose?: () => void;
+  onExpandSentence?: () => void;
   onTranslate?: () => void;
   onAsk?: (intent: 'ask' | 'explain') => void;
+  onIdea?: () => void;
   onHighlight?: () => void;
   onAnnotate?: () => void;
   onCopy?: () => void;
@@ -36,10 +38,12 @@ export function ReadingSelectionToolbarControls({
   const actions = [
     ...(!cardOnly ? [{ label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
       selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate }] : []),
-    ...(demonstration || onAsk ? [
+    ...(!cardOnly && onExpandSentence ? [{ label: '扩至整句', icon: TextSelect, disabled: actionBusy, onClick: onExpandSentence }] : []),
+    ...(demonstration || (!cardOnly && onAsk) ? [
       { label: '提问', icon: MessageSquareText, disabled: actionBusy, onClick: () => onAsk?.('ask') },
       { label: '解释', icon: Info, disabled: actionBusy, onClick: () => onAsk?.('explain') }
     ] : []),
+    ...(!cardOnly && onIdea ? [{ label: '加入构思', icon: Lightbulb, disabled: actionBusy, onClick: onIdea }] : []),
     ...(demonstration || onHighlight ? [
       { label: '仅高亮', icon: Highlighter, disabled: actionBusy, onClick: onHighlight }
     ] : []),

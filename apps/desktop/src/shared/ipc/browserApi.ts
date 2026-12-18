@@ -1,4 +1,5 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isTauri } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import { listen } from '@tauri-apps/api/event';
 /** CSS bounds in the host WebView plus its CSS-to-physical scale (UI zoom × monitor DPI). */
 export type BrowserBounds = { x: number; y: number; width: number; height: number; pixel_ratio?: number };

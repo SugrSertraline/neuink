@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { RecoveryEditorContext } from '@/shared/lib/recoveryEditorContext';
 import { readTagReading, saveTagReading, type TagReadingMember, type TagReadingState } from '@/shared/ipc/tagReadingApi';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '../components/segmentEditorDirtyRegistry';
 import { reconcileTagReading } from './tagReadingState';
 import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
 
 export function useTagReadingWorkspace(root: string | null, tagId: string, refreshKey: string) {
+  const recoveryDialog = useContext(RecoveryEditorContext);
+  const staging = recoveryDialog?.root === root && recoveryDialog.draft.kind === 'tag-reading' && recoveryDialog.draft.ownerId === tagId;
+  const recoveryBaseline = useRef<TagReadingState | null>(null);
   const [state, setState] = useState<TagReadingState | null>(null);
   const [members, setMembers] = useState<TagReadingMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -17,9 +21,10 @@ export function useTagReadingWorkspace(root: string | null, tagId: string, refre
   const live = useRef(false);
   const scope = `tag-reading:${tagId}`;
   const recovery = useFormRecovery({ kind: 'tag-reading', id: tagId, ownerId: tagId, scope, root, label: '平行阅读 · 未保存的任务设置',
-    dirty: Boolean(pending.current), ready: !loading, value: { pending: pending.current, baseline: state }, restore: value => {
+    dirty: Boolean(pending.current), ready: !loading, value: { pending: pending.current, baseline: recoveryBaseline.current ?? state }, restore: value => {
       if (!value.pending || JSON.stringify(value.baseline) !== JSON.stringify(current.current)) throw new Error('任务已更新，请核对后手动合并');
       pending.current = value.pending; setError('已恢复任务修改，请重试保存。');
+      if (staging) { recoveryBaseline.current = value.baseline; current.current = value.pending; setState(value.pending); setError(null); }
       setSegmentEditorDirty(scope, 'task-state', true);
     } });
   const recoveryRef = useRef(recovery); recoveryRef.current = recovery;
@@ -56,6 +61,7 @@ export function useTagReadingWorkspace(root: string | null, tagId: string, refre
     const operation = saveTagReading(root, snapshot).then((saved) => {
       if (!live.current || request !== generation.current) return false;
       pending.current = null;
+      recoveryBaseline.current = null;
       publish(saved);
       setSegmentEditorDirty(scope, 'task-state', false);
       return true;
@@ -77,13 +83,19 @@ export function useTagReadingWorkspace(root: string | null, tagId: string, refre
   }, [publish, root, scope]);
 
   const commit = useCallback((update: (value: TagReadingState) => TagReadingState) => {
+    if (staging && current.current && !inFlight.current) {
+      const next = update(current.current);
+      if (!recoveryBaseline.current) recoveryBaseline.current = current.current;
+      pending.current = next; publish(next); setSegmentEditorDirty(scope, 'task-state', true);
+      return Promise.resolve(true);
+    }
     if (!current.current || pending.current || inFlight.current) return Promise.resolve(false);
     const next = update(current.current);
     if (next === current.current) return Promise.resolve(true);
     pending.current = next;
     setSegmentEditorDirty(scope, 'task-state', true);
     return retry();
-  }, [retry, scope]);
+  }, [retry, scope, staging, publish]);
 
   useEffect(() => {
     live.current = true;

@@ -15,7 +15,41 @@ describe('PDF segment preview layout', () => {
     expect(long.contentStyle.columnCount).toBe(1);
   });
 
-  it('lets paragraph previews receive pointers and scroll without closing or selecting the source', () => {
+  it('opens from the segment itself with no floating records button', () => {
+    const toggle = vi.fn();
+    const region = <SegmentRegion active={false} flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
+      pageIdx={0} previewPosition={null} previewAnnotations={[]} previewNote={null}
+      previewShowOriginal={false} previewShowTranslation={false} previewShowNote={false} previewShowAnnotation={false} previewShowRegion={false}
+      regionBbox={[100, 100, 800, 300]} regionId="note-hover" segment={{ uid: 'note-hover', markdown: null, segment_type: 'paragraph', page_idx: 0, text: 'Text', bbox: [100, 100, 800, 300] }}
+      showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
+      onToggleSegment={toggle} />;
+    const ui = render(region);
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
+    const block = ui.getByRole('button');
+    fireEvent.click(block);
+    expect(toggle).toHaveBeenCalledOnce();
+    fireEvent.keyDown(block, { key: 'Enter' });
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
+  it('pairs short bilingual headings in the PDF preview without replacing the PDF', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    const view = render(<SegmentRegion active flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
+      pageIdx={0} previewPosition={{ x: 100, segmentTop: 100, segmentBottom: 150 }} previewAnnotations={[]} previewNote={null}
+      previewShowOriginal previewShowTranslation previewShowNote={false} previewShowAnnotation={false} previewShowRegion
+      regionBbox={[100, 100, 800, 300]} regionId="title" segment={{ uid: 'title', segment_type: 'heading', page_idx: 0, markdown: null, text: '引言', bbox: [100, 100, 800, 300] }}
+      showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translationMode="hover" translationStatus="succeeded" translationVisible workspaceRoot={null}
+      onToggleSegment={vi.fn()}
+      translatedSegment={{ segment_uid: 'title', page_idx: 0, segment_type: 'heading', source_hash: 'h', source_text: '引言',
+        translated_text: 'Introduction', status: 'translated', error: null, updated_at: '' }} />);
+    const heading = await view.findByRole('group', { name: '双语标题' });
+    expect(Array.from(heading.children, child => child.textContent)).toEqual(['Introduction', '引言']);
+    expect(view.queryByText('解析后原文')).toBeNull();
+    expect(view.queryByText('译文')).toBeNull();
+  });
+
+  it('lets paragraph previews receive pointers and scroll without closing or selecting the source', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
     const onEnter = vi.fn(), onLeave = vi.fn(), onToggle = vi.fn();
     const view = render(<SegmentRegion active flashed={false} hasAnnotation={false} hasNote={false} hovered isContinuation={false}
       pageIdx={0} previewPosition={{ x: 100, segmentTop: 100, segmentBottom: 150 }} previewAnnotations={[]} previewNote={null}
@@ -23,7 +57,8 @@ describe('PDF segment preview layout', () => {
       regionBbox={[100, 100, 800, 300]} regionId="long-paragraph" segment={{ uid: 'long-paragraph', segment_type: 'paragraph', page_idx: 0, markdown: null, text: '长正文。'.repeat(500), bbox: [100, 100, 800, 300] }}
       showRegions={false} sourceBacklinkCount={0} sourceEntryId="entry" translatedSegment={null} translationMode="hover" translationStatus={null} translationVisible={false} workspaceRoot={null}
       onPreviewPointerEnter={onEnter} onPreviewPointerLeave={onLeave} onToggleSegment={onToggle} />);
-    const preview = view.getByRole('region', { name: '片段悬停预览' });
+    expect(view.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    const preview = await view.findByRole('region', { name: '片段悬停预览' });
     expect(preview.className).toContain('overflow-y-auto');
     fireEvent.pointerEnter(preview);
     expect(onEnter).toHaveBeenCalled();
@@ -34,6 +69,9 @@ describe('PDF segment preview layout', () => {
     fireEvent.pointerLeave(preview);
     expect(onLeave).toHaveBeenCalled();
     fireEvent.keyDown(preview, { key: 'Escape' });
+    expect(preview.classList.contains('reader-hover-exit')).toBe(true);
+    expect(preview.hasAttribute('inert')).toBe(true);
+    await waitFor(() => expect(preview.isConnected).toBe(false));
     expect(view.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
   });
   beforeEach(() => {
@@ -47,6 +85,7 @@ describe('PDF segment preview layout', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -173,7 +212,7 @@ describe('PDF segment preview layout', () => {
     expect(document.body.textContent).toContain('Note and annotation preview content');
   });
 
-  it('keeps expanded corner indicators fully outside the selectable segment text', () => {
+  it('keeps the backlink indicator outside the block without a hover action', () => {
     render(
       <SegmentRegion
         active
@@ -210,13 +249,11 @@ describe('PDF segment preview layout', () => {
         translationStatus={null}
         translationVisible={false}
         workspaceRoot={null}
-        onAddSourceLink={vi.fn()}
         onToggleSegment={vi.fn()}
       />
     );
 
-    expect(document.querySelector('[title="片段笔记"]')?.className).toContain('-translate-x-full');
-    expect(document.querySelector('[title="批注"]')?.className).toContain('translate-x-full');
+    expect(document.querySelector('[data-block-action="records"]')).toBeNull();
     expect(document.querySelector('[title="1 个笔记引用"]')?.className).toContain('-translate-x-full');
   });
 

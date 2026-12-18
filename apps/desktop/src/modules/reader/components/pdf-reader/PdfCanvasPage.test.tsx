@@ -42,6 +42,22 @@ afterEach(() => {
 });
 
 describe('PdfCanvasPage', () => {
+  it('reuses the bitmap when a different budget still allows the same device resolution', async () => {
+    vi.useFakeTimers();
+    const fixture = createPdfFixture(Promise.resolve());
+    mockCanvasContexts(fixture.drawImage);
+    const page = (pixelLimit: number) => <PdfCanvasPage pageIdx={0} pageWidth={600}
+      pixelLimit={pixelLimit} pdfDocument={fixture.document} renderEnabled renderPriority="visible" />;
+    const view = render(page(8_000_000));
+    await act(async () => {});
+    view.rerender(page(4_000_000));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(fixture.drawImage).toHaveBeenCalledOnce();
+    view.rerender(page(100_000));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(fixture.drawImage).toHaveBeenCalledTimes(2);
+  });
+
   it('coalesces a burst of width changes into one sharp repaint while scaling the existing page immediately', async () => {
     vi.useFakeTimers();
     const fixture = createPdfFixture(Promise.resolve());
@@ -64,6 +80,24 @@ describe('PdfCanvasPage', () => {
     expect(fixture.render).toHaveBeenCalledTimes(2);
     expect(canvas.width).toBe(900);
   });
+  it('reuses the same sharp canvas when cards open on either side and close', async () => {
+    vi.useFakeTimers();
+    const fixture = createPdfFixture(Promise.resolve());
+    mockCanvasContexts(fixture.drawImage);
+    const page = (width: number) => <PdfCanvasPage pageIdx={0} pageWidth={width}
+      pdfDocument={fixture.document} renderEnabled renderPriority="visible" />;
+    const view = render(page(1200));
+    await act(async () => {});
+    const canvas = view.container.querySelector('canvas')!;
+    for (const width of [920, 640, 920, 1200]) {
+      view.rerender(page(width));
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(parseFloat(canvas.style.width)).toBeCloseTo(width);
+      expect(Number(view.container.querySelector<HTMLElement>('.pdf-text-layer')!.style.getPropertyValue('--total-scale-factor'))).toBeCloseTo(width / 600);
+    }
+    expect(fixture.render).toHaveBeenCalledOnce();
+  });
+
   it('cancels deferred repaint when returning to the painted width or releasing the page', async () => {
     vi.useFakeTimers();
     const fixture = createPdfFixture(Promise.resolve());
@@ -319,7 +353,7 @@ describe('PdfCanvasPage', () => {
     expect(highlight).not.toBeNull();
     expect((highlight as HTMLElement).style.left).toBe('10%');
     expect((highlight as HTMLElement).style.top).toBe('20%');
-    expect((highlight as HTMLElement).style.mixBlendMode).toBe('multiply');
+    expect((highlight as HTMLElement).style.borderBottomWidth).toBe('2px');
     expect(highlight?.getAttribute('data-pdf-annotation-active')).toBe('true');
     expect(highlight?.classList.contains('pdf-annotation-highlight-active')).toBe(true);
     expect(textLayer?.classList.contains('z-[2]')).toBe(true);
@@ -597,3 +631,25 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+it('paints a translucent highlight and only one baseline for overlapping same-line rectangles', () => {
+  const view = render(<PdfTextSelectionHighlightLayer highlights={[
+    { color: 'yellow', id: 'a:0', rect: [100, 200, 300, 220] },
+    { color: 'yellow', id: 'a:1', rect: [100, 201, 300, 222] }
+  ]}/>);
+  const marks = view.container.querySelectorAll<HTMLElement>('[data-pdf-text-highlight]');
+  expect(marks.length).toBe(1);
+  expect(marks[0].style.top).toBe('20%');
+  expect(marks[0].style.height).toBe('2.2%');
+  expect(marks[0].style.borderBottomWidth).toBe('2px');
+  expect(marks[0].style.backgroundColor).toBeTruthy();
+});
+
+it('keeps neighbouring lines and different annotation colours separate', () => {
+  const view = render(<PdfTextSelectionHighlightLayer highlights={[
+    { color: 'yellow', id: 'a:0', rect: [100, 200, 300, 220] },
+    { color: 'yellow', id: 'a:1', rect: [100, 225, 300, 245] },
+    { color: 'blue', id: 'b:0', rect: [100, 200, 300, 220] }
+  ]}/>);
+  expect(view.container.querySelectorAll('[data-pdf-text-highlight]').length).toBe(3);
+});

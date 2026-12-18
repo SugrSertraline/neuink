@@ -37,6 +37,9 @@ pub(super) fn observe_with_progress(
     let mut affected = BTreeSet::new();
     for event in &events { affected.extend(event.affected_entities().map_err(|e| e.to_string())?); }
     let mut documents = BTreeMap::new();
+    for document in neuink_workspace::sync_export::export_collections(workspace.layout().root()).map_err(|e| e.to_string())? {
+        documents.insert(document.entity_id.clone(), document);
+    }
     for tag in export_tags(workspace.layout().root()).map_err(|e| e.to_string())? {
         documents.insert(tag.entity_id.clone(), tag);
     }

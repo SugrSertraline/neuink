@@ -20,7 +20,15 @@ impl SyncClient {
 
     pub async fn parse_task_status(&self, token: &str, id: &str) -> Result<Value, String> {
         if !valid_id(id) { return Err("解析任务标识无效".into()); }
-        self.request(Method::GET, &format!("/v1/parse/tasks/{id}"), Some(token), None).await
+        match self.request_detailed(Method::GET, &format!("/v1/parse/tasks/{id}"), Some(token), None).await {
+            // Finished tasks expire while a client can be offline. A generic
+            // proxy 404 or a temporary outage must not end a running task.
+            Err(e) if e.status == Some(404) && e.code.as_deref() == Some("parse_task_missing") => {
+                Ok(json!({"state": "failed", "error_code": "parse_task_missing"}))
+            }
+            Err(e) => Err(e.message),
+            Ok(state) => Ok(state),
+        }
     }
 
     pub async fn cancel_parse_task(&self, token: &str, id: &str) -> Result<Value, String> {
@@ -47,6 +55,35 @@ impl SyncClient {
 #[cfg(test)]
 mod tests {
     use super::valid_id;
+
+    #[tokio::test]
+    async fn only_an_explicitly_missing_task_ends_polling() {
+        use std::io::{BufRead, BufReader, Write};
+        for (status, code, terminal) in [
+            (404, "parse_task_missing", true),
+            (404, "route_missing", false),
+            (503, "parse_task_missing", false),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = crate::SyncClient::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                for line in BufReader::new(&socket).lines() {
+                    if line.unwrap().is_empty() { break; }
+                }
+                let body = serde_json::json!({"error": code}).to_string();
+                write!(socket, "HTTP/1.1 {status} Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let result = client.parse_task_status("test", &"a".repeat(64)).await;
+            server.join().unwrap();
+            if terminal {
+                assert_eq!(result.unwrap(), serde_json::json!({"state":"failed","error_code":code}));
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 
     #[test]
     fn rejects_invalid_identifiers_before_building_urls() {

@@ -22,7 +22,16 @@ export type WorkspaceContext = {
   active_note: { entry_id: string; id: string; title: string; revision?: string } | null;
   browser: { title: string; url: string; identity?: string } | null;
   references: WorkspaceReference[];
-  pinned_segments: Array<{ entry_id: string; segment_uid: string; revision: string; context_ref: string }>;
+  pinned_segments: Array<{
+    entry_id: string;
+    segment_uid: string;
+    revision: string;
+    context_ref: string;
+    page_idx?: number;
+    segment_type?: string;
+    has_image?: boolean;
+    image_id?: string;
+  }>;
 };
 
 export type RunContextPolicy = {

@@ -32,6 +32,7 @@ pub struct DeleteLlmProfileRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct SetTaskLlmProfileRequest {
+    pub routing: Option<neuink_config::ModelRouting>,
     pub task: LlmProfileTask,
     pub profile_id: Option<String>,
 }
@@ -45,6 +46,7 @@ pub enum LlmProfileTask {
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct LlmSettingsState {
+    pub model_routing: neuink_config::ModelRouting,
     pub profiles: Vec<LlmProfile>,
     pub assistant_profile_id: Option<String>,
     pub assistant_profile: Option<LlmProfile>,
@@ -56,9 +58,8 @@ pub struct LlmSettingsState {
 pub fn get_llm_settings<R: Runtime>(app: AppHandle<R>) -> Result<LlmSettingsState, String> {
     let mut settings = read_settings(&app)?;
     ensure_legacy_profile(&mut settings);
-    let state = settings_state(&settings);
-    write_settings(&app, &settings)?;
-    Ok(state)
+    // Reading a profile for a task must not overwrite another editor's pending changes.
+    Ok(settings_state(&settings))
 }
 
 #[tauri::command]
@@ -120,6 +121,7 @@ pub fn clear_llm_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     settings.llm = None;
     settings.llm_profiles.clear();
     settings.active_llm_profile_id = None;
+    settings.model_routing = Default::default();
     settings.assistant_llm_profile_id = None;
     settings.translation_llm_profile_id = None;
     write_settings(&app, &settings)
@@ -141,15 +143,11 @@ pub fn delete_llm_profile<R: Runtime>(
             .first()
             .map(|profile| profile.id.clone());
     }
-    let replacement_profile_id = settings
-        .llm_profiles
-        .first()
-        .map(|profile| profile.id.clone());
-    if settings.assistant_llm_profile_id.as_deref() == Some(request.profile_id.as_str()) {
-        settings.assistant_llm_profile_id = replacement_profile_id.clone();
-    }
-    if settings.translation_llm_profile_id.as_deref() == Some(request.profile_id.as_str()) {
-        settings.translation_llm_profile_id = replacement_profile_id;
+    // Keep deleted references visible until the user chooses a replacement.
+    if settings.llm_profiles.is_empty() {
+        settings.assistant_llm_profile_id = None;
+        settings.translation_llm_profile_id = None;
+        settings.model_routing = Default::default();
     }
     settings.llm = legacy_active_profile(&settings).map(legacy_settings);
     write_settings(&app, &settings)?;
@@ -173,6 +171,26 @@ pub fn set_task_llm_profile<R: Runtime>(
         }
     }
 
+    if let Some(routing) = request.routing {
+        let exists = |id: &str| settings.llm_profiles.iter().any(|p| p.id == id);
+        for (next, old) in [
+            (&routing.simple, &settings.model_routing.simple),
+            (&routing.complex, &settings.model_routing.complex),
+        ] {
+            if next != old && next.as_deref().is_some_and(|id| !exists(id)) {
+                return Err("所选分类模型已不存在。".into());
+            }
+        }
+        for (task, target) in &routing.overrides {
+            if settings.model_routing.overrides.get(task) != Some(target)
+                && !matches!(target.as_str(), "global" | "simple" | "complex")
+                && !target.strip_prefix("profile:").is_some_and(exists)
+            {
+                return Err("任务模型已不存在。".into());
+            }
+        }
+        settings.model_routing = routing;
+    }
     match request.task {
         LlmProfileTask::Assistant => settings.assistant_llm_profile_id = request.profile_id,
         LlmProfileTask::Translation => settings.translation_llm_profile_id = request.profile_id,
@@ -182,25 +200,13 @@ pub fn set_task_llm_profile<R: Runtime>(
     Ok(settings_state(&settings))
 }
 
-pub(crate) fn read_assistant_profile<R: Runtime>(
+pub(crate) fn read_simple_profile<R: Runtime>(
     app: &AppHandle<R>,
+    task: &str,
 ) -> Result<Option<LlmProfile>, String> {
     let mut settings = read_settings(app)?;
     ensure_legacy_profile(&mut settings);
-    let profile = task_profile(settings.assistant_llm_profile_id.as_deref(), &settings).cloned();
-    write_settings(app, &settings)?;
-    Ok(profile)
-}
-
-/// Reads the assistant profile without writing settings back.
-///
-/// Scope refine must not rewrite the user's settings file just because a search ran.
-pub(crate) fn peek_assistant_profile<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Option<LlmProfile>, String> {
-    let mut settings = read_settings(app)?;
-    ensure_legacy_profile(&mut settings);
-    Ok(task_profile(settings.assistant_llm_profile_id.as_deref(), &settings).cloned())
+    Ok(task_profile(settings.task_id(task, neuink_config::ModelTier::Simple), &settings).cloned())
 }
 
 pub(super) fn ensure_legacy_profile(settings: &mut AppSettings) {
@@ -241,19 +247,17 @@ pub(super) fn ensure_legacy_profile(settings: &mut AppSettings) {
                 .first()
                 .map(|profile| profile.id.clone())
         });
-    let has_profile = |profile_id: Option<&str>| {
-        profile_id.is_some_and(|id| settings.llm_profiles.iter().any(|profile| profile.id == id))
-    };
-    if !has_profile(settings.assistant_llm_profile_id.as_deref()) {
+    if settings.assistant_llm_profile_id.is_none() {
         settings.assistant_llm_profile_id = migration_profile_id.clone();
     }
-    if !has_profile(settings.translation_llm_profile_id.as_deref()) {
+    if settings.translation_llm_profile_id.is_none() {
         settings.translation_llm_profile_id = migration_profile_id;
     }
 }
 
 fn settings_state(settings: &AppSettings) -> LlmSettingsState {
     LlmSettingsState {
+        model_routing: settings.model_routing.clone(),
         profiles: settings.llm_profiles.clone(),
         assistant_profile_id: settings.assistant_llm_profile_id.clone(),
         assistant_profile: task_profile(settings.assistant_llm_profile_id.as_deref(), settings)
@@ -402,5 +406,15 @@ mod tests {
         }"#;
         let profile: LlmProfile = serde_json::from_str(json).unwrap();
         assert_eq!(profile.api_protocol, LlmApiProtocol::OpenaiCompatible);
+    }
+
+    #[test]
+    fn ignores_removed_image_summary_profile_field_in_saved_settings() {
+        let json = r#"{
+            "assistant_llm_profile_id": "first",
+            "image_summary_llm_profile_id": "legacy_vision"
+        }"#;
+        let parsed: AppSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.assistant_llm_profile_id.as_deref(), Some("first"));
     }
 }

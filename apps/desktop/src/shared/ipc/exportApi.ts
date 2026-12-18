@@ -1,5 +1,5 @@
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type PaperExportKind = 'source' | 'translation' | 'bilingual';
 export type PaperExportFormat = 'docx' | 'txt' | 'markdown_zip';

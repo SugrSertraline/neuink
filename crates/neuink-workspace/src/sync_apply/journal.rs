@@ -40,6 +40,7 @@ fn allowed(relative: &str) -> bool {
         | "paper.segments.json"
         | "paper.annotations.json"
         | "paper.reading-snapshot.json"
+        | "paper.reading.json"
         | "segment-notes.json"
         | "paper.folds.json"
         | "paper.translation.json"

@@ -30,6 +30,9 @@ pub async fn inspect(
     }
     let mut docs = BTreeMap::new();
     let mut issues = Vec::new();
+    for doc in neuink_workspace::sync_export::export_collections(workspace.layout().root()).map_err(|e| e.to_string())? {
+        docs.insert(doc.entity_id.clone(), doc);
+    }
     for doc in export_tags(workspace.layout().root()).map_err(|e| e.to_string())? {
         docs.insert(doc.entity_id.clone(), doc);
     }

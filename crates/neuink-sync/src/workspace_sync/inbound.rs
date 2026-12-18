@@ -47,11 +47,12 @@ pub(super) async fn apply(
     let mut deletions: BTreeMap<String, Vec<(Projection, EntityDocument)>> = BTreeMap::new();
     let mut tags = Vec::new();
     let mut ideation = Vec::new();
+    let mut collections = Vec::new();
     for projection in projections {
         let Some(value) = &projection.target else {
             if let Some(expected) = &projection.expected {
                 let document = wire::decode(expected)?;
-                if document.kind == ObjectKind::Tag || document.entity_id == "board:ideation" {
+                if document.kind == ObjectKind::Tag || document.kind == ObjectKind::UserCollection || document.entity_id == "board:ideation" {
                     result.failures.push((
                         projection.object_id,
                         "该实体的删除仍需单独处理，已保留本地内容".into(),
@@ -77,6 +78,8 @@ pub(super) async fn apply(
         };
         if document.kind == ObjectKind::Tag {
             tags.push((projection, document));
+        } else if document.kind == ObjectKind::UserCollection {
+            collections.push((projection, document));
         } else if document.entity_id == "board:ideation" {
             ideation.push((projection, document));
         } else {
@@ -92,6 +95,13 @@ pub(super) async fn apply(
         .filter(|c| c.kind == ObjectKind::Entry && c.deleted)
         .map(|c| c.object_id)
         .collect();
+    for (projection, document) in collections {
+        let change = SyncDocumentChange { expected: projection.expected.as_ref().map(wire::decode).transpose()?, target: document };
+        match workspace.apply_sync_collection(binding, &change) {
+            Ok(()) => { replica.acknowledge_projection(&projection.object_id, &projection.token)?; result.applied += 1; }
+            Err(error) => result.failures.push((projection.object_id,error)),
+        }
+    }
     let mut child_deletions = BTreeMap::new();
     for entry in deletions.keys().cloned().collect::<Vec<_>>() {
         if !parent_delete_conflicts.contains(&format!("entry:{entry}"))

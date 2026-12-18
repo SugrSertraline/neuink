@@ -1,5 +1,7 @@
+import { useContext } from 'react';
+import { RecoveryEditorContext } from '@/shared/lib/recoveryEditorContext';
 import { open } from '@tauri-apps/plugin-dialog';
-import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   Archive,
   ChevronDown,
@@ -251,9 +253,12 @@ export function CreateEntryPanel({
     setCreationMode('pdf');
     setCreateState('idle');
   };
+  const recoveryDialog = useContext(RecoveryEditorContext);
+  const explicitSave = useRef<() => Promise<boolean>>(async () => false);
   const resetRef = useRef(resetForm); resetRef.current = resetForm;
   useEffect(() => {
     const off = registerSegmentEditorCloseHandler('create-entry', 'create-entry-form', { ...recovery.handlers,
+      saveRecovery: () => explicitSave.current(),
       isDirty: () => closeState.current.unsaved, isBusy: () => closeState.current.createState === 'creating',
       // Creating/importing can have external effects; it remains an explicit form action.
       save: async () => !closeState.current.unsaved, discard: () => resetRef.current() });
@@ -261,10 +266,10 @@ export function CreateEntryPanel({
   }, []);
   useEffect(() => setSegmentEditorDirty('create-entry', 'create-entry-form', unsaved || createState === 'creating'), [unsaved, createState]);
 
-  const submitEntry = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submitEntry = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
     if (createState === 'creating' || recovery.blocked) {
-      return;
+      return false;
     }
     if (titleRequired) {
       setCreateState('failed');
@@ -274,7 +279,7 @@ export function CreateEntryPanel({
         tone: 'danger',
         durationMs: Infinity
       });
-      return;
+      return false;
     }
     let pendingToastId: string | null = null;
     try {
@@ -322,7 +327,8 @@ export function CreateEntryPanel({
             tone: 'success'
           });
         }
-        onCreateEntryFinished(result);
+        if (!recoveryDialog) onCreateEntryFinished(result);
+        return true;
       } else {
         setCreateState('ready');
       }
@@ -332,7 +338,7 @@ export function CreateEntryPanel({
       }
       if (caught instanceof PdfDuplicateCancelledError) {
         setCreateState('ready');
-        return;
+        return false;
       }
       setCreateState('failed');
       notify({
@@ -342,7 +348,9 @@ export function CreateEntryPanel({
         durationMs: Infinity
       });
     }
+    return false;
   };
+  explicitSave.current = () => submitEntry();
 
   const sourceSummary = activeMineruZipPath
     ? `MinerU · ${mineruZipName}${companionPdfPath ? ` + ${mineruPdfName}` : ''}`
@@ -647,7 +655,7 @@ function CreationStateBadge({
   state: 'idle' | 'ready' | 'creating' | 'failed';
 }) {
   if (state === 'creating') {
-    return <Badge className="bg-blue-100 text-blue-700 ring-1 ring-blue-200">创建中</Badge>;
+    return <Badge variant="info">创建中</Badge>;
   }
   if (state === 'failed') {
     return <Badge variant="destructive">失败</Badge>;

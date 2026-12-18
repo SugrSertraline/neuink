@@ -1,5 +1,11 @@
 import { jsonSchema, tool } from 'ai';
-import type { ConversationMessage, ConversationSourceLink, AssistantToolTraceEvent, ScopeSnapshot } from '@/shared/ipc/assistantApi';
+import type {
+  AssistantContextSnapshot,
+  AssistantToolTraceEvent,
+  ConversationMessage,
+  ConversationSourceLink,
+  ScopeSnapshot
+} from '@/shared/ipc/assistantApi';
 import type { AssistantContext } from '@/shared/types/assistant';
 import { selectionContextRef, scopeContextRef, scopeMetadata } from '../context/observation';
 import { AgentToolNotExecutedError } from '../agent-core';
@@ -7,6 +13,7 @@ import { AgentToolNotExecutedError } from '../agent-core';
 /** Reads only context the user already supplied to this conversation; never opens an arbitrary file. */
 export function createContextReferenceTool(options: {
   assistantContext?: AssistantContext | null;
+  contextSnapshot?: AssistantContextSnapshot | null;
   history: readonly ConversationMessage[];
   scopes?: ScopeSnapshot[];
   signal?: AbortSignal;
@@ -14,6 +21,12 @@ export function createContextReferenceTool(options: {
   emit: (event: AssistantToolTraceEvent) => void;
   observe: (output: unknown) => void;
 }) {
+  const snapshotPinnedByKey = new Map(
+    (options.contextSnapshot?.pinned_segments ?? []).map((item) => [
+      `${item.entry_id}:${item.segment_uid}`,
+      item
+    ])
+  );
   return tool({
     description: 'Read a frozen selection or a large scope catalog by its context_ref/scope_ref, or a prior host artifact using latest_diagram or latest_arxiv_search. Historical content is a snapshot, not current authorization or a fresh note read. Paginate using exact next_read. For live papers and notes use the document/note reading tools.',
     inputSchema: jsonSchema<{ context_ref: string; offset?: number; limit?: number }>({ type: 'object', additionalProperties: false,
@@ -26,6 +39,7 @@ export function createContextReferenceTool(options: {
       let text: string | undefined, kind = 'selection';
       let source: ConversationSourceLink | undefined;
       let artifactSources: ConversationSourceLink[] = [];
+      let imageId: string | undefined;
       const items = [...options.assistantContext?.items ?? [], ...options.history.flatMap(message =>
         (message.parts ?? []).flatMap(part => part.type === 'context-snapshot' ? part.items : []))];
       if (input.context_ref.startsWith('selection:')) {
@@ -34,6 +48,10 @@ export function createContextReferenceTool(options: {
           text = item.text;
           source = { entry_id: item.entryId, entry_title: item.entryTitle, segment_uid: item.segmentUid,
             page_idx: item.pageIdx, quote: item.text.slice(0, 4000) };
+          const snapshotMeta = snapshotPinnedByKey.get(`${item.entryId}:${item.segmentUid}`);
+          if (snapshotMeta?.has_image && snapshotMeta.image_id) {
+            imageId = snapshotMeta.image_id;
+          }
           break;
         }
       } else if (input.context_ref.startsWith('scope:')) {
@@ -72,6 +90,7 @@ export function createContextReferenceTool(options: {
       });
       const output = { kind, context_ref: input.context_ref, snapshot_only: true,
         ...(marker ? { marker: `[S${marker}]` } : {}), text: chunk,
+        ...(imageId ? { image_id: imageId, visual_hint: 'This pinned paper segment has a readable image. Call read_image with this image_id to inspect the visual pixels.' } : {}),
         ...(evidence.length ? { evidence, evidence_truncated: artifactSources.length > evidence.length } : {}),
         total_chars: characters.length, more: next < characters.length,
         next_read: next < characters.length ? { context_ref: input.context_ref, offset: next, limit } : null };

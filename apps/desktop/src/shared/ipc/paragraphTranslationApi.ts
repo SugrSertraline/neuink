@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type ParagraphView = 'paragraph' | 'sentences';
 export type TranslationTiming = { queued_ms: number; rate_limit_ms: number; generation_ms: number; total_ms: number };

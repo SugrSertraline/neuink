@@ -1,3 +1,5 @@
+import { taskId } from '@/shared/lib/modelRouting';
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { useAppearance } from '@/shared/components/AppearanceProvider';
 import { warmAssistantRouter } from '@/shared/ipc/assistantRoutingApi';
 import { createApplicationActions } from '../runtime/applicationActions';
@@ -22,7 +24,6 @@ import {
 } from 'lucide-react';
 import { ASSISTANT_ACTION_INCOMPLETE, ASSISTANT_TOOL_PENDING, formatAssistantError, readAssistantDebug, useAssistantDebug } from '@/shared/lib/assistantDebug';
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -57,7 +58,6 @@ import {
   listConversations,
   loadConversation,
   renameConversation,
-  setTaskLlmProfile,
   subscribeLlmSettings,
   updateConversationMessage,
   type AssistantToolTraceEvent,
@@ -107,12 +107,16 @@ import {
   AssistantComposerEditor,
   type AssistantComposerDraft
 } from './AssistantComposerEditor';
+import {
+  AssistantImagePreviewDialog,
+  type AssistantImagePreviewState
+} from './AssistantImagePreviewDialog';
+import { useAssistantComposerImages } from './useAssistantComposerImages';
 import { visibleConversationHistory } from './conversationHistory';
 import { useAssistantAutoScroll } from './useAssistantAutoScroll';
 import { buildAssistantScope } from './assistantScope';
 import {
   externalAssistantContextItems,
-  hasPersistableAssistantContext,
   orderedAssistantContextItems
 } from './assistantComposerBlocks';
 import {
@@ -218,9 +222,12 @@ export function AssistantPanel({
   const researchChat = useResearchChat(root, research);
   useEffect(() => { if (researchOpenRequest) { setResearchMode(true); if (research.status?.active?.id && !research.status.active.installation) research.select(research.status.active.id); } }, [researchOpenRequest]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const composerImages = useAssistantComposerImages(notify);
+  const [composerImagePreview, setComposerImagePreview] = useState<AssistantImagePreviewState>(null);
   const localAgentEnabled = useLocalAgentEnabled();
   const [selectedEngine, setSelectedEngine] = useState<AssistantEngine>(readLastAssistantEngine);
-  const engineSelectionRevision = useRef(0);
+  const defaultChatId = useRef<string | null>(null);
+  const conversationModel = useRef<string | null>(null);
   const {results:localDetections} = useLocalAgentDetections(localAgentEnabled,true);
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -269,6 +276,18 @@ export function AssistantPanel({
   const previousRootRef = useRef(root);
   const currentRootRef = useRef(root);
   currentRootRef.current = root;
+  const assistantContextItemsRef = useRef(assistantContext.items);
+  assistantContextItemsRef.current = assistantContext.items;
+  const clearSubmittedComposer = (submittedSnapshot: AssistantComposerSnapshot) => {
+    const submittedInlineIds = new Set(submittedSnapshot.mentions.map((mention) => mention.id));
+    const preservedExternalItems = assistantContextItemsRef.current
+      .filter((item) => item.kind !== 'segment' && !submittedInlineIds.has(item.id))
+      .map(contextItemToInput);
+    setComposerSnapshot({ mentions: [], text: '' });
+    onComposerDraftChange(null);
+    onReplaceAssistantContext(preservedExternalItems);
+    setComposerResetKey((key) => key + 1);
+  };
   const [readingChoice, setReadingChoice] = useState<{ root: string | null; value: AssistantReadingChoice }>({ root, value: null });
   const chosenReadingObject = readingChoice.root === root ? readingChoice.value : null;
   const readingContext = resolveAssistantReadingContext({ choice: chosenReadingObject, entries, tags, items: assistantContext.items,
@@ -393,9 +412,8 @@ export function AssistantPanel({
         return;
       }
       setProfiles(settingsState.profiles);
-      setSelectedProfileId(
-        settingsState.assistant_profile_id
-      );
+      defaultChatId.current = taskId(settingsState, 'chat');
+      setSelectedProfileId(conversationModel.current ?? defaultChatId.current);
     };
     const unsubscribe = subscribeLlmSettings((settingsState) => {
       publishedVersion += 1;
@@ -417,8 +435,9 @@ export function AssistantPanel({
   useEffect(() => {
     let mounted = true;
     if (previousRootRef.current !== root) {
-      engineSelectionRevision.current += 1;
       previousRootRef.current = root;
+      conversationModel.current = null;
+      setSelectedProfileId(defaultChatId.current);
       setConversation(null);
       setSelectedEngine(readLastAssistantEngine());
       setBusy(false);
@@ -428,6 +447,7 @@ export function AssistantPanel({
       setStreamingMessageId(null);
       setToolEventsByMessageId({});
       setNoteProposalsByMessageId({});
+      composerImages.clearImages();
     }
     const syncBackgroundRun = (finished?: AssistantBackgroundRunSnapshot) => {
       if (finished && finished.root === root) {
@@ -509,14 +529,16 @@ export function AssistantPanel({
         const selections = researchSelections(orderedAssistantContextItems(assistantContext.items, composerSnapshot), composerSnapshot, entries);
         if (await researchChat.send(question, selectedProfile.id, selections)) {
           if (researchSubmissionView.current.root === root && researchSubmissionView.current.researchMode && researchSubmissionView.current.composerSnapshot === submitted) {
-            setComposerSnapshot({ mentions: [], text: '' }); setComposerResetKey(key => key + 1); forceNextScroll();
+            clearSubmittedComposer(submitted);
+            forceNextScroll();
           }
         }
       } catch (caught) { researchChat.setError(String(caught)); }
       return;
     }
     const trimmed = resumeExecutionId ? '继续未完成任务' : (queued?.question ?? question).trim();
-    if (!root || !selectedProfile || !trimmed) {
+    const hasPendingImages = Boolean(queued ? queued.pendingImages?.length : composerImages.images.length);
+    if (!root || !selectedProfile || (!trimmed && !hasPendingImages)) {
       return;
     }
     if (!queued && !resumeExecutionId && readingContext.unavailable) return;
@@ -529,6 +551,7 @@ export function AssistantPanel({
         text: composerSnapshot.text
       };
       const contextItems = orderedAssistantContextItems(assistantContext.items, snapshot);
+      const queuedImages = composerImages.takeImagesForSubmit();
       const draft: QueuedAssistantDraft = {
         activeEntry: readingContext.entry ? { id: readingContext.entry.id, title: readingContext.entry.title } : null,
         activeNote: readingContext.note ? { ...readingContext.note } : null,
@@ -540,6 +563,7 @@ export function AssistantPanel({
           items: contextItems,
           question: trimmed
         }),
+        pendingImages: queuedImages,
         question: trimmed,
         scope: structuredClone(scope),
         snapshot
@@ -548,10 +572,14 @@ export function AssistantPanel({
       const queuedGeneration = viewRef.current.generation;
       if (!queueAssistantBackgroundRun(controller, draft, (latest, frozenDraft) =>
         send(frozenDraft, undefined, latest, queuedGeneration))) return;
-      setComposerSnapshot({ mentions: [], text: '' });
-      setComposerResetKey((key) => key + 1);
+      clearSubmittedComposer(snapshot);
       return;
     }
+    const submittedImages = queued
+      ? (queued.pendingImages ?? [])
+      : resumeExecutionId
+        ? []
+        : composerImages.takeImagesForSubmit();
     const submittedComposerSnapshot: AssistantComposerSnapshot = queued
       ? {
           mentions: queued.snapshot.mentions.map((mention) => ({ ...mention })),
@@ -596,6 +624,8 @@ export function AssistantPanel({
       noteProposalsByMessageId,
       onAddAssistantContext: guard(onAddAssistantContext),
       onCreateAssistantEntry,
+      onResetComposer: guard(() => clearSubmittedComposer(submittedComposerSnapshot)),
+      pendingImages: submittedImages,
       profiles,
       resetComposer: !queued && !resumeExecutionId,
       root,
@@ -656,7 +686,6 @@ export function AssistantPanel({
   };
 
   const selectProfile = async (profileId: string) => {
-    const selectionRevision = ++engineSelectionRevision.current;
     const nextProvider = selectionLocalProvider(profileId);
     const nextEngine = nextProvider ?? 'model';
     if (conversation?.messages.length && nextProvider !== localConversation) {
@@ -668,16 +697,9 @@ export function AssistantPanel({
       if (!saveLastAssistantEngine(nextEngine)) setError('本次选择已生效，但未能保存；下次打开时可能无法恢复。');
     };
     if (nextProvider) { remember(); return; }
+    conversationModel.current = profileId;
     setSelectedProfileId(profileId);
-    try {
-      const settingsState = await setTaskLlmProfile('assistant', profileId);
-      if (selectionRevision !== engineSelectionRevision.current) return;
-      setProfiles(settingsState.profiles);
-      setSelectedProfileId(settingsState.assistant_profile_id ?? profileId);
-      remember();
-    } catch (caught) {
-      if (selectionRevision === engineSelectionRevision.current) setError(caught instanceof Error ? caught.message : String(caught));
-    }
+    remember();
   };
 
   const openConversation = async (conversationId: string) => {
@@ -687,6 +709,8 @@ export function AssistantPanel({
     const generation = ++viewRef.current.generation;
     viewRef.current.conversationId = conversationId;
     runAbortControllerRef.current = null;
+    conversationModel.current = null;
+    setSelectedProfileId(defaultChatId.current);
     setConversation(null);
     setBusy(true);
     setError(null);
@@ -765,6 +789,8 @@ export function AssistantPanel({
         linkedRuns.map((run) => deleteAgentRun(root, run.runId).catch(() => undefined))
       );
       if (conversation?.id === item.id) {
+        conversationModel.current = null;
+        setSelectedProfileId(defaultChatId.current);
         setConversation(null);
         setOptimisticMessages([]);
         setStreamingMessageId(null);
@@ -926,7 +952,14 @@ export function AssistantPanel({
     runAbortControllerRef.current = null;
     setBusy(false);
     setError(null);
-    if (!preserveContext) setComposerResetKey(key => key + 1);
+    if (!preserveContext) {
+      setComposerSnapshot({ mentions: [], text: '' });
+      onComposerDraftChange(null);
+      setComposerResetKey(key => key + 1);
+      composerImages.clearImages();
+    }
+    conversationModel.current = null;
+    setSelectedProfileId(defaultChatId.current);
     setConversation(null);
     setOptimisticMessages([]);
     setStreamingMessageId(null);
@@ -1182,7 +1215,7 @@ export function AssistantPanel({
 
           {!selectedProfile ? (
             <div className="mt-2 rounded-md border bg-muted/30 p-2 text-xs leading-5 text-muted-foreground">
-              {usingLocalAgent ? !localAgentEnabled ? '本地 Agent 已关闭，请在设置 → 检索与工具中启用。'
+              {usingLocalAgent ? !localAgentEnabled ? '本地 Agent 已关闭，请在设置 → Agent 与权限中启用。'
                 : localDetection?.message ?? `正在检测 ${localProvider ? localAgentName(localProvider) : '本地 Agent'}…` : '请先在设置中配置模型或启用本地 Agent。'}
             </div>
           ) : null}
@@ -1360,7 +1393,7 @@ export function AssistantPanel({
                 停止
               </Button>
               <Button
-                disabled={!selectedProfile || !question.trim() || readingContext.unavailable || !conversation || Boolean(runAbortControllerRef.current?.signal.aborted)}
+                disabled={!selectedProfile || (!question.trim() && composerImages.images.length === 0) || readingContext.unavailable || !conversation || Boolean(runAbortControllerRef.current?.signal.aborted)}
                 size="sm"
                 type="button"
                 onClick={() => void send()}
@@ -1370,7 +1403,7 @@ export function AssistantPanel({
               </Button>
             </> : <Button
               data-guide="assistant-send"
-              disabled={!selectedProfile || !question.trim() || readingContext.unavailable || Boolean(messageQueue?.items.length) || compacting}
+              disabled={!selectedProfile || (!question.trim() && composerImages.images.length === 0) || readingContext.unavailable || Boolean(messageQueue?.items.length) || compacting}
               size="sm"
               type="button"
               onClick={() => void send()}
@@ -1383,9 +1416,16 @@ export function AssistantPanel({
             contextItems={assistantContext.items}
             disabled={composerDisabled}
             draftQuestion={composerPrefill ?? draftQuestion}
+            appendReadingQuestion={!composerPrefill && Boolean(draftQuestion)}
             entries={selectableContextEntries}
             tags={tags}
             resetKey={composerResetKey}
+            pendingImages={composerImages.images}
+            showImageButton={!researchMode && !usingLocalAgent}
+            onPickImages={() => void composerImages.pickImages()}
+            onAddImageFiles={composerImages.addFiles}
+            onRemoveImage={composerImages.removeImage}
+            onPreviewImage={setComposerImagePreview}
             onChange={(snapshot, contextItems, document) => {
               const previousInlineIds = new Set(
                 composerSnapshot.mentions.map((mention) => mention.id)
@@ -1413,34 +1453,10 @@ export function AssistantPanel({
         </div>
       </div>
 
-      <Dialog
-        open={Boolean(conversationPendingDelete)}
-        onOpenChange={(open) => {
-          if (!open && !busy) setConversationPendingDelete(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>永久删除对话</DialogTitle>
-            <DialogDescription>
-              将删除“{conversationPendingDelete?.title}”及其关联的执行记录。对话记录暂不支持回收站恢复。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button disabled={busy} type="button" variant="outline" onClick={() => setConversationPendingDelete(null)}>
-              取消
-            </Button>
-            <Button
-              disabled={busy || !conversationPendingDelete}
-              type="button"
-              variant="destructive"
-              onClick={() => conversationPendingDelete && void deleteConversationHistory(conversationPendingDelete)}
-            >
-              永久删除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={Boolean(conversationPendingDelete)} title="永久删除对话"
+        description={<>将删除“{conversationPendingDelete?.title}”及其关联的执行记录。对话记录暂不支持回收站恢复。</>}
+        confirmLabel="永久删除" busy={busy} onCancel={() => setConversationPendingDelete(null)}
+        onConfirm={() => conversationPendingDelete && deleteConversationHistory(conversationPendingDelete)} />
 
       <Dialog
         open={Boolean(conversationPendingRename)}
@@ -1479,6 +1495,10 @@ export function AssistantPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AssistantImagePreviewDialog
+        image={composerImagePreview}
+        onClose={() => setComposerImagePreview(null)}
+      />
     </aside>
   );
 }

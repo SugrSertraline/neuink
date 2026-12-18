@@ -41,8 +41,6 @@ export function IdeationBoardList() {
     <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="构思列表">
       {!context.collection ? <p className="p-2 text-xs" role={context.error ? 'alert' : 'status'}>{context.error ?? '正在读取构思…'}{context.error && <Button size="sm" onClick={context.retryLoad}>重新读取</Button>}</p> : !boards.length ? <p className="p-2 text-xs text-muted-foreground">{query ? '没有匹配的构思，试试其他关键词。' : deleted ? '没有已删除的构思。' : '创建第一条构思，再从论文中挑选卡片。'}</p> : boards.map(board => {
         const nodes = context.collection!.placements.filter(p => p.board_id === board.id);
-        const ids = new Set(nodes.map(p => p.id));
-        const relations = context.collection!.links?.filter(link => ids.has(link.from)).length ?? 0;
         return <div key={board.id} className={`mb-1 flex items-start gap-1 rounded-md border p-2 ${context.activeBoard?.id === board.id && !deleted ? 'border-primary/30 bg-primary/10' : 'border-transparent hover:bg-muted/60'}`}>
           <button disabled={deleted} onClick={() => context.selectBoard(board.id)} aria-current={context.activeBoard?.id === board.id ? 'page' : undefined} className="min-w-0 flex-1 space-y-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
             <span className="line-clamp-2 text-sm font-medium">{board.title}</span>{board.description && <span className="line-clamp-2 text-xs text-muted-foreground">{board.description}</span>}

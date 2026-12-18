@@ -27,10 +27,12 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { noteBlockGroups } from './noteBlockTools';
 
 type MarkdownInlineToolbarProps = {
   disabled: boolean;
   editor: Editor | null;
+  showNoteBlocks?: boolean;
 };
 
 type InlineTool = {
@@ -43,7 +45,7 @@ type InlineTool = {
 const TEXT_COLORS = ['#172033', '#0f62fe', '#1192e8', '#24a148', '#da1e28'];
 const BACKGROUND_COLORS = ['#fef08a', '#bbf7d0', '#bfdbfe', '#fecdd3', '#e9d5ff'];
 
-export function MarkdownFormattingToolbar({ disabled, editor }: MarkdownInlineToolbarProps) {
+export function MarkdownFormattingToolbar({ disabled, editor, showNoteBlocks }: MarkdownInlineToolbarProps) {
   useEditorSelectionVersion(editor);
 
   const tools: InlineTool[] = [
@@ -172,6 +174,28 @@ export function MarkdownFormattingToolbar({ disabled, editor }: MarkdownInlineTo
         <Eraser size={14} aria-hidden="true" />
       </Button>
       <CompactFormattingMenu disabled={disabled} editor={editor} tools={tools.slice(2)} />
+      {showNoteBlocks && Object.entries(noteBlockGroups).map(([group, items]) => (
+        <div key={group} data-note-block-group={group} className="ml-1 flex shrink-0 items-center gap-0.5 border-l pl-1">
+          {items.map(tool => (
+            <Button
+              key={tool.label}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="aria-pressed:bg-accent aria-pressed:text-primary"
+              data-note-quick={tool.label}
+              aria-label={tool.label}
+              aria-pressed={editor ? tool.active(editor) : false}
+              title={tool.label}
+              disabled={disabled || !editor}
+              onMouseDown={keepEditorSelection}
+              onClick={() => { if (editor) tool.apply(editor.chain().focus()).run(); }}
+            >
+              <tool.icon aria-hidden="true" />
+            </Button>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

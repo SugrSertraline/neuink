@@ -1,5 +1,9 @@
 mod account_parse_transaction;
 pub mod agent_execution;
+pub mod agent_image_processing;
+pub mod agent_image_store;
+#[cfg(test)]
+mod agent_image_store_tests;
 pub mod annotation_index;
 pub mod atomic_write;
 pub mod entry_assets;
@@ -27,7 +31,6 @@ pub mod note_catalog;
 #[cfg(test)]
 mod note_catalog_tests;
 pub mod note_image;
-pub mod onboarding;
 pub mod paragraph_translation;
 pub mod pdf_duplicate;
 pub mod pdf_parse_queue;

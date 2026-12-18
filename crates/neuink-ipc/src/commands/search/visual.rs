@@ -113,6 +113,11 @@ impl VisualChannel {
             VisualChannelStatus::Unavailable(reason) => reason,
         }
     }
+
+    /// Model identity of the open visual index. `None` when the channel is not ready.
+    pub fn model_identity(&self) -> Option<&str> {
+        self.identity.as_deref()
+    }
 }
 
 impl VisualRecall for VisualChannel {
@@ -546,6 +551,9 @@ pub fn prepare_visual_index(
     let dimensions = provider
         .dimensions()
         .ok_or_else(|| "视觉编码模型未声明输出维度。".to_string())?;
+    if let Err(error) = super::hd_softor_store::note_visual_identity(&request.root, &identity) {
+        eprintln!("hd-softor tracker did not record visual identity: {error}");
+    }
     // Page sources need a rasterizer, not a particular transport: both the local service
     // and a remote API receive images from this process.
     let include_pages = super::page_render::available();

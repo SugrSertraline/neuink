@@ -17,10 +17,15 @@ type ToolEvidence = {
   page: number;
   score?: number;
   segment_uid: string;
+  segment_type?: string;
+  has_image?: boolean;
+  image_id?: string;
   surrounding_context?: string;
   snippet?: string;
   text?: string;
 };
+
+const VISUAL_SEARCH_SEGMENT_TYPES = new Set(['figure', 'table', 'math']);
 
 export async function readCurrentNoteOutput({
   contextSnapshot,
@@ -133,6 +138,11 @@ export function formatSearchSegmentsOutput(
         segment_uid: hit.target.segment_uid
       };
       const marker = addSource(source);
+      const visualSegmentType =
+        typeof hit.source.segment_type === 'string' &&
+        VISUAL_SEARCH_SEGMENT_TYPES.has(hit.source.segment_type.toLowerCase())
+          ? hit.source.segment_type.toLowerCase()
+          : undefined;
       return {
         entry_id: source.entry_id,
         entry_title: source.entry_title,
@@ -140,6 +150,7 @@ export function formatSearchSegmentsOutput(
         page: source.page_idx + 1,
         score: hit.score,
         segment_uid: source.segment_uid,
+        ...(visualSegmentType ? { segment_type: visualSegmentType } : {}),
         snippet: hit.snippet,
         ...(hit.surrounding_context ? { surrounding_context: hit.surrounding_context } : {})
       } satisfies ToolEvidence;
@@ -183,11 +194,19 @@ export function formatReadSegmentOutput(
   contextBudget: number
 ) {
   const text = trimToBudget(result.text, Math.min(8_000, contextBudget));
+  const fallbackQuote =
+    result.segment_type === 'figure'
+      ? `图 · 第 ${result.page_idx + 1} 页`
+      : result.segment_type === 'table'
+        ? `表 · 第 ${result.page_idx + 1} 页`
+        : result.segment_type === 'math'
+          ? `公式 · 第 ${result.page_idx + 1} 页`
+          : '';
   const source: ConversationSourceLink = {
     entry_id: result.entry_id,
     entry_title: result.entry_title,
     page_idx: result.page_idx,
-    quote: compactQuote(text),
+    quote: compactQuote(text) || fallbackQuote,
     segment_uid: result.segment_uid
   };
   const marker = addSource(source);
@@ -197,6 +216,10 @@ export function formatReadSegmentOutput(
     marker: `[S${marker}]`,
     page: source.page_idx + 1,
     segment_uid: source.segment_uid,
+    ...(result.segment_type ? { segment_type: result.segment_type } : {}),
+    ...(result.has_image && result.image_id
+      ? { has_image: true, image_id: result.image_id }
+      : {}),
     text
   };
 

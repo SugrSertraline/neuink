@@ -1,34 +1,21 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Layers, FilePlus2, FileText, FileType, LayoutDashboard, Link2, Loader2, PanelRightOpen, Plus, ScrollText, StickyNote, Trash2 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/shared/hooks/useToast';
 import type { TagMeta } from '@/shared/types/domain';
 
-import { StatusBadge } from '../../reader/components/EntryDisplay';
-import {
-  CompactEntryDescription,
-  CompactEntryFields,
-  CompactEntryTags
-} from './EntryMetadataPreviews';
 import type { LibraryEntry } from './LibrarySidebar';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
 import { SidebarContentRow as ContentRow } from './SidebarContentRow';
+import { EntrySidebarSummary } from './EntryMetadataPreviews';
 import { EntryTagNotesSidebar, type EntryTagNotesContext } from '@/modules/notes/components/EntryTagNotesSidebar';
 import { ZoteroOrganizationInfo } from './ZoteroOrganizationInfo';
 import { SourceLocalCopyControl } from '@/modules/import/SourceLocalCopyProvider';
@@ -98,7 +85,6 @@ export function EntryContentSidebar({
     originalFileName: string;
   } | null>(null);
   const notes = entry.contents.filter((content) => content.kind === 'note');
-  const fields = Object.entries(entry.fields).filter(([key]) => key !== 'description');
 
   useEffect(() => {
     if (!noteContextMenu && !pdfContextMenu) {
@@ -226,42 +212,10 @@ export function EntryContentSidebar({
     <>
       <ScrollArea className="side-body [&_[data-slot=scroll-area-viewport]>div]:!block">
         <div data-guide="entry-sidebar" className="min-w-0 space-y-3 p-2">
-          <section className="min-w-0 space-y-3 rounded-md border bg-muted/25 p-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1 overflow-hidden">
-                <div className="break-all text-sm font-semibold">{entry.title}</div>
-                <div className="mt-1">
-                  <StatusBadge status={entry.status} />
-                </div>
-              </div>
-
-            </div>
-
-            <InfoBlock label="描述">
-              {entry.fields.description ? (
-                <CompactEntryDescription description={entry.fields.description} />
-              ) : (
-                <span className="text-muted-foreground">暂无描述</span>
-              )}
-            </InfoBlock>
-            <SourceLocalCopyControl entry={entry} />
-
-            <InfoBlock label="标签">
-              {entry.tags.length > 0 ? (
-                <CompactEntryTags tags={entry.tags} />
-              ) : (
-                <span className="text-muted-foreground">暂无标签</span>
-              )}
-            </InfoBlock>
-
-            <InfoBlock label="属性">
-              {fields.length > 0 ? (
-                <CompactEntryFields fields={fields} />
-              ) : (
-                <span className="text-muted-foreground">暂无属性</span>
-              )}
-            </InfoBlock>
-            {entry.sourceInfo?.zotero_organization?.length && onApplyEntryTagPaths ? <ZoteroOrganizationInfo compact onOpenDetails={() => onSelectContent('overview')} key={entry.id} organization={entry.sourceInfo.zotero_organization}
+          <section className="min-w-0 space-y-2 border-b px-1.5 pb-3 pt-1">
+            <EntrySidebarSummary entry={entry} />
+            {activeContentId !== 'overview' && <SourceLocalCopyControl entry={entry} />}
+            {activeContentId !== 'overview' && entry.sourceInfo?.zotero_organization?.length && onApplyEntryTagPaths ? <ZoteroOrganizationInfo compact onOpenDetails={() => onSelectContent('overview')} key={entry.id} organization={entry.sourceInfo.zotero_organization}
               tags={tags} tagPaths={entry.tags} onAddTagPath={path => onApplyEntryTagPaths(entry.id, [path])} /> : null}
           </section>
 
@@ -272,7 +226,7 @@ export function EntryContentSidebar({
               active={activeContentId === 'overview'}
               icon={<LayoutDashboard size={14} />}
               label="条目概览"
-              meta="管理"
+              meta="标签与属性"
               action={<OpenInRightButton onClick={() => onOpenContentInRight('overview')} />}
               onClick={() => onSelectContent('overview')}
             />
@@ -480,36 +434,10 @@ export function EntryContentSidebar({
         </ViewportContextMenu>
       ) : null}
 
-      <Dialog
-        open={Boolean(notePendingDelete)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setNotePendingDelete(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除笔记</DialogTitle>
-            <DialogDescription>
-              删除后会将这篇笔记、来源链接和资源移入当前条目的回收站。
-            </DialogDescription>
-          </DialogHeader>
-          {notePendingDelete ? (
-            <div className="rounded-md border bg-muted/35 px-3 py-2 text-sm font-medium">
-              {notePendingDelete.title}
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setNotePendingDelete(null)}>
-              取消
-            </Button>
-            <Button type="button" variant="destructive" onClick={() => void deletePendingNote()}>
-              移到回收站
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={Boolean(notePendingDelete)} title="删除笔记"
+        description="删除后会将这篇笔记、来源链接和资源移入当前条目的回收站。"
+        subject={notePendingDelete?.title} confirmLabel="移到回收站"
+        onCancel={() => setNotePendingDelete(null)} onConfirm={deletePendingNote} />
     </>
   );
 }
@@ -540,21 +468,6 @@ function InlineRenameField({ label, value, busy, error, onChange, onCancel, onSa
       <Button size="xs" type="button" disabled={busy} onClick={onSave}>{busy ? '保存中…' : '保存'}</Button>
     </div>
   </div>;
-}
-
-function InfoBlock({
-  children,
-  label
-}: {
-  children: ReactNode;
-  label: string;
-}) {
-  return (
-    <div className="grid gap-1.5 text-xs">
-      <div className="font-semibold text-muted-foreground">{label}</div>
-      <div className="min-w-0 leading-5">{children}</div>
-    </div>
-  );
 }
 
 function OpenInRightButton({ onClick }: { onClick: () => void }) {

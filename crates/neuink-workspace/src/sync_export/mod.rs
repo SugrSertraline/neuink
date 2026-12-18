@@ -1,6 +1,8 @@
 //! Versioned export without changing user documents, bindings or journals.
 //! The opt-in incremental path may update disposable local fingerprint hints.
 mod entities;
+pub(crate) mod collections;
+pub use collections::export_collections;
 pub(crate) mod files;
 mod fingerprints;
 pub use fingerprints::{invalidate_incremental_cache, invalidate_incremental_paths};
@@ -211,6 +213,7 @@ fn export_entry_location_with_mode(
     entry.validate().map_err(|_| invalid("条目元数据无效"))?;
     let parsed = export.parse(entry_id)?;
     let mut resources = Vec::new();
+    let original_pdf_hash = entry.pdf.as_ref().map(|pdf| pdf.content_hash.clone());
     if let Some(pdf) = &mut entry.pdf {
         let resource = export
             .files
@@ -261,6 +264,18 @@ fn export_entry_location_with_mode(
     export.translation(entry_id)?;
     export.sentence_translations(entry_id)?;
     export.paragraph_translations(entry_id)?;
+    if let Some(bytes) = export.files.read_optional(&format!("entries/{entry_id}/paper.reading.json"))? {
+        let mut state: neuink_domain::ReadingState = decode(&bytes)?;
+        if state.document_hash != original_pdf_hash {
+            state.current_page_idx = None;
+            state.page_count = 0;
+            state.visited_pages.clear();
+        }
+        state.document_hash = entry.pdf.as_ref().map(|pdf| pdf.content_hash.clone());
+        neuink_domain::reading_merge::validate_reading_state(&state).map_err(|e| invalid(&e))?;
+        export.document(entity("reading", entry_id), ObjectKind::ReadingState,
+            json!({"entry_id":entry_id,"state":state}), Vec::new(), vec![entity("entry", entry_id)])?;
+    }
     export.document(
         entity("entry", entry_id),
         ObjectKind::Entry,

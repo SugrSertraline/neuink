@@ -1,3 +1,4 @@
+pub mod agent_images;
 pub mod annotation;
 pub mod assistant;
 pub mod assistant_proposal;
@@ -22,7 +23,6 @@ mod llm_http;
 pub mod local_agent;
 pub mod mineru;
 pub mod note_catalog;
-pub mod onboarding;
 pub mod pdf_parse_queue;
 #[cfg(test)]
 mod pdf_parse_queue_tests;
@@ -33,6 +33,7 @@ pub mod research;
 pub mod sciverse;
 pub mod search;
 pub mod selection_translation;
+pub mod service_key;
 pub mod settings;
 pub mod tag;
 pub mod tag_note;

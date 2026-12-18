@@ -1,3 +1,4 @@
+import { csvCellCount, firstHtmlTable, isMarkdownTableSeparator, markdownTableCells, parseCsvRow } from '@/shared/lib/tableCells';
 import type { Editor } from '@tiptap/core';
 
 export type StructuredPasteKind = 'block-math' | 'image' | 'inline-math' | 'mermaid' | 'table';
@@ -132,12 +133,7 @@ function markdownImage(text: string) {
 }
 
 function tableFromHtml(html: string | null): TableData | null {
-  if (!html || typeof document === 'undefined') {
-    return null;
-  }
-  const template = document.createElement('template');
-  template.innerHTML = html;
-  const table = template.content.querySelector('table');
+  const table = firstHtmlTable(html);
   if (!table) {
     return null;
   }
@@ -165,50 +161,6 @@ function normalizeTable(rows: string[][], withHeaderRow: boolean): TableData | n
 
 function normalizeRow(row: string[], columnCount: number) {
   return Array.from({ length: columnCount }, (_, index) => row[index] ?? '');
-}
-
-function isMarkdownTableSeparator(line: string) {
-  const cells = markdownTableCells(line);
-  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
-}
-
-function markdownTableCells(line: string) {
-  return line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.replace(/\\\|/g, '|').trim());
-}
-
-function csvCellCount(line: string) {
-  return parseCsvRow(line).length;
-}
-
-function parseCsvRow(line: string) {
-  const cells: string[] = [];
-  let current = '';
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const character = line[index];
-    if (character === '"') {
-      if (quoted && line[index + 1] === '"') {
-        current += '"';
-        index += 1;
-      } else {
-        quoted = !quoted;
-      }
-      continue;
-    }
-    if (character === ',' && !quoted) {
-      cells.push(current.trim());
-      current = '';
-      continue;
-    }
-    current += character;
-  }
-  cells.push(current.trim());
-  return cells;
 }
 
 function tableContent(rows: string[][], withHeaderRow: boolean) {

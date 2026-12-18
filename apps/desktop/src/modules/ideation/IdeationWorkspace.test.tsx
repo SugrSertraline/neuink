@@ -245,7 +245,7 @@ it('preserves unfinished manual input when closing and reopening its dialog', as
   renderWorkspace(); await screen.findByLabelText('构思画布'); openCards();
   fireEvent.click(screen.getByRole('button', { name: '新建卡片' }));
   fireEvent.change(screen.getByLabelText('卡片内容'), { target: { value: '我的理解' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  fireEvent.click(screen.getByRole('button', { name: '关闭对话框' }));
   fireEvent.click(screen.getByRole('button', { name: '新建卡片' }));
   expect((screen.getByLabelText('卡片内容') as HTMLTextAreaElement).value).toBe('我的理解');
 });

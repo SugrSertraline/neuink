@@ -18,17 +18,17 @@ export function PaperAnswerContent({ message, content, sources, discovered, stre
   const records = paperRecords(selections.map(item => item.paper), [...sources, ...discovered], selections);
   const fragments = parsePaperPresentation(content, streaming);
   const used = new Set<string>();
-  const row = (record: PaperRecord, reason?: string) => record.kind === 'research'
+  const row = (record: PaperRecord, reason?: string, close?: () => void) => record.kind === 'research'
     ? <ResearchPaperAction key={record.ref} paper={record.paper} cacheSource={record.cacheSource}>{reason && renderMarkdown(reason)}</ResearchPaperAction>
     : <article key={record.ref} className="min-w-0 border-b py-3 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-40">
-          <button className="text-left font-medium text-primary hover:underline" onClick={() => onOpenSource(record.source)}>{record.source.title}</button>
+          <button className="text-left font-medium text-primary hover:underline" onClick={() => { close?.(); onOpenSource(record.source); }}>{record.source.title}</button>
           <p className="text-xs text-muted-foreground">{[record.source.publication_year, record.source.venue, [...new Map((record.source.authors ?? []).map(author => [author.trim().toLowerCase(), author.trim()])).values()].slice(0, 3).join(', ')].filter(Boolean).join(' · ')}</p>
           {reason && <div className="mt-1">{renderMarkdown(reason)}</div>}
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-start gap-1">
-          <Button variant="ghost" size="sm" onClick={() => onOpenSource(record.source)}>查看</Button>
+          <Button variant="ghost" size="sm" onClick={() => { close?.(); onOpenSource(record.source); }}>查看</Button>
           {onImport && <SciverseImportButton source={record.source} onImport={onImport} />}
         </div>
       </div>
@@ -54,6 +54,6 @@ export function PaperAnswerContent({ message, content, sources, discovered, stre
   return <>
     {answer}
     {!streaming && remaining.length > 0 && <PaperCandidates key={JSON.stringify([message.conversation_id ?? null, message.message_id])}
-      records={remaining} label={used.size ? '其他检索结果' : '检索候选'} renderRecord={row} />}
+      records={remaining} label={used.size ? '其他检索结果' : '检索候选'} renderRecord={(record, close) => row(record, undefined, close)} />}
   </>;
 }

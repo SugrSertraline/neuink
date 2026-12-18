@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { NoteTarget, SourceLink, TagMeta } from '@/shared/types/domain';
 
 export type CatalogNote = { target: NoteTarget; title: string; owner_title: string; updated_at: string;

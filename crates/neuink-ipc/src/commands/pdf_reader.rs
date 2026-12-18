@@ -9,6 +9,8 @@ use tauri::ipc::Response;
 
 #[derive(Debug, Deserialize)]
 pub struct ReadPdfReaderRequest {
+    #[serde(default)]
+    pub records_only: bool,
     pub root: PathBuf,
     pub entry_id: EntryId,
 }
@@ -42,14 +44,17 @@ pub struct SetSegmentNoteBookmarkRequest {
 }
 
 #[tauri::command]
-pub fn set_segment_note_bookmark(
+pub async fn set_segment_note_bookmark(
     request: SetSegmentNoteBookmarkRequest,
 ) -> Result<Vec<SegmentBlockNote>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .set_segment_note_bookmark(&request.entry_id, request.segment_uid, request.bookmarked)
-        .map_err(|error| error.to_string())
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .set_segment_note_bookmark(&request.entry_id, request.segment_uid, request.bookmarked)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +89,18 @@ pub struct SegmentNoteCommandError {
     pub retryable: bool,
 }
 
+impl From<crate::performance::Interrupted> for SegmentNoteCommandError {
+    fn from(_: crate::performance::Interrupted) -> Self {
+        Self {
+            code: "segment_note_save_failed".into(),
+            message: "后台任务被中断，请重试。".into(),
+            actual: None,
+            max: None,
+            retryable: true,
+        }
+    }
+}
+
 impl SegmentNoteCommandError {
     fn from_workspace_error(error: neuink_workspace::WorkspaceError) -> Self {
         match error {
@@ -108,78 +125,110 @@ impl SegmentNoteCommandError {
     }
 }
 
-#[tauri::command]
-pub fn read_pdf_reader(request: ReadPdfReaderRequest) -> Result<PdfReaderResponse, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    let entry = workspace
-        .read_entry(&request.entry_id)
-        .map_err(|error| error.to_string())?;
-    // Parsed-only imports are readable in Reflow even without an original PDF.
-    let pdf_path = workspace.layout().entry_pdf_file(&request.entry_id);
-    if entry.pdf.is_none()
-        && !pdf_path.is_file()
-        && !workspace
-            .layout()
-            .entry_segments_file(&request.entry_id)
-            .is_file()
-    {
-        return Err("该条目没有可读的 PDF 或解析内容".to_string());
-    }
-
-    let mut document = NeuinkDocument::new(
-        workspace
-            .read_segments(&request.entry_id)
-            .map_err(|error| error.to_string())?,
-    );
-    if let Some(middle) = workspace
-        .read_mineru_middle_json(&request.entry_id)
-        .map_err(|error| error.to_string())?
-    {
-        neuink_parser::enrich_document_with_middle(&mut document, &middle);
-    }
-
-    Ok(PdfReaderResponse {
-        pdf_path,
-        segments: document.segments,
-        segment_notes: workspace
-            .read_segment_notes(&request.entry_id)
-            .map_err(|error| error.to_string())?,
-        annotations: workspace
-            .read_annotations(&request.entry_id)
-            .map_err(|error| error.to_string())?,
-    })
+// Opening a workspace can wait for a mutation lock. File I/O and document
+// enrichment must also stay off both the window thread and async worker threads.
+async fn run_reader_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|_| "阅读器后台任务被中断，请重试。".to_owned())?
 }
 
 #[tauri::command]
-pub fn list_reading_states(
+pub async fn read_pdf_reader(request: ReadPdfReaderRequest) -> Result<PdfReaderResponse, String> {
+    run_reader_task(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        let entry = workspace
+            .read_entry(&request.entry_id)
+            .map_err(|error| error.to_string())?;
+        // Parsed-only imports are readable in Reflow even without an original PDF.
+        let pdf_path = workspace.layout().entry_pdf_file(&request.entry_id);
+        if entry.pdf.is_none()
+            && !pdf_path.is_file()
+            && !workspace
+                .layout()
+                .entry_segments_file(&request.entry_id)
+                .is_file()
+        {
+            return Err("该条目没有可读的 PDF 或解析内容".to_string());
+        }
+
+        let mut document = NeuinkDocument::new(
+            workspace
+                .read_segments(&request.entry_id)
+                .map_err(|error| error.to_string())?,
+        );
+        // List item geometry is only needed by the reading surfaces.
+        if !request.records_only
+            && document
+                .segments
+                .iter()
+                .any(|s| s.segment_type == neuink_domain::SegmentType::List)
+        {
+            if let Some(middle) = workspace
+                .read_mineru_middle_json(&request.entry_id)
+                .map_err(|error| error.to_string())?
+            {
+                neuink_parser::enrich_document_with_middle(&mut document, &middle);
+            }
+        }
+
+        Ok(PdfReaderResponse {
+            pdf_path,
+            segments: document.segments,
+            segment_notes: workspace
+                .read_segment_notes(&request.entry_id)
+                .map_err(|error| error.to_string())?,
+            annotations: workspace
+                .read_annotations(&request.entry_id)
+                .map_err(|error| error.to_string())?,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_reading_states(
     request: ListReadingStatesRequest,
 ) -> Result<Vec<EntryReadingState>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .list_reading_states()
-        .map_err(|error| error.to_string())
+    run_reader_task(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .list_reading_states()
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn read_reading_state(request: ReadPdfReaderRequest) -> Result<EntryReadingState, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .read_reading_state(&request.entry_id)
-        .map_err(|error| error.to_string())
+pub async fn read_reading_state(
+    request: ReadPdfReaderRequest,
+) -> Result<EntryReadingState, String> {
+    run_reader_task(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .read_reading_state(&request.entry_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn update_reading_state(
+pub async fn update_reading_state(
     request: UpdateReadingStateRequest,
 ) -> Result<EntryReadingState, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .update_reading_state(&request.entry_id, request.update)
-        .map_err(|error| error.to_string())
+    run_reader_task(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .update_reading_state(&request.entry_id, request.update)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -214,25 +263,31 @@ fn validate_pdf_path(path: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn upsert_segment_note(
+pub async fn upsert_segment_note(
     request: UpsertSegmentNoteRequest,
 ) -> Result<Vec<SegmentBlockNote>, SegmentNoteCommandError> {
-    let workspace = neuink_workspace::Workspace::open(request.root)
-        .map_err(SegmentNoteCommandError::from_workspace_error)?;
-    workspace
-        .upsert_segment_note(&request.entry_id, request.segment_uid, request.text)
-        .map_err(SegmentNoteCommandError::from_workspace_error)
+    crate::performance::write(move || {
+        let workspace = neuink_workspace::Workspace::open(request.root)
+            .map_err(SegmentNoteCommandError::from_workspace_error)?;
+        workspace
+            .upsert_segment_note(&request.entry_id, request.segment_uid, request.text)
+            .map_err(SegmentNoteCommandError::from_workspace_error)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_segment_note(
+pub async fn delete_segment_note(
     request: DeleteSegmentNoteRequest,
 ) -> Result<Vec<SegmentBlockNote>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .delete_segment_note(&request.entry_id, request.segment_uid)
-        .map_err(|error| error.to_string())
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .delete_segment_note(&request.entry_id, request.segment_uid)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -270,8 +325,8 @@ mod tests {
         assert!(validate_pdf_path(std::path::Path::new("paper.txt")).is_err());
     }
 
-    #[test]
-    fn reads_parsed_only_content_without_pdf_metadata_or_file() {
+    #[tokio::test]
+    async fn reads_parsed_only_content_without_pdf_metadata_or_file() {
         let root = test_workspace_root();
         let workspace = neuink_workspace::Workspace::create(&root).unwrap();
         let entry = workspace.create_entry("Parsed-only import").unwrap();
@@ -288,9 +343,11 @@ mod tests {
             )
             .unwrap();
         let response = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
             root: root.clone(),
             entry_id: entry.id,
         })
+        .await
         .unwrap();
         assert!(!response.pdf_path.exists());
         assert_eq!(response.segments.len(), 1);
@@ -298,8 +355,8 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn reads_the_original_pdf_while_parsing_is_queued_or_failed() {
+    #[tokio::test]
+    async fn reads_the_original_pdf_while_parsing_is_queued_or_failed() {
         let root = test_workspace_root();
         let source_pdf = root.with_extension("source.pdf");
         fs::write(&source_pdf, b"%PDF-1.4\n% offline reader fixture").expect("write source PDF");
@@ -314,7 +371,7 @@ mod tests {
         workspace
             .set_pdf_parse_state(&entry.id, PdfParseStatus::Queued, None)
             .expect("queue parsing");
-        assert_original_pdf_is_readable(&root, &entry.id);
+        assert_original_pdf_is_readable(&root, &entry.id).await;
 
         workspace
             .set_pdf_parse_state(&entry.id, PdfParseStatus::Uploading, None)
@@ -326,21 +383,48 @@ mod tests {
                 Some("parser unavailable".to_string()),
             )
             .expect("fail parsing");
-        assert_original_pdf_is_readable(&root, &entry.id);
+        assert_original_pdf_is_readable(&root, &entry.id).await;
 
         fs::remove_dir_all(&root).expect("remove test workspace");
         fs::remove_file(&source_pdf).expect("remove source PDF");
     }
 
-    fn assert_original_pdf_is_readable(root: &std::path::Path, entry_id: &EntryId) {
+    async fn assert_original_pdf_is_readable(root: &std::path::Path, entry_id: &EntryId) {
         let response = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
             root: root.to_path_buf(),
             entry_id: entry_id.clone(),
         })
+        .await
         .expect("read original PDF while parser is unavailable");
 
         assert!(response.pdf_path.is_file());
         assert!(response.segments.is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reader_work_does_not_block_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let worker = run_reader_task(move || Ok(std::thread::current().id()))
+            .await
+            .unwrap();
+        assert_ne!(caller, worker);
+        let error = run_reader_task(|| Err::<(), _>("read failed".to_owned()))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "read failed");
+    }
+
+    #[tokio::test]
+    async fn reader_reports_missing_workspace_without_panicking() {
+        let root = test_workspace_root();
+        let result = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
+            root,
+            entry_id: EntryId::new(),
+        })
+        .await;
+        assert!(result.is_err());
     }
 
     fn test_workspace_root() -> PathBuf {

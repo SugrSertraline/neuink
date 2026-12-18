@@ -13,7 +13,7 @@ export function UnsavedWindowDialog({ targets, busy, error, onEdit, onCancel, on
 }) {
   const onlyMetadata = Boolean(targets?.length) && targets!.every(item => item.ownerId.startsWith('entry-metadata:') || item.ownerId.startsWith('field-definitions:'));
   return <Dialog open={targets !== null} onOpenChange={open => { if (!open && !busy) onCancel(); }}>
-    <DialogContent layout="bounded" className="z-[calc(var(--z-dialog-popover)+1)] h-auto max-h-[calc(100%-2rem)]" overlayClassName="z-[calc(var(--z-dialog-popover)+1)]" showCloseButton={!busy}
+    <DialogContent layout="bounded" className="z-[calc(var(--z-dialog-popover)+1)] h-auto max-h-[calc(100%-2rem)]" overlayClassName="z-[calc(var(--z-dialog-popover)+1)]" closeDisabled={busy}
       onCloseAutoFocus={event => event.preventDefault()}>
       <DialogHeader><DialogTitle>还有未保存的修改</DialogTitle>
         <DialogDescription>{onlyMetadata ? '论文信息或属性尚未保存，请选择保存或放弃后退出。3 秒内再次点击右上角关闭将不保存并强制退出。' : '请处理未保存内容；3 秒内再次点击右上角关闭将不保存并强制退出。'}</DialogDescription></DialogHeader>

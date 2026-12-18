@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { cardTemplatePrompt, structuredCardBody } from './cardTemplates';
 import { maxDraftCards, maxDraftRelations, samePaperCardContent } from './paperCardOperations';
 import { splitPaperCardChunks } from './paperCardChunks';
@@ -15,7 +16,7 @@ export function classifyCardError(error: unknown): IdeationErrorCode {
   const value = error as { name?: string; message?: string; statusCode?: number } | null;
   const message = value?.message ?? (typeof error === 'string' ? error : '');
   if (/超时|timeout/i.test(message) || value?.name === 'TimeoutError') return 'timeout';
-  if (/配置助手模型/.test(message)) return 'no_model';
+  if (/配置任务模型/.test(message)) return 'no_model';
   if (/没有可用的解析正文/.test(message)) return 'no_content';
   if (/解析内容在整理期间发生变化/.test(message)) return 'changed';
   if (/返回格式|没有(?:返回|带来源的)可用卡片|返回的卡片数量过多|JSON|NoObjectGenerated|NoOutputGenerated/i.test(`${value?.name ?? ''} ${message}`)) return 'invalid_output';
@@ -25,7 +26,7 @@ export function classifyCardError(error: unknown): IdeationErrorCode {
   return 'model';
 }
 export const cardErrorMessages: Record<IdeationErrorCode, string> = {
-  timeout: '模型处理超时，请重试或更换模型。', no_model: '请先配置助手模型。', no_content: '没有可用的解析正文，请先解析论文。', changed: '论文正文在整理时发生变化，请重试。', invalid_output: '模型返回格式不符合要求，请重试或更换模型。', auth: '模型认证失败，请检查模型配置。', rate_limit: '模型请求过于频繁，请稍后重试。', network: '模型连接失败，请检查网络与模型配置。', model: '模型处理失败，请检查模型配置后重试。'
+  timeout: '模型处理超时，请重试或更换模型。', no_model: '请先配置任务模型。', no_content: '没有可用的解析正文，请先解析论文。', changed: '论文正文在整理时发生变化，请重试。', invalid_output: '模型返回格式不符合要求，请重试或更换模型。', auth: '模型认证失败，请检查模型配置。', rate_limit: '模型请求过于频繁，请稍后重试。', network: '模型连接失败，请检查网络与模型配置。', model: '模型处理失败，请检查模型配置后重试。'
 };
 
 export function waitForAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -102,8 +103,8 @@ export async function generatePaperCards(root: string, entryId: string, signal: 
   try {
   const [settings, paper] = await waitForAbort(Promise.all([getLlmSettings(), readEntryAssistantContext({ root, entryId })]), requestSignal);
   requestSignal.throwIfAborted();
-  const profile = settings.assistant_profile;
-  if (!profile) throw new Error('请先在设置中配置助手模型。');
+  const profile = taskProfile(settings, 'cards');
+  if (!profile) throw new Error('请先在设置中配置任务模型。');
   if (!paper.markdown.trim() || paper.parsed_segment_count === 0) throw new Error('该论文没有可用的解析正文，请先解析论文。');
   // The shared reader also returns personal annotations after the parsed paper.
   // Those are not the paper's statements and are outside this request's scope.

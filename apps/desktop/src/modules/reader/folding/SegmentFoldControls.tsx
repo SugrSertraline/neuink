@@ -7,9 +7,9 @@ import { FOLD_GESTURE_HINT } from './useFoldLevelGesture';
 
 type SegmentFoldValue = FoldLevel | 'inherit';
 
-export function SegmentFoldControls({ value, globalLevel, eligible, available, generating, onGenerate, onChange, onInteraction }: {
+export function SegmentFoldControls({ value, globalLevel, eligible, available, generating, disabled, onGenerate, onChange, onInteraction }: {
   value: SegmentFoldValue; globalLevel: FoldLevel; eligible: boolean; available: boolean;
-  generating?: boolean; onGenerate?: () => void;
+  disabled?: boolean; generating?: boolean; onGenerate?: () => void;
   onChange: (value: SegmentFoldValue) => void; onInteraction: () => void;
 }) {
   const hint = available ? FOLD_GESTURE_HINT : eligible
@@ -19,8 +19,8 @@ export function SegmentFoldControls({ value, globalLevel, eligible, available, g
     ? 'data-[state=on]:bg-accent data-[state=on]:text-accent-foreground'
     : 'text-muted-foreground/60 data-[state=on]:bg-muted data-[state=on]:text-muted-foreground'}`;
   // Keep unavailable results neutral even when an appearance preset colors selected controls.
-  return <div className="flex shrink-0 items-center gap-1"><Tooltip>
-    <TooltipTrigger asChild><div className="reflow-segment-fold-tabs h-6 shrink-0">
+  return <div className="reflow-segment-fold-tabs flex shrink-0 items-center gap-1"><Tooltip>
+    <TooltipTrigger asChild><div className="h-6 shrink-0">
     <ToggleGroup type="single" size="sm" spacing={0} value={value} aria-label="本段阅读详略" aria-description={hint}
     className="grid h-6 grid-cols-6 rounded-md border border-border bg-background text-foreground"
     onValueChange={next => { if (next) { onInteraction(); onChange(next as SegmentFoldValue); } }}
@@ -38,5 +38,5 @@ export function SegmentFoldControls({ value, globalLevel, eligible, available, g
     </ToggleGroup>
     </div></TooltipTrigger>
     <TooltipContent side="top">{hint}</TooltipContent>
-  </Tooltip>{!available && eligible && onGenerate && <Button type="button" size="xs" variant="outline" className="h-6 text-[11px]" disabled={generating} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onInteraction(); onGenerate(); }}>{generating ? '生成中…' : '生成详略'}</Button>}</div>;
+  </Tooltip>{!available && eligible && onGenerate && <Button type="button" size="xs" variant="outline" className="h-6 text-[11px]" disabled={disabled || generating} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onInteraction(); onGenerate(); }}>{generating ? '生成中…' : '生成详略'}</Button>}</div>;
 }

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({ adapter: null as ReadingAdapter | null, unregi
 vi.mock('./ReadingNavigation', () => ({ useReadingNavigation: () => ({ register: mocks.register }) }));
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); document.body.replaceChildren(); });
 
-function fixture() {
+function fixture(segmentType: 'paragraph' | 'figure' = 'paragraph') {
   vi.useFakeTimers();
   const scroll = document.createElement('div'), row = document.createElement('div');
   row.dataset.reflowVirtualItem = ''; row.dataset.index = '0'; scroll.append(row); document.body.append(scroll);
@@ -19,7 +19,7 @@ function fixture() {
   scroll.getBoundingClientRect = () => new DOMRect(0, 40, 400 * layout.scale, 500);
   row.getBoundingClientRect = () => new DOMRect(0, 40 + (layout.start - scroll.scrollTop) * layout.scale, 400 * layout.scale, layout.height * layout.scale);
   scroll.scrollTop = 134;
-  const groups = buildReflowSegmentGroups([{ uid: 'p', page_idx: 4, text: 'Text', markdown: null, bbox: null, segment_type: 'paragraph' }]);
+  const groups = buildReflowSegmentGroups([{ uid: 'p', page_idx: 4, text: 'Text', markdown: null, bbox: null, segment_type: segmentType }]);
   const index = new Map([['p', 0]]), ref = { current: scroll };
   const offsets = vi.fn((offset: number) => { scroll.scrollTop = offset; });
   const virtualizer = { scrollToIndex: () => { scroll.scrollTop = 0; }, scrollToOffset: offsets,
@@ -28,6 +28,21 @@ function fixture() {
   const view = renderHook(() => useReflowReadingNavigation(ref, groups, virtualizer, index));
   return { scroll, layout, view, offsets, adapter: mocks.adapter! };
 }
+
+it('recenters a lazy image after layout, but never pulls the reader back after user input', () => {
+  const { scroll, layout, adapter, view } = fixture('figure');
+  act(() => { adapter.navigate({ pageIdx: 4, segmentUid: 'p' }); vi.advanceTimersByTime(40); });
+  layout.start = 360;
+  layout.height = 300;
+  act(() => { scroll.firstChild!.dispatchEvent(new Event('load')); vi.advanceTimersByTime(40); });
+  expect(scroll.scrollTop).toBeCloseTo(310);
+  adapter.cancelRestore?.();
+  scroll.scrollTop = 127;
+  act(() => { scroll.firstChild!.dispatchEvent(new Event('load')); vi.runAllTimers(); });
+  expect(scroll.scrollTop).toBe(127);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it('uses measured DOM rows and CSS scale, without drift after repeated restores', () => {
   const { scroll, layout, view, offsets, adapter } = fixture();

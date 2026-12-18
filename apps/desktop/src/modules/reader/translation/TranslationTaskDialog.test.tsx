@@ -120,8 +120,8 @@ describe('TranslationTaskDialog', () => {
     });
     expect(getByRole('button', { name: '公式 0' }).hasAttribute('disabled')).toBe(true);
 
-    const checkboxes = getByRole('dialog').querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(Array.from(checkboxes).every((checkbox) => !checkbox.checked)).toBe(true);
+    const checkboxes = getByRole('dialog').querySelectorAll<HTMLButtonElement>('[role="checkbox"]');
+    expect(Array.from(checkboxes).every((checkbox) => checkbox.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(getByRole('checkbox', { name: '选择第 1 页 段落' }));
     fireEvent.click(getByRole('button', { name: '翻译选中（1）' }));
 
@@ -145,7 +145,26 @@ describe('TranslationTaskDialog', () => {
     fireEvent.click(getByRole('button', { name: '段落 1' }));
 
     expect(getByRole('button', { name: '翻译选中（0）' })).toBeTruthy();
-    expect(getByRole('checkbox', { name: '选择第 1 页 段落' })).toHaveProperty('checked', false);
+    expect(getByRole('checkbox', { name: '选择第 1 页 段落' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('excludes blank blocks even when retrying old failures or forcing the whole list', () => {
+    const blanks = [sourceSegment('image', 'figure', '![](a.png)'), sourceSegment('blank', 'paragraph', ' \u200b &nbsp;\n')];
+    const segments = [segment, ...blanks];
+    const onTranslate = vi.fn();
+    const failed = { ...translationWithSkippedSegment(segment), segments: segments.map(item =>
+      ({ ...translationWithSkippedSegment(item).segments[0], status: 'failed' as const })) };
+    const props = { open: true, translation: failed, onTranslate, onOpenChange: vi.fn() };
+    const view = render(<TranslationTaskDialog {...props} segments={segments} />);
+    expect(view.getByText('已跳过 2 个空白片段')).toBeTruthy();
+    fireEvent.click(view.getByRole('checkbox', { name: '全选当前列表' }));
+    for (const [label, mode] of [['翻译选中（1）', 'pending'], ['重新翻译选中', 'force'], ['重试失败项（1）', 'retry']]) {
+      fireEvent.click(view.getByRole('button', { name: label }));
+      expect(onTranslate).toHaveBeenLastCalledWith([segment], mode);
+    }
+    view.rerender(<TranslationTaskDialog {...props} segments={blanks} />);
+    expect(view.queryByRole('checkbox')).toBeNull();
+    expect(view.getByRole('button', { name: '翻译选中（0）' })).toHaveProperty('disabled', true);
   });
 
   it('keeps skipped blocks visible without making them retryable', async () => {
@@ -185,7 +204,7 @@ describe('TranslationTaskDialog', () => {
     );
 
     await waitFor(() => {
-      const checkboxes = Array.from(getByRole('dialog').querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+      const checkboxes = Array.from(getByRole('dialog').querySelectorAll<HTMLButtonElement>('[role="checkbox"]'));
       expect(checkboxes.length).toBe(3);
       expect(checkboxes.every((checkbox) => checkbox.disabled)).toBe(true);
     });

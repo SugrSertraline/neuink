@@ -1,6 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
+import { generateText } from 'ai';
+import type { LlmProfile } from '@/shared/ipc/assistantApi';
+import { createNeuinkModel } from './provider';
+
+vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 
 import { providerModelInfoFromApiItem } from './provider';
+
+it('reports an HTML website response as a model endpoint error', async () => {
+  vi.mocked(tauriFetch).mockResolvedValueOnce(new Response('<html>private gateway page</html>', {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  }));
+  const model = createNeuinkModel({ base_url: 'https://example.invalid', model: 'test',
+    api_protocol: 'openai_compatible' } as LlmProfile);
+  await expect(generateText({ model, prompt: 'Hello', maxRetries: 0 }))
+    .rejects.toThrow('模型服务返回了网页而非 API 数据');
+});
 
 describe('provider model metadata', () => {
   it('keeps context window and maximum output as separate values', () => {

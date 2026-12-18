@@ -222,6 +222,17 @@ pub(super) fn render(
         let owner = &document.entity_id;
         let expected_key;
         match document.kind {
+            ObjectKind::ReadingState => {
+                if document.payload["entry_id"] != entry_id {
+                    return Err("阅读状态归属不一致".into());
+                }
+                let state: neuink_domain::ReadingState =
+                    serde_json::from_value(document.payload["state"].clone()).map_err(error)?;
+                neuink_domain::reading_merge::validate_reading_state(&state)?;
+                expected_key = format!("reading:{entry_id}");
+                result.document(workspace, format!("{base}/paper.reading.json"),
+                    &serde_json::to_vec_pretty(&state).map_err(error)?, owner)?;
+            }
             ObjectKind::Entry => {
                 let entry: EntryMeta =
                     serde_json::from_value(document.payload["entry"].clone()).map_err(error)?;

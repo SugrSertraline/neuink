@@ -2,6 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
+import { ASSISTANT_READ_FAILURES } from '@/shared/lib/assistantReadFailure';
 import { mergeModelMetadata, modelMetadataIndex, positiveLimit, type ModelFacts } from './modelCatalog';
 import { loadPublicModelCatalog } from './modelCatalogStore';
 
@@ -32,7 +33,7 @@ export type ProviderModelApiItem = {
 
 export function createNeuinkModel(settings: LlmProfile) {
   const apiKey = settings.api_key?.trim() || undefined;
-  const common = { apiKey, baseURL: settings.base_url, fetch: tauriFetch };
+  const common = { apiKey, baseURL: settings.base_url, fetch: modelFetch };
 
   switch (resolveLlmApiProtocol(settings.api_protocol)) {
     case 'anthropic':
@@ -43,6 +44,17 @@ export function createNeuinkModel(settings: LlmProfile) {
       return createOpenAICompatible({ name: 'neuink', ...common })(settings.model);
   }
 }
+
+const modelFetch: typeof tauriFetch = async (input, init) => {
+  const response = await tauriFetch(input, init);
+  // A gateway website may return HTTP 200; it is not an empty model answer.
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (response.ok && (type === 'text/html' || type === 'application/xhtml+xml')) {
+    await response.body?.cancel();
+    throw new Error(ASSISTANT_READ_FAILURES.modelEndpoint);
+  }
+  return response;
+};
 
 export function generationSettings(settings: LlmProfile) {
   const protocol = resolveLlmApiProtocol(settings.api_protocol);

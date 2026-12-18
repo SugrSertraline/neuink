@@ -6,7 +6,29 @@ const call = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: call }));
 afterEach(cleanup);
 const empty = () => ({ root: 'test-root', binding: null, task: { running: false, cancelled: false, error: null, result: null } });
+it('routes a missing old snapshot to reviewed recovery without automatically replacing the queue', async () => {
+  call.mockResolvedValue({ ...empty(), binding: { library_id: 'library' }, task: {
+    ...empty().task, result: { published: 0, received: 0, applied: 0, pending: 1, conflicts: 0,
+      failures: [['translation:paper', '待上传的旧版本快照缺失或损坏']] },
+  } });
+  render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '修复旧快照同步问题' }));
+  await screen.findByRole('button', { name: '重新核对云端内容' });
+  expect(call.mock.calls.some(([request]) => request.action === 'sync_rebaseline')).toBe(false);
+});
 beforeEach(() => { call.mockReset(); call.mockResolvedValue(empty()); });
+
+it('groups cleanup with sync recovery without loading the inventory or starting cleanup', async () => {
+  call.mockResolvedValue({ ...empty(), binding: { library_id: 'library' } });
+  render(<CloudSyncControls active />);
+  const maintenance = await screen.findByRole('button', { name: '同步维护' });
+  expect(screen.queryByText('查看云端内容')).toBeNull();
+  expect(screen.queryByText('清理云端旧版本')).toBeNull();
+  fireEvent.click(maintenance);
+  expect(screen.getByRole('button', { name: '清理云端旧版本' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '重新核对云端内容' })).toBeTruthy();
+  expect(call.mock.calls.some(([request]) => ['sync_cloud_contents', 'storage_cleanup'].includes(request.action))).toBe(false);
+});
 
 it('requires preview and explicit binding before any transfer', async () => {
   call.mockImplementation(async ({ action }) => {
@@ -117,4 +139,46 @@ it('keeps controls accessible when conflict status is unavailable', async () => 
   await screen.findByText('冲突状态读取失败：读取失败');
   expect(screen.getByRole('button', { name: '同步维护' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '查看及处理冲突' })).toBeTruthy();
+});
+
+it('keeps one source of error detail and clears it after a later successful check', async () => {
+  const failed = { ...empty().task, id: 1, error: '连接中断' };
+  let task = { ...empty().task, id: 0, error: null as string | null };
+  call.mockImplementation(async ({ action }) => {
+    if (action === 'sync_run') { task = failed; return failed; }
+    return { ...empty(), binding: { library_id: 'lib' }, task };
+  });
+  const view = render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '立即同步' }));
+  await screen.findByRole('button', { name: '重试同步' });
+  expect(screen.getAllByText('连接中断')).toHaveLength(1);
+  task = { ...empty().task, id: 2 };
+  view.rerender(<CloudSyncControls active={false} />);
+  view.rerender(<CloudSyncControls active />);
+  await screen.findByRole('button', { name: '立即同步' });
+  expect(screen.queryByText('连接中断')).toBeNull();
+});
+
+it('distinguishes automatic network backoff from a conflict requiring manual intervention', async () => {
+  call.mockResolvedValue({ ...empty(), binding: { library_id: 'lib' }, schedule: { retry_at: Date.now() + 5000 },
+    task: { ...empty().task, error: '网络暂时不可用' } });
+  render(<CloudSyncControls active />);
+  expect(await screen.findByText('等待重试')).toBeTruthy();
+  expect(screen.queryByText('待处理')).toBeNull();
+});
+
+it('reports live conflicts without offering resolution until the sync ends', async () => {
+  const state = { ...empty(), binding: { library_id: 'library' }, conflict_count: 2,
+    task: { ...empty().task, running: true, progress: { phase: 'checking', scanned: 3, scan_total: 6 } } };
+  call.mockResolvedValue(state);
+  const view = render(<CloudSyncControls active />);
+  await screen.findByText('正在同步，已发现 2 项冲突');
+  expect(screen.getByText(/已检查 3 \/ 6 个条目/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看及处理冲突' })).toBeNull();
+  expect(call.mock.calls.every(([request]) => request.action === 'sync_status')).toBe(true);
+  call.mockResolvedValue({ ...state, task: { ...state.task, running: false } });
+  view.rerender(<CloudSyncControls active={false} />);
+  view.rerender(<CloudSyncControls active />);
+  await screen.findByRole('button', { name: '查看及处理冲突' });
+  expect(screen.queryByText(/等同步结束后/)).toBeNull();
 });

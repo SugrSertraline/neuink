@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { EntryTranslation } from '@/shared/ipc/workspaceApi';
 
-import { HoverPreviewControls, ReaderToolbar } from './ReaderToolbar';
+import { ReaderToolbar } from './ReaderToolbar';
+import { ReadingModeControls } from '../ReadingModeControls';
 import { ReadingSessionContext } from '../../parallel-reading/ReadingSessionContext';
 import { ReadingViewSession } from '../navigation/ReadingViewSession';
 
@@ -32,7 +33,6 @@ describe('ReaderToolbar', () => {
       hoverPreviewShowOriginal: true,
       hoverPreviewShowRegion: true,
       hoverPreviewShowTranslation: true,
-      leftClickOpensNotePane: true,
       segmentNoteOpenGesture: 'single' as const,
       reflowBackgroundColor: '#ffffff',
       reflowComponents: {
@@ -75,13 +75,26 @@ describe('ReaderToolbar', () => {
     };
   }
 
+  it('cycles only PDF profiles and opens their settings', () => {
+    const onChange = vi.fn();
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '下一项阅读方式' }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ pdfMode: 'cards' }));
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
+    expect(screen.getByRole('heading', { name: '悬停与预览细节' }).closest('details')).toBeNull();
+    expect(screen.getByRole('switch', { name: '启用悬停预览' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '重排阅读' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '专注阅读' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfMode: 'focus', hoverPreviewEnabled: false }));
+  });
+
   it('adjusts preview sizes by one percent in the reader and restores defaults without changing content switches', () => {
     const onChange = vi.fn();
-    const ui = renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    const ui = renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.change(screen.getByRole('slider', { name: '预览文字大小' }), { target: { value: '113' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfHoverPreviewFontSize: 113, pdfHoverPreviewSize: 100 }));
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ pdfHoverPreviewFontSize: 113 })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ pdfHoverPreviewFontSize: 113 })} onChange={onChange} /></TooltipProvider>);
     fireEvent.change(screen.getByRole('slider', { name: '预览卡片大小' }), { target: { value: '97' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfHoverPreviewFontSize: 113, pdfHoverPreviewSize: 97 }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认大小' }));
@@ -90,8 +103,8 @@ describe('ReaderToolbar', () => {
 
   it('changes inline and segment annotation switches independently', () => {
     const onChange = vi.fn();
-    renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.click(screen.getByRole('switch', { name: '行内批注' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
       inlineAnnotationHoverEnabled: false, hoverPreviewShowAnnotation: true,
@@ -105,21 +118,21 @@ describe('ReaderToolbar', () => {
   it('nests separate source and translation modes under their visibility switches', () => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
     const onChange = vi.fn();
-    const ui = renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    const ui = renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     expect(screen.queryByRole('switch', { name: '整句悬停' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: '解析后原文逐句显示' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfSentenceHoverShowOriginal: false, pdfSentenceHoverShowTranslation: true }));
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ hoverPreviewEnabled: false })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ hoverPreviewEnabled: false })} onChange={onChange} /></TooltipProvider>);
     expect((screen.getByRole('switch', { name: '译文逐句显示' }) as HTMLButtonElement).disabled).toBe(true);
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ hoverPreviewShowTranslation: false })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ hoverPreviewShowTranslation: false })} onChange={onChange} /></TooltipProvider>);
     expect((screen.getByRole('switch', { name: '译文逐句显示' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('译文已关闭')).toBeTruthy();
   });
   it('changes reference hover without changing segment or annotation preview', () => {
     const onChange = vi.fn();
-    renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.click(screen.getByRole('switch', { name: '文内引用悬停' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
       paperReferenceHoverEnabled: false, hoverPreviewEnabled: true, inlineAnnotationHoverEnabled: true,
@@ -154,6 +167,10 @@ describe('ReaderToolbar', () => {
     const reviewed = cloneElement(toolbar, { showTagSuggestionsInReader: false });
     view.rerender(<TooltipProvider>{compact ? <ReadingSessionContext.Provider value={{ active: true, onReady: vi.fn() }}>{reviewed}</ReadingSessionContext.Provider> : reviewed}</TooltipProvider>);
     expect(screen.queryByRole('button', { name: /推荐标签/ })).toBeNull();
+    const combined = cloneElement(reviewed, { workspaceRoot: 'reviewed', onRefreshEntries: async () => undefined });
+    view.rerender(<TooltipProvider>{combined}</TooltipProvider>);
+    expect(screen.queryByRole('button', { name: '标签与属性' })).toBeNull();
+    expect(screen.getByRole('button', { name: '推荐属性' })).toBeTruthy();
   });
 
   it('uses a single compact row in parallel reading and keeps navigation, search, zoom and export operable', () => {
@@ -315,6 +332,7 @@ describe('ReaderToolbar', () => {
       />
     );
 
+    expect(screen.getByTitle('切换为双页').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTitle('切换为双页'));
 
     expect(onChange).toHaveBeenCalledTimes(1);

@@ -19,7 +19,7 @@ export function CalloutBlockView({ node, selected }: CalloutBlockViewProps) {
   return (
     <NodeViewWrapper
       className={cn(
-        'my-3 block border-y border-r border-l-4 bg-white transition-colors',
+        'my-3 block border-y border-r border-l-4 bg-card transition-colors',
         theme.root,
         selected && 'ring-1 ring-ring/20'
       )}
@@ -46,24 +46,24 @@ function calloutTheme(variant: CalloutVariant) {
   switch (variant) {
     case 'warning':
       return {
-        root: 'border-l-amber-400 border-r-slate-200 border-y-slate-200'
+        root: 'border-l-warning border-r-border border-y-border'
       };
     case 'success':
       return {
-        root: 'border-l-emerald-400 border-r-slate-200 border-y-slate-200'
+        root: 'border-l-success border-r-border border-y-border'
       };
     case 'error':
       return {
-        root: 'border-l-rose-400 border-r-slate-200 border-y-slate-200'
+        root: 'border-l-destructive border-r-border border-y-border'
       };
     case 'tip':
       return {
-        root: 'border-l-sky-400 border-r-slate-200 border-y-slate-200'
+        root: 'border-l-info border-r-border border-y-border'
       };
     case 'info':
     default:
       return {
-        root: 'border-l-slate-400 border-r-slate-200 border-y-slate-200'
+        root: 'border-l-muted-foreground border-r-border border-y-border'
       };
   }
 }

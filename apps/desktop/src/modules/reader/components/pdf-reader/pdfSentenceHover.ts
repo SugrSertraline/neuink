@@ -99,7 +99,7 @@ export function pdfSentenceGeometry(layer: HTMLElement, region: SegmentRegionIte
   }
   const pdfSentences = splitPdfTextSentences(pdfText);
   if (!pdfSentences.length || pdfSentences.length > 30) return null;
-  const sourceText = region.sourceSegment.markdown ?? region.sourceSegment.text;
+  const sourceText = region.sourceSegment.markdown || region.sourceSegment.text;
   const match = matchingSentenceOrder(sourceText, pdfText);
   const result: PdfSentenceGeometry[] = [];
   let cursor = 0;

@@ -9,6 +9,8 @@ use crate::{mineru_middle::enrich_document_with_middle, ParserError};
 pub fn normalize_parser_response(value: &Value) -> Result<NeuinkDocument, ParserError> {
     let mut document = if let Some(document) = normalize_neuink_document(value) {
         document
+    } else if let Some(payload) = crate::oxr::payload(value) {
+        crate::oxr::normalize(payload)?
     } else if let Some(content_list_v2) = find_key(value, "content_list_v2") {
         normalize_content_list_v2(content_list_v2)?
     } else if let Some(content_list) = find_key(value, "content_list") {

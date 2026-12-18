@@ -1,6 +1,6 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Copy, Minus, Search, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { Kbd } from '@/components/ui/kbd';
 import { appearanceLogos } from '../assets/appearance';
@@ -8,7 +8,7 @@ import { useAppearance } from './AppearanceProvider';
 
 type WindowAction = 'minimize' | 'toggleMaximize' | 'close';
 
-export function TitleBar({ onOpenSearch, recoveryAction }: { onOpenSearch: () => void; recoveryAction?: ReactNode }) {
+export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
   const { appearance } = useAppearance();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -85,12 +85,11 @@ export function TitleBar({ onOpenSearch, recoveryAction }: { onOpenSearch: () =>
       <div className="drag-region" data-tauri-drag-region />
       <button className="title-search" type="button" onClick={onOpenSearch}>
         <Search size={14} aria-hidden="true" />
-        <span className="label">搜索条目、标签、笔记、原文片段</span>
+        <span className="label">搜索论文、笔记、片段或设置</span>
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="drag-region" data-tauri-drag-region />
       <div className="window-controls">
-        {recoveryAction}
         <button
           className="win-btn"
           title="最小化 / Minimize"

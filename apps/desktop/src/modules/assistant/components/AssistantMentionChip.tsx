@@ -1,6 +1,7 @@
 import type { AssistantComposerMention, AssistantContextInput } from '@/shared/types/assistant';
 import type { ConversationSourceLink } from '@/shared/ipc/assistantApi';
 import { AssistantContextChip } from './AssistantContextChip';
+import { segmentKindLabel } from './assistantContextTargets';
 import { useAssistantReading } from './AssistantReplyActionsContext';
 import { listItemAddress } from '@/shared/lib/listItemSegments';
 
@@ -21,7 +22,8 @@ export function AssistantMentionChip({ mention, onOpenSource, onRemove }: {
       segment_uid: mention.segmentUid ?? '', page_idx: mention.pageIdx!, quote: mention.text ?? '' })
     : input && actions?.openContext ? () => actions.openContext!(input) : undefined;
   return <AssistantContextChip label={mention.label ?? mention.entryTitle ?? '引用'} title={mention.entryTitle || mention.tagName || mention.label || '引用'}
-    kindLabel={listItem ? `列表项 ${listItem.index + 1}` : kindLabel(mention.kind)} text={mention.kind === 'tag' ? '标签用于限定这次问题的检索范围。' : mention.text}
+    kindLabel={listItem ? `列表项 ${listItem.index + 1}` : isSegment ? segmentKindLabel(mention.segmentType) : kindLabel(mention.kind)}
+    text={mention.kind === 'tag' ? '标签用于限定这次问题的检索范围。' : mention.text}
     pageIdx={isSegment ? mention.pageIdx : null} entryId={mention.entryId} workspaceRoot={actions?.root}
     onOpen={open} onRemove={onRemove} />;
 }
@@ -29,7 +31,9 @@ export function AssistantMentionChip({ mention, onOpenSource, onRemove }: {
 export function mentionContextInput(mention: MentionAttrs): AssistantContextInput | null {
   if (mention.kind === 'tag') return null;
   if (mention.kind === 'segment') return { id: mention.id, kind: 'segment', entryId: mention.entryId,
-    entryTitle: mention.entryTitle, pageIdx: mention.pageIdx ?? 0, segmentUid: mention.segmentUid ?? '', text: mention.text ?? '' };
+    entryTitle: mention.entryTitle, pageIdx: mention.pageIdx ?? 0, segmentUid: mention.segmentUid ?? '',
+    ...(mention.segmentType ? { segmentType: mention.segmentType } : {}),
+    text: mention.text ?? '' };
   return { id: mention.id, kind: 'entry', entryId: mention.entryId, entryTitle: mention.entryTitle,
     contentId: mention.contentId ?? undefined, contentKind: mention.kind, contentTitle: mention.contentTitle ?? undefined };
 }

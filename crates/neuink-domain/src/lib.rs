@@ -9,6 +9,7 @@ pub mod outline;
 pub mod parser;
 pub mod pdf;
 pub mod reading;
+pub mod reading_merge;
 pub mod segment;
 pub mod segment_note;
 pub mod source_link;

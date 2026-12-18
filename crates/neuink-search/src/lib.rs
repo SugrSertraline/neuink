@@ -2,6 +2,7 @@ mod colbert_head;
 mod document_builder;
 mod carrier_binding;
 mod document_head;
+mod hd_softor;
 mod heuristic_rerank;
 mod embedding_provider_trait;
 mod embedding_representation;
@@ -131,10 +132,14 @@ pub use heuristic_rerank::{
 pub use document_head::{
     document_head, document_pairs, documents_for_pairs, DocumentHead, DocumentHeadConfig, HeadSkip,
 };
+pub use hd_softor::{
+    canonical_z_blom, inv_normal_cdf, is_multidoc_stream, score_and_update, HdSoftorFusion,
+    OnlineHybridTracker,
+};
 pub use unified_retrieval::{
-    run_unified, AppendGate, Degradation, NoVisualChannel, RoutingStage, TextRecall,
-    UnifiedLimits, UnifiedOutput, UnifiedPlan, UnifiedRequest, UnifiedTaskOutput,
-    VisualFusionPolicy,
+    entry_scores_from, parent_entry_scores, run_unified, run_unified_with_tracker, AppendGate,
+    Degradation, NoVisualChannel, RoutingStage, TextRecall, UnifiedLimits, UnifiedOutput,
+    UnifiedPlan, UnifiedRequest, UnifiedTaskOutput, VisualFusionPolicy,
 };
 pub use visual_embedding::{
     check_provider, NoVisualProvider, VisualAssetInput, VisualEmbeddingProvider, VisualPageEmbedding,

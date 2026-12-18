@@ -106,8 +106,9 @@ export const CalloutBlock = Node.create({
       return match?.index ?? -1;
     },
     tokenize(src: string, _tokens: unknown, lexer: { blockTokens: (value: string) => never[]; inlineTokens: (value: string) => never[] }) {
-      const lines = src.split('\n');
-      const firstLine = lines[0] ?? '';
+      if (!src.startsWith('>')) return undefined;
+      const end = src.indexOf('\n');
+      const firstLine = end < 0 ? src : src.slice(0, end);
       const headerMatch = CALLOUT_HEADER_REGEX.exec(firstLine);
 
       if (!headerMatch) {
@@ -115,7 +116,7 @@ export const CalloutBlock = Node.create({
       }
 
       const blockLines: string[] = [];
-      for (const line of lines) {
+      for (const line of src.split('\n')) {
         if (/^>\s?/.test(line) || line === '>') {
           blockLines.push(line);
           continue;

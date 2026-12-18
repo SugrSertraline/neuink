@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export const HOVER_TIMING = { open: 0, close: 150, reader: 0, tooltip: 0, skip: 0 } as const;
+export const READER_BLOCK_PREVIEW_DELAY_MS = 220;
 export const HOVER_SURFACE_CLASS = 'rounded-lg border border-border bg-popover text-popover-foreground shadow-md';
 
 type DismissEvent = { type: string; target?: EventTarget | null };
@@ -157,11 +158,30 @@ export function useHoverOpenState({ open: controlledOpen, defaultOpen = false, o
   };
 }
 
-/** Reader hit testing owns entry/movement; this hook only dismisses an active preview. */
-export function useReaderPreviewVisible(key: string) {
-  const [visibleKey, setVisibleKey] = useState<string | null>(() => hoverInteractionBlocked() ? null : key);
-  const visible = visibleKey === key;
-  useHoverDismiss(() => { setVisibleKey(null); return visible; });
-  useEffect(() => { setVisibleKey(hoverInteractionBlocked() ? null : key); }, [key]);
+/** Reader hit testing owns entry and movement. Pending previews can also be dismissed. */
+export function useReaderPreviewVisible(key: string | null, openDelay = 0) {
+  const [visibleKey, setVisibleKey] = useState<string | null>(() => openDelay || hoverInteractionBlocked() ? null : key);
+  const visible = key !== null && visibleKey === key;
+  const pending = useRef<number | null>(null);
+  const cancelOpen = () => {
+    if (pending.current !== null) window.clearTimeout(pending.current);
+    pending.current = null;
+  };
+  useHoverDismiss(() => { cancelOpen(); setVisibleKey(null); return visible; }, key !== null);
+  useEffect(() => {
+    if (key === null) { setVisibleKey(null); return; }
+    if (hoverInteractionBlocked()) return;
+    if (!openDelay) {
+      setVisibleKey(key);
+      return;
+    }
+    // Moving straight between paragraphs can skip the null key. A return must wait again.
+    setVisibleKey(null);
+    pending.current = window.setTimeout(() => {
+      pending.current = null;
+      if (!hoverInteractionBlocked()) setVisibleKey(key);
+    }, openDelay);
+    return cancelOpen;
+  }, [key, openDelay]);
   return visible;
 }

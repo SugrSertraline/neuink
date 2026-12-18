@@ -74,9 +74,8 @@ pub(super) async fn handle<R: Runtime>(
     }
     if let Request::SyncWake { root } = &request {
         let root = current_sync_root(&app, root)?;
-        if !scheduler::view(&root)?.blocked {
-            scheduler::reset(&root)?;
-        }
+        // Visibility and network events are hints, not explicit user retries.
+        scheduler::remote_changed(&root, scheduler::generation(&root)?)?;
         return Ok(Some(Value::Null));
     }
     if let Request::SyncAuto { root } = &request {
@@ -130,6 +129,11 @@ pub(super) async fn handle<R: Runtime>(
                 || account.server_id != binding.server_id)
         {
             return Err("当前账号与此资料库绑定不一致，请切回原账号或退出后查看本地内容".into());
+        }
+        if matches!(&request, Request::SyncResolve { .. } | Request::SyncMergeNote { .. } | Request::SyncResolveDeletionGroup { .. })
+            && tasks::status(&root)?.running
+        {
+            return Err("正在同步，请等本次同步结束后再处理冲突。".into());
         }
         let result = match &request {
             Request::SyncDeletionGroup { id, .. } => serde_json::to_value(neuink_sync::workspace_sync::conflicts::group::inspect(&workspace,&binding,id)?),

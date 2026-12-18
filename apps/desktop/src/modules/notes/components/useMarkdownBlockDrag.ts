@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import type { PreviewAnchor } from '@/components/ui/pointer-preview';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 
 import {
   findBlockByVerticalPosition,
@@ -25,33 +26,28 @@ export type MarkdownBlockDragHandle = {
 };
 
 export type MarkdownBlockDragState = {
-  blockHeight: number;
+  anchor: PreviewAnchor;
+  image: string | null;
+  label: string;
   dropAllowed: boolean;
-  handleTop: number;
   lineTop: number;
-  pointerOffsetY: number;
-  previewLeft: number;
-  previewTop: number;
-  previewWidth: number;
   sourceIndex: number;
   targetIndex: number;
 };
 
 type DragGesture = {
   active: boolean;
-  blockHeight: number;
-  handle: HTMLButtonElement;
-  initialHandleTop: number;
+  handle: HTMLElement;
   layout: Array<{ bottom: number; top: number }>;
   pointerId: number;
-  pointerOffsetY: number;
-  previewLeft: number;
-  previewTop: number;
-  previewWidth: number;
   sourceIndex: number;
   startX: number;
   startY: number;
 };
+
+function layoutScale(scroll: HTMLElement, rect: DOMRect) {
+  return scroll.offsetWidth ? rect.width / scroll.offsetWidth || 1 : 1;
+}
 
 export function useMarkdownBlockDrag({
   canEdit,
@@ -66,6 +62,8 @@ export function useMarkdownBlockDrag({
 }) {
   const [dragHandle, setDragHandle] = useState<MarkdownBlockDragHandle | null>(null);
   const [dragState, setDragState] = useState<MarkdownBlockDragState | null>(null);
+  const previewMove = useRef<((anchor: PreviewAnchor) => void) | null>(null);
+  const onPreviewReady = useCallback((move: (anchor: PreviewAnchor) => void) => { previewMove.current = move; }, []);
   const dragRootRef = useRef<HTMLElement | null>(null);
   const dragStateRef = useRef<MarkdownBlockDragState | null>(null);
   const dragGestureRef = useRef<DragGesture | null>(null);
@@ -73,10 +71,6 @@ export function useMarkdownBlockDrag({
   const dragAutoScrollFrameRef = useRef<number | null>(null);
   const lastDragPointerXRef = useRef<number | null>(null);
   const lastDragPointerYRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    dragStateRef.current = dragState;
-  }, [dragState]);
 
   const updateDragHandleFromPointer = (
     clientX: number,
@@ -103,11 +97,7 @@ export function useMarkdownBlockDrag({
       setDragHandle(null);
       return;
     }
-    const block =
-      findBlockByVerticalPosition(root, clientY) ??
-      (target instanceof Node
-        ? findDirectChildBlock(target, root)
-        : findBlockByVerticalPosition(root, clientY));
+    const block = findDirectChildBlock(target ?? null, root) ?? findBlockByVerticalPosition(root, clientY);
     if (!block) {
       setDragHandle(null);
       return;
@@ -115,20 +105,18 @@ export function useMarkdownBlockDrag({
     const scrollRect = scrollElement.getBoundingClientRect();
     const blockRect = block.element.getBoundingClientRect();
     const visualRect = getBlockVisualRect(block.element);
-    const centeredTop =
-      blockRect.top -
-      scrollRect.top +
-      scrollElement.scrollTop +
-      blockRect.height / 2 -
-      DRAG_HANDLE_SIZE / 2;
-    setDragHandle({
-      height: visualRect.height,
-      highlightTop: visualRect.top - scrollRect.top + scrollElement.scrollTop,
+    const scale = layoutScale(scrollElement, scrollRect);
+    const next = {
+      height: visualRect.height / scale,
+      highlightTop: (visualRect.top - scrollRect.top) / scale + scrollElement.scrollTop,
       index: block.index,
-      left: visualRect.left - scrollRect.left,
-      top: centeredTop,
-      width: visualRect.width
-    });
+      left: (visualRect.left - scrollRect.left) / scale,
+      top: (blockRect.top - scrollRect.top + blockRect.height / 2) / scale + scrollElement.scrollTop - DRAG_HANDLE_SIZE / 2,
+      width: visualRect.width / scale
+    };
+    setDragHandle(previous => previous && previous.index === next.index && previous.top === next.top &&
+      previous.left === next.left && previous.width === next.width && previous.height === next.height &&
+      previous.highlightTop === next.highlightTop ? previous : next);
   };
 
   const handleEditorMouseMove = (event: MouseEvent<HTMLDivElement>) => {
@@ -148,49 +136,6 @@ export function useMarkdownBlockDrag({
       setDragHandle(null);
     }
   };
-
-  useEffect(() => {
-    const root = dragRootRef.current ?? scrollRef.current?.querySelector('.tiptap');
-    if (!(root instanceof HTMLElement)) {
-      return undefined;
-    }
-    const children = Array.from(root.children).filter(
-      (child): child is HTMLElement => child instanceof HTMLElement
-    );
-    for (const child of children) {
-      child.style.transition = '';
-      child.style.transform = '';
-      child.style.opacity = '';
-      child.style.pointerEvents = '';
-    }
-    if (!dragState) {
-      return undefined;
-    }
-
-    const { sourceIndex, targetIndex, blockHeight } = dragState;
-    const movingDown = targetIndex > sourceIndex + 1;
-    const movingUp = targetIndex < sourceIndex;
-    children.forEach((child, index) => {
-      child.style.transition = 'transform 140ms ease, opacity 140ms ease';
-      if (index === sourceIndex) {
-        child.style.opacity = '0.18';
-        child.style.pointerEvents = 'none';
-      } else if (movingDown && index > sourceIndex && index < targetIndex) {
-        child.style.transform = `translateY(${-blockHeight}px)`;
-      } else if (movingUp && index >= targetIndex && index < sourceIndex) {
-        child.style.transform = `translateY(${blockHeight}px)`;
-      }
-    });
-
-    return () => {
-      for (const child of children) {
-        child.style.transition = '';
-        child.style.transform = '';
-        child.style.opacity = '';
-        child.style.pointerEvents = '';
-      }
-    };
-  }, [dragState, scrollRef]);
 
   const stopDragAutoScroll = () => {
     if (dragAutoScrollFrameRef.current !== null) {
@@ -223,7 +168,7 @@ export function useMarkdownBlockDrag({
     }
     const scrollRect = scrollElement.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
-    const pointerY = clientY - scrollRect.top + scrollElement.scrollTop;
+    const pointerY = (clientY - scrollRect.top) / layoutScale(scrollElement, scrollRect) + scrollElement.scrollTop;
     const dropAllowed =
       clientX >= rootRect.left - DRAG_HOVER_GUTTER &&
       clientX <= rootRect.right &&
@@ -232,24 +177,16 @@ export function useMarkdownBlockDrag({
     const dropTarget = dropAllowed
       ? resolveDropTargetFromLayout(gesture.layout, pointerY)
       : null;
-    setDragState((current) => {
-      if (!current) {
-        return current;
-      }
-      const handleTop = pointerY - current.pointerOffsetY;
-      const nextState = dropTarget
-        ? {
-            ...current,
-            dropAllowed: true,
-            handleTop,
-            lineTop: dropTarget.top,
-            previewTop: dropTarget.top,
-            targetIndex: dropTarget.targetIndex
-          }
-        : { ...current, dropAllowed, handleTop };
-      dragStateRef.current = nextState;
-      return nextState;
-    });
+    const current = dragStateRef.current;
+    if (!current) return;
+    const anchor = { x: clientX, top: clientY, bottom: clientY };
+    previewMove.current?.(anchor);
+    if (current.dropAllowed === dropAllowed && (!dropTarget || current.targetIndex === dropTarget.targetIndex)) return;
+    const nextState = dropTarget
+      ? { ...current, anchor, dropAllowed, lineTop: dropTarget.top, targetIndex: dropTarget.targetIndex }
+      : { ...current, anchor, dropAllowed };
+    dragStateRef.current = nextState;
+    setDragState(nextState);
   };
 
   const scheduleDragAutoScroll = () => {
@@ -297,52 +234,35 @@ export function useMarkdownBlockDrag({
     dragAutoScrollFrameRef.current = window.requestAnimationFrame(tick);
   };
 
-  const handleBlockPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+  const startDrag = (event: PointerEvent<HTMLElement>, index: number, fromImage: boolean) => {
     const scrollElement = scrollRef.current;
     const root = scrollElement?.querySelector('.tiptap');
     if (
-      event.button !== 0 ||
+      event.button !== 0 || event.isPrimary === false ||
       !canEdit ||
       loadFailed ||
-      !dragHandle ||
+      !editor?.isEditable ||
+      editor.isDestroyed ||
       !(scrollElement instanceof HTMLDivElement) ||
       !(root instanceof HTMLElement)
     ) {
       return;
     }
 
+    const original = editor.state.doc;
+    const blockElement = root.children[index];
+    if (!(blockElement instanceof HTMLElement) || !original.maybeChild(index)) return;
+    if (fromImage && original.child(index).type.name !== 'image') return;
     event.preventDefault();
     event.stopPropagation();
     dragCleanupRef.current?.();
     dragRootRef.current = root;
-    const scrollRect = scrollElement.getBoundingClientRect();
-    const blockElement = root.children[dragHandle.index];
-    if (!(blockElement instanceof HTMLElement)) {
-      return;
-    }
-    const blockRect = blockElement.getBoundingClientRect();
-    const visualRect = getBlockVisualRect(blockElement);
-    const layout = Array.from(root.children)
-      .filter((child): child is HTMLElement => child instanceof HTMLElement)
-      .map((child) => {
-        const rect = child.getBoundingClientRect();
-        return {
-          bottom: rect.bottom - scrollRect.top + scrollElement.scrollTop,
-          top: rect.top - scrollRect.top + scrollElement.scrollTop
-        };
-      });
     const gesture: DragGesture = {
       active: false,
-      blockHeight: blockRect.height,
       handle: event.currentTarget,
-      initialHandleTop: dragHandle.top,
-      layout,
+      layout: [],
       pointerId: event.pointerId,
-      pointerOffsetY: event.clientY - (scrollRect.top + dragHandle.top),
-      previewLeft: visualRect.left - scrollRect.left,
-      previewTop: visualRect.top - scrollRect.top + scrollElement.scrollTop,
-      previewWidth: visualRect.width,
-      sourceIndex: dragHandle.index,
+      sourceIndex: index,
       startX: event.clientX,
       startY: event.clientY
     };
@@ -375,18 +295,24 @@ export function useMarkdownBlockDrag({
         currentGesture.active = true;
         document.body.style.userSelect = 'none';
         document.body.style.cursor = 'grabbing';
+        // Avoid scanning every paragraph on a simple click. Never mutate the
+        // editor DOM to preview a move, as it is watched by ProseMirror.
+        const scrollRect = scrollElement.getBoundingClientRect();
+        const scale = layoutScale(scrollElement, scrollRect);
+        const localY = (value: number) => (value - scrollRect.top) / scale + scrollElement.scrollTop;
+        currentGesture.layout = Array.from(root.children, child => {
+          const rect = child.getBoundingClientRect();
+          return { bottom: localY(rect.bottom), top: localY(rect.top) };
+        });
+        const image = original.child(index).type.name === 'image' ? blockElement.querySelector('img') : null;
         const nextState: MarkdownBlockDragState = {
-          blockHeight: currentGesture.blockHeight,
+          anchor: { x: moveEvent.clientX, top: moveEvent.clientY, bottom: moveEvent.clientY },
+          image: image?.currentSrc || image?.src || null,
+          label: image?.alt || blockElement.textContent?.trim().slice(0, 60) || '移动内容块',
           dropAllowed: true,
-          handleTop: currentGesture.initialHandleTop,
-          lineTop:
-            currentGesture.layout[currentGesture.sourceIndex]?.top ?? currentGesture.previewTop,
-          pointerOffsetY: currentGesture.pointerOffsetY,
-          previewLeft: currentGesture.previewLeft,
-          previewTop: currentGesture.previewTop,
-          previewWidth: currentGesture.previewWidth,
-          sourceIndex: currentGesture.sourceIndex,
-          targetIndex: currentGesture.sourceIndex
+          lineTop: currentGesture.layout[index]?.top ?? 0,
+          sourceIndex: index,
+          targetIndex: index
         };
         dragStateRef.current = nextState;
         setDragState(nextState);
@@ -420,13 +346,21 @@ export function useMarkdownBlockDrag({
       const currentDrag = dragStateRef.current;
       dragCleanupRef.current = null;
       cleanupListeners();
-      if (commit && currentGesture.active && editor && currentDrag?.dropAllowed) {
-        reorderTopLevelBlocks(editor, currentDrag.sourceIndex, currentDrag.targetIndex);
+      if (commit && !editor.isDestroyed && editor.isEditable && editor.state.doc === original) {
+        if (currentGesture.active && currentDrag?.dropAllowed) {
+          reorderTopLevelBlocks(editor, currentDrag.sourceIndex, currentDrag.targetIndex);
+        } else if (fromImage && !currentGesture.active) {
+          editor.commands.setNodeSelection(original.resolve(0).posAtIndex(index));
+          editor.view.focus();
+        }
       }
       resetBlockDrag();
     };
-    const handlePointerUp = (upEvent: globalThis.PointerEvent) =>
+    const handlePointerUp = (upEvent: globalThis.PointerEvent) => {
+      if (upEvent.pointerId !== gesture.pointerId) return;
+      if (gesture.active) updateDragStateFromPointer(upEvent.clientX, upEvent.clientY);
       finishDrag(true, upEvent.pointerId);
+    };
     const handlePointerCancel = (cancelEvent: globalThis.PointerEvent) =>
       finishDrag(false, cancelEvent.pointerId);
     const handleKeyDown = (keyEvent: KeyboardEvent) => {
@@ -448,18 +382,33 @@ export function useMarkdownBlockDrag({
     };
   };
 
+  const handleBlockPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    if (dragHandle) startDrag(event, dragHandle.index, false);
+  };
+
+  const handleImagePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.closest('[data-note-image]') ||
+        event.pointerType === 'touch' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    const root = image.closest<HTMLElement>('.tiptap');
+    const block = root && findDirectChildBlock(image, root);
+    if (block) startDrag(event, block.index, true);
+  };
+
   useEffect(
     () => () => {
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
     },
-    []
+    [editor, canEdit, loadFailed]
   );
 
   return {
     dragHandle,
     dragState,
     handleBlockPointerDown,
+    handleImagePointerDown,
+    onPreviewReady,
     handleEditorMouseLeave,
     handleEditorMouseMove,
     handleEditorScroll

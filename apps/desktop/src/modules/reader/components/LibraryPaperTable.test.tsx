@@ -62,7 +62,7 @@ describe('library table width fitting', () => {
   it('keeps actions on one line and lets the column shrink without losing controls', () => {
     const { resize, widths } = showTable({ onRead: vi.fn() });
     resize(1100);
-    expect(widths()[widths().length - 1]).toBe(288);
+    expect(widths()[widths().length - 1]).toBe(160);
     const actions = screen.getByRole('group', { name: '条目操作：A long paper title' });
     expect(actions.className).not.toContain('overflow-x-auto');
     expect(actions.firstElementChild?.className).toContain('flex-nowrap');
@@ -78,7 +78,16 @@ describe('library table width fitting', () => {
     expect(screen.getByRole('button', { name: '移到回收站' })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     fireEvent.doubleClick(handle);
-    expect(widths()[widths().length - 1]).toBe(288);
+    expect(widths()[widths().length - 1]).toBe(160);
+  });
+
+  it('keeps all four common controls visible without reserving eight button slots', () => {
+    const { resize, widths } = showTable({ onRead: vi.fn() });
+    resize(720);
+    expect(widths()[widths().length - 1]).toBe(160);
+    expect(screen.queryByRole('button', { name: /更多操作：/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '开始阅读' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '移到回收站' })).toBeTruthy();
   });
 
   it('preserves saved action widths within the compact icon column limits', () => {
@@ -162,7 +171,10 @@ describe('library table width fitting', () => {
     expect(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)).toBeNull();
     drag(2);
     fireEvent.pointerUp(window, { clientX: 250, pointerId: 2 });
-    expect(JSON.parse(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)!)).toEqual({ title: 486 });
+    // The saved width is the unscaled share of all visible columns, not the rendered 940px.
+    const otherWidths = viewport / 2 - 420;
+    expect(JSON.parse(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)!))
+      .toEqual({ title: Math.round(940 * otherWidths / (viewport - 940)) });
     const displayed = widths()[0];
     Object.defineProperty(header, 'clientWidth', { configurable: true, value: displayed });
     fireEvent.keyDown(handle, { key: 'ArrowRight' });

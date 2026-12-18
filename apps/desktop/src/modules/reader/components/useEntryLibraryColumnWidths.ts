@@ -55,7 +55,8 @@ export const ENTRY_LIBRARY_COLUMN_WIDTH_CONFIG: Record<Exclude<EntryLibraryColum
   file: { defaultWidth: 120, minWidth: 96, maxWidth: 360 },
   parser: { defaultWidth: 120, minWidth: 96, maxWidth: 320 },
   updated: { defaultWidth: 130, minWidth: 108, maxWidth: 320 },
-  actions: { defaultWidth: 288, minWidth: 64, maxWidth: 480 }
+  // Four 28px actions, three 6px gaps, cell padding and a small resize gutter.
+  actions: { defaultWidth: 160, minWidth: 64, maxWidth: 480 }
 };
 
 export function useEntryLibraryColumnWidths({
@@ -175,9 +176,15 @@ export function useEntryLibraryColumnWidths({
     return fitColumnWidth(baseWidth, baseTableWidth - baseWidth, fittingViewportWidth);
   }, [baseTableWidth, getBaseColumnWidth, fittingViewportWidth]);
 
+  // Leave room to read a full tag column in a split pane without changing the saved pins.
+  const crowded = fittingViewportWidth && leftPinnedColumnId && rightPinnedColumnId && visibleColumns.size > 2 &&
+    fittingViewportWidth - getColumnWidth(leftPinnedColumnId) - getColumnWidth(rightPinnedColumnId) <
+      ENTRY_LIBRARY_COLUMN_WIDTH_CONFIG.tags.defaultWidth;
+  const activeRightPin = hasHorizontalOverflow && !crowded ? rightPinnedColumnId : null;
+
   const getResizeHandleProps = useCallback((columnId: EntryLibraryColumnId, label: string) => {
     const config = columnWidthConfig(columnId);
-    const resizeFromLeft = hasHorizontalOverflow && columnId === rightPinnedColumnId;
+    const resizeFromLeft = columnId === activeRightPin;
     const resizeDirection = resizeFromLeft ? -1 : 1;
     const maximumWidth = columnMaxWidth(columnId);
     const baseWidth = getBaseColumnWidth(columnId);
@@ -285,9 +292,9 @@ export function useEntryLibraryColumnWidths({
       tabIndex: 0,
       title: `拖动调整“${label}”列宽；双击恢复默认宽度`
     };
-  }, [baseTableWidth, columnMaxWidth, getBaseColumnWidth, getColumnWidth, persistWidth, viewportWidth, fittingViewportWidth, reservedWidth, hasHorizontalOverflow, rightPinnedColumnId]);
+  }, [baseTableWidth, columnMaxWidth, getBaseColumnWidth, getColumnWidth, persistWidth, viewportWidth, fittingViewportWidth, reservedWidth, activeRightPin]);
 
-  return { getColumnWidth, getResizeHandleProps, hasHorizontalOverflow, tableShellRef };
+  return { getColumnWidth, getResizeHandleProps, hasHorizontalOverflow, activeRightPin, tableShellRef };
 }
 
 function columnWidthConfig(id: EntryLibraryColumnId): ColumnWidthConfig {

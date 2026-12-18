@@ -1,8 +1,10 @@
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { ImportanceRating } from '@/modules/annotations/components/AnnotationIndicators';
 import {
   Check,
   Loader2,
-  Send,
-  Star
+  Send
 } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -51,6 +53,8 @@ export type PendingPdfTextSelection = {
 };
 
 export type PdfTextSelectionToolbarProps = {
+  onIdea?: (input: { segment: SourceSegment; text: string }) => void;
+  onExpandSentence?: () => void;
   autoTranslate?: boolean;
   visible?: boolean;
   pending: PendingPdfTextSelection | null;
@@ -64,12 +68,14 @@ export type PdfTextSelectionToolbarProps = {
 export function PdfTextSelectionToolbar(props: PdfTextSelectionToolbarProps) {
   const host = useContext(ReadingSelectionToolbarContext);
   const owner = useId();
-  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onExtractCard]);
+  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onExpandSentence, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea, props.onExtractCard]);
   useEffect(() => () => host?.release(owner), [host, owner]);
   return host ? null : <PdfTextSelectionToolbarContent {...props} />;
 }
 
 export function PdfTextSelectionToolbarContent({
+  onIdea,
+  onExpandSentence,
   autoTranslate = false,
   visible = true,
   pending: incomingPending,
@@ -316,6 +322,7 @@ export function PdfTextSelectionToolbarContent({
         translationLabel={pending.original ? '查看原文' : undefined} translationFailed={Boolean(translationError)} panel={panel} onClose={close}
         pinned={position.pinned} onTogglePin={position.toggle} dragHandleProps={position.handleProps}
         selectionAvailable={Boolean(incomingPending)} cardOnly={pending.cardOnly}
+        onExpandSentence={incomingPending && panel !== 'annotation' ? onExpandSentence : undefined}
         cardEligibility={pending.cardEligibility} onExtractCard={onExtractCard ? () => {
           if (incomingPending?.cardEligibility?.eligible) {
             onExtractCard(incomingPending.cardEligibility);
@@ -324,6 +331,7 @@ export function PdfTextSelectionToolbarContent({
         } : undefined}
         onTranslate={pending.original || onTranslate ? () => void translate() : undefined}
         onAsk={onAsk ? intent => { if (incomingPending) onAsk({ segment:incomingPending.segment, text:incomingPending.selection.text }, intent); } : undefined}
+        onIdea={onIdea ? () => { if (incomingPending) onIdea({ segment: incomingPending.segment, text: incomingPending.selection.text }); } : undefined}
         onHighlight={onApply ? () => void apply('') : undefined}
         onAnnotate={onApply ? () => { if (incomingPending) setPanel(current => current === 'annotation' ? null : 'annotation'); } : undefined}
         onCopy={() => void copy(pending.selection.text.replace(/\n+/g, ' '), '选中文字已复制')} />
@@ -372,36 +380,18 @@ export function PdfTextSelectionToolbarContent({
         <div data-material="annotation-paper" data-paper-color={color} className="mt-2 grid gap-2 border-t pt-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-muted-foreground">选区批注重要性</span>
-            <div className="flex items-center gap-0.5" aria-label="重要性星级">
-              {(['normal', 'important', 'core'] as AnnotationImportance[]).map((value, index) => (
-                <button
-                  aria-label={`设为${index + 1}星`}
-                  className="rounded p-0.5 text-amber-500 disabled:opacity-50"
-                  disabled={busy}
-                  key={value}
-                  title={`${index + 1} 星重要性`}
-                  type="button"
-                  onClick={() => setImportance(value)}
-                >
-                  <Star
-                    fill={index <= ['normal', 'important', 'core'].indexOf(importance) ? 'currentColor' : 'none'}
-                    size={16}
-                    aria-hidden="true"
-                  />
-                </button>
-              ))}
-            </div>
+            <ImportanceRating compact value={importance} disabled={busy} onChange={setImportance} />
           </div>
-          <textarea
+          <Textarea
             autoFocus
-            className="min-h-20 w-full resize-y rounded border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+            className="min-h-20 resize-y bg-background text-sm"
             placeholder="写下针对这段选中文字的批注"
             value={comment}
             onChange={(event) => setComment(event.target.value)}
           />
           <div className="flex justify-end gap-1.5">
-            <button
-              className="h-7 rounded px-2 text-xs text-muted-foreground hover:bg-muted"
+            <Button size="sm"
+              variant="ghost"
               disabled={busy}
               type="button"
               onClick={() => {
@@ -410,16 +400,15 @@ export function PdfTextSelectionToolbarContent({
               }}
             >
               取消
-            </button>
-            <button
-              className="inline-flex h-7 items-center gap-1 rounded bg-primary px-2 text-xs font-medium text-primary-foreground disabled:opacity-50"
+            </Button>
+            <Button size="sm"
               disabled={busy || !comment.trim()}
               type="button"
               onClick={() => void apply(comment)}
             >
               {saving ? <Loader2 className="animate-spin" size={13} /> : <Send size={13} />}
               保存选区批注
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

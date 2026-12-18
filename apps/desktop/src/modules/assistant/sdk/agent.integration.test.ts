@@ -457,3 +457,35 @@ describe('production agent wiring', () => {
     expect(model.doStreamCalls).toHaveLength(3);
   });
 });
+
+it('recovers an empty provider stream through a single non-streaming request', async () => {
+  const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 4, text: 4, reasoning: 0 } };
+  const model = new MockLanguageModelV3({
+    doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'stream-start', warnings: [] },
+      { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage }
+    ] }) }),
+    doGenerate: async () => ({ content: [{ type: 'text', text: '正常回答' }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] })
+  });
+  vi.mocked(createNeuinkModel).mockReturnValue(model);
+  const driver = createAgentDriver({ settings: profile, system: '', tools: {} });
+  const result = await driver.turn([{ role: 'user', content: '你好' }]);
+  expect(result.text).toBe('正常回答');
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(model.doGenerateCalls).toHaveLength(1);
+});
+
+it('reports an empty model response after one compatibility retry, not a citation failure', async () => {
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 0, text: 0, reasoning: 0 } };
+  const model = new MockLanguageModelV3({
+    doStream: async () => ({ stream: simulateReadableStream({ chunks: [
+      { type: 'stream-start', warnings: [] }, { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage }
+    ] }) }),
+    doGenerate: async () => ({ content: [], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] })
+  });
+  vi.mocked(createNeuinkModel).mockReturnValue(model);
+  const driver = createAgentDriver({ settings: profile, system: '', tools: {} });
+  await expect(driver.turn([{ role: 'user', content: '你好' }])).rejects.toThrow('模型服务未返回有效回答');
+  expect(model.doStreamCalls).toHaveLength(1);
+  expect(model.doGenerateCalls).toHaveLength(1);
+});

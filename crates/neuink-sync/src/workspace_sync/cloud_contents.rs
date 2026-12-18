@@ -68,6 +68,8 @@ fn summarize(revision: u64, changes: Vec<RemoteChange>) -> Result<Contents, Stri
                     ObjectKind::Tag => "标签", ObjectKind::SegmentNote => "片段笔记", ObjectKind::Card => "研究卡片",
                     ObjectKind::Board => "已确认构思", ObjectKind::Translation => "译文", ObjectKind::Fold => "阅读详略",
                     ObjectKind::ParseSnapshot => "阅读快照",
+                    ObjectKind::ReadingState => "阅读进度与时长",
+                    ObjectKind::UserCollection => "资料库属性配置",
                 }.into());
             for (key, label) in [("text", "内容"), ("markdown", "正文"), ("quote", "引用原文"), ("segment_count", "片段数量")] {
                 if let Some(v) = source.get(key) {

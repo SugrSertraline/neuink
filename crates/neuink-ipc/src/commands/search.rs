@@ -25,10 +25,11 @@ use tauri::Manager;
 use super::embedding_resources::{embedding_model_dir, rerank_model_dir};
 
 pub mod unified;
+pub mod hd_softor_store;
 pub mod rerank_stage;
 mod multivector_stage;
 pub mod visual;
-pub mod page_render;
+pub use crate::services::pdf_render as page_render;
 pub mod recommended_rerank_models;
 pub mod recommended_visual_models;
 pub mod recommended_text_models;
@@ -669,7 +670,7 @@ fn resolve_rerank<R: tauri::Runtime>(
     String,
 > {
     let settings = crate::storage::read_settings(app)?.rerank;
-    let assistant = crate::commands::settings::peek_assistant_profile(app).ok().flatten();
+    let assistant = crate::commands::settings::read_simple_profile(app, "search").ok().flatten();
     let provider: Option<Arc<dyn neuink_search::RerankProvider>> =
         if settings.mode == neuink_config::RerankMode::CrossEncoder {
             match settings.transport {
@@ -3425,6 +3426,13 @@ pub fn save_visual_embedding_settings<R: tauri::Runtime>(
     crate::storage::write_settings(&app, &saved)?;
     visual::invalidate_provider_cache();
     Ok(VisualEmbeddingSettingsState::from_settings(&saved.visual))
+}
+
+/// Clears the workspace HD-SoftOR reliability history. The next fused query starts
+/// again from equal channel weights.
+#[tauri::command]
+pub fn reset_hd_softor_tracker(root: PathBuf) -> Result<(), String> {
+    hd_softor_store::reset(&root)
 }
 
 /// Composed retrieval in one call: document routing, named-carrier binding, the visual

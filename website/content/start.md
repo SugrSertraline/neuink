@@ -3,7 +3,7 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 ## 推荐上手路线
 
 1. **用 MinerU 客户端完成解析**：下载并安装 MinerU 客户端，将 PDF 导入并完成解析，保留完整结果目录。
-2. **让 Neuink 读取结果目录**：在“设置 → 导入与解析”添加 MinerU 本地结果目录，打开来源列表，选择需要的论文并明确“导入到本地”。
+2. **让 Neuink 读取结果目录**：在“设置 → 导入与来源”添加 MinerU 本地结果目录，打开来源列表，选择需要的论文并明确“导入到本地”。
 3. **配置小牛翻译**：在“设置 → 翻译”展开小牛翻译，填写自己的 API Key，验证并保存，再选择对应翻译任务使用的来源。
 4. **开始阅读与记录**：在 PDF 或重排视图阅读，使用划词、段落或全文翻译，按整段、逐句或纯中文显示，并分屏整理笔记。
 5. **按需选择大模型**：需要论文问答、辅助整理或 TextFold 阅读详略时，再配置自己的模型；也可接入本机已安装并登录的 Codex 等 Agent。
@@ -16,9 +16,11 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 
 当前支持 **Windows 10 / Windows 11 x64**。手册介绍当前产品能力，下载包的具体版本与内容以对应发行说明为准。
 
-**[下载 Windows x64 便携版（ZIP，CDN 直链）](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [GitHub 发行记录](https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832)
+**[下载 Windows x64 便携版（ZIP，CDN 直链）](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [GitHub 历史版本](https://github.com/SugrSertraline/neuink/releases)
 
-当前便携包约 593 MB，为 2026 年 11 月 18 日更新构建，11 月 19 日打包；版本为 `0.1.4-beta.3`，构建标识 `20261118.234832`。CDN 与上方 GitHub 发行入口提供同一构建，选择适合自己网络的下载方式即可。
+七牛云提供 **0.1.5-alpha.1** 预览版，构建 `20261217.002925`，约 725.1 MB。下载后可核对 [SHA-256 校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt)。GitHub 历史版本保留过去发布的包。
+
+[本版更新与操作说明](updates.md) · [应用源码 5e3585f](https://github.com/SugrSertraline/neuink/commit/5e3585f5819d4f9337bdf2d4e9242fb0fba7dbed)
 
 将整个压缩包解压到可写文件夹，再运行 Neuink.exe；不要在压缩包内运行。保留随包资源，成品无需安装 Node.js 或 Rust，系统需有 WebView2 Runtime。macOS 版本已停止提供和维护。
 
@@ -56,7 +58,7 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 
 基础阅读、整理和笔记无需登录。Windows 便携版默认使用程序旁的 data，首次启动建立 data/library。把程序放在可写目录，保存并退出后复制整个程序文件夹，可携带到另一台 Windows 电脑；本地 Agent 仍需在该电脑单独安装和登录。
 
-解析、翻译和 AI 按需调用所选服务。云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/beta/deploy/server/README.md)，可自行部署并连接，也可完全不用。账号解析使用已部署的 Neuink 后端，不是下载客户端后自动获得的公共解析服务。详见[可选同步](sync.md)和[数据备份](data.md)。
+解析、翻译和 AI 按需调用所选服务。云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/alpha/deploy/server/README.md)，可自行部署并连接，也可完全不用。账号解析使用已部署的 Neuink 后端，不是下载客户端后自动获得的公共解析服务。详见[可选同步](sync.md)和[数据备份](data.md)。
 
 ## 继续探索
 
@@ -66,4 +68,4 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 
 ## 新手引导与演示数据
 
-当前新手引导入口暂时隐藏，已有进度保留；可按本页流程上手。离线演示取决于安装包是否包含对应资源，缺少时不会自动下载论文。教程图用于说明功能，下载包不包含截图中的个人资料。
+本版已移除新手引导和演示导入入口。下载包不含示例论文和截图中的个人资料。需要查看 MinerU 客户端的导入步骤时，打开“设置 → 导入与来源”，选择“查看客户端导入图文教程”。

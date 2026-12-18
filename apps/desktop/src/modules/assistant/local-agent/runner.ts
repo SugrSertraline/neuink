@@ -62,7 +62,7 @@ import type { LocalAgentSession } from './session';
 
 export async function runLocalAgentHarness(inputOptions: RunAssistantHarnessOptions, session: LocalAgentSession,
   onSession: (session: LocalAgentSession) => void): Promise<GroundedAnswer> {
-  if (!readLocalAgentEnabled()) throw new Error('本地 Agent 已关闭，请在设置 → 检索与工具中启用。');
+  if (!readLocalAgentEnabled()) throw new Error('本地 Agent 已关闭，请在设置 → Agent 与权限中启用。');
   inputOptions.abortSignal?.throwIfAborted();
   const result = await runDurableHarness(inputOptions, options => executeLocalAgent(options, session, onSession));
   if (result.localAgentSession) onSession(result.localAgentSession);
@@ -74,7 +74,7 @@ async function executeLocalAgent(inputOptions: RunAssistantHarnessOptions, sessi
   const lifetime = new AbortController();
   const options = {...inputOptions,abortSignal:AbortSignal.any([lifetime.signal,...(inputOptions.abortSignal ? [inputOptions.abortSignal] : [])])};
   try {
-    if (!readLocalAgentEnabled()) throw new Error('本地 Agent 已关闭，请在设置 → 检索与工具中启用。');
+    if (!readLocalAgentEnabled()) throw new Error('本地 Agent 已关闭，请在设置 → Agent 与权限中启用。');
     options.abortSignal?.throwIfAborted();
     if (!options.conversationId) throw new Error('请先创建对话。');
     const runId = crypto.randomUUID();

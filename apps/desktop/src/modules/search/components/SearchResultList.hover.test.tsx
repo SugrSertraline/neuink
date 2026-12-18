@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./SearchResultPreview', () => ({
@@ -22,7 +22,7 @@ beforeAll(() => {
 });
 
 describe('SearchResultList hover preview', () => {
-  afterEach(() => document.body.replaceChildren());
+  afterEach(cleanup);
 
   it('opens the preview from a native hover trigger around the command item', async () => {
     render(
@@ -36,9 +36,11 @@ describe('SearchResultList hover preview', () => {
       </Command>
     );
 
-    fireEvent.pointerEnter(
-      document.querySelector<HTMLElement>('[data-slot="hover-card-trigger"]')!,
-    );
+    const trigger = document.querySelector<HTMLElement>('[data-slot="hover-card-trigger"]')!;
+    fireEvent.pointerEnter(trigger);
+    expect(screen.queryByText('搜索预览内容')).toBeNull();
+    // jsdom's generic pointer events lack the buttons field used by the shared drag guard.
+    fireEvent(trigger, new MouseEvent('pointermove', { bubbles: true, buttons: 0 }));
 
     expect(await screen.findByText('搜索预览内容')).toBeTruthy();
   });

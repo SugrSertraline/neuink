@@ -50,9 +50,24 @@ export async function observeWorkspaceContext(options: {
     entryId: contextSnapshot.active_note.entry_id, noteId: contextSnapshot.active_note.note_id,
     noteTitle: contextSnapshot.active_note.note_title
   } : null);
+  const snapshotPinnedByKey = new Map(
+    (contextSnapshot?.pinned_segments ?? []).map(item => [`${item.entry_id}:${item.segment_uid}`, item])
+  );
   const pinned = await Promise.all((assistantContext?.items ?? []).filter(item => item.kind === 'segment').map(async item => {
     const context_ref = await selectionContextRef(item);
-    return { entry_id: item.entryId, segment_uid: item.segmentUid, revision: context_ref.slice(context_ref.lastIndexOf(':') + 1), context_ref };
+    const snapshotMeta = snapshotPinnedByKey.get(`${item.entryId}:${item.segmentUid}`);
+    const segmentType = snapshotMeta?.segment_type ?? item.segmentType;
+    const pageIdx = snapshotMeta?.page_idx ?? item.pageIdx;
+    const imageId = snapshotMeta?.has_image && snapshotMeta.image_id ? snapshotMeta.image_id : undefined;
+    return {
+      entry_id: item.entryId,
+      segment_uid: item.segmentUid,
+      revision: context_ref.slice(context_ref.lastIndexOf(':') + 1),
+      context_ref,
+      ...(typeof pageIdx === 'number' ? { page_idx: pageIdx } : {}),
+      ...(segmentType ? { segment_type: segmentType } : {}),
+      ...(imageId ? { has_image: true, image_id: imageId } : {})
+    };
   }));
   const references: WorkspaceReference[] = composerSnapshot?.mentions.length
     ? await Promise.all(composerSnapshot.mentions.map(async mention => {

@@ -24,6 +24,8 @@ import type { SegmentRegionItem } from './types';
 const DEFAULT_PAGE_ASPECT_RATIO = 1.414;
 const TEXT_LAYER_RENDER_DELAY_MS = 240;
 const RESIZE_RASTER_DELAY_MS = 140;
+// A render holds both a scratch canvas and the visible bitmap.
+const MAX_PAGE_BITMAP_PIXELS = 8_000_000;
 
 export type PdfTextSelectionHighlight = {
   active?: boolean;
@@ -37,6 +39,7 @@ function PdfCanvasPageImpl({
   pageWidth,
   pdfDocument,
   renderPriority,
+  pixelLimit = MAX_PAGE_BITMAP_PIXELS,
   renderEnabled,
   originalContentWindows = null,
   searchActive = false,
@@ -46,6 +49,7 @@ function PdfCanvasPageImpl({
   pageWidth: number;
   pdfDocument: PDFDocumentProxy;
   renderPriority: 'preload' | 'visible';
+  pixelLimit?: number;
   renderEnabled: boolean;
   originalContentWindows?: readonly SegmentRegionItem['bbox'][] | null;
   searchActive?: boolean;
@@ -57,11 +61,15 @@ function PdfCanvasPageImpl({
   const rasterJobRef = useRef<PdfRenderJobHandle | null>(null);
   const renderPriorityRef = useRef(renderPriority);
   const hasRenderedPageRef = useRef(false);
+  const renderedPixelLimit = useRef(0);
+  // Retain the existing, sharper bitmap through typical one/two-card fits.
+  // Large reductions still release excess pixels, as do tighter memory budgets.
   const renderedPageWidthRef = useRef<number | null>(null);
   const pageAspectRatioRef = useRef(DEFAULT_PAGE_ASPECT_RATIO);
   const searchActiveRef = useRef(searchActive);
   const searchQueryRef = useRef(searchQuery);
   const [pageSize, setPageSize] = useState<{ height: number; width: number } | null>(null);
+  const textForBitmap = useRef<typeof pageSize>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderAttempt, setRenderAttempt] = useState(0);
 
@@ -127,7 +135,14 @@ function PdfCanvasPageImpl({
     const canvas = canvasRef.current;
     const textLayerElement = textLayerRef.current;
     if (!canvas || !textLayerElement) return undefined;
-    if (hasRenderedPageRef.current && renderedPageWidthRef.current === pageWidth) {
+    const painted = renderedPageWidthRef.current;
+    // More visible pages change the allowance, even if both limits exceed
+    // the device-resolution bitmap. In that case PDF.js would paint identical pixels.
+    const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const fullPixels = painted ? Math.ceil(painted * painted * pageAspectRatioRef.current * deviceScale ** 2) : 0;
+    const effectiveLimit = (limit: number) => Math.min(fullPixels, MAX_PAGE_BITMAP_PIXELS, limit);
+    if (hasRenderedPageRef.current && painted && pageWidth <= painted && pageWidth >= painted * 0.45 &&
+        effectiveLimit(renderedPixelLimit.current) === effectiveLimit(pixelLimit) && !renderError) {
       return undefined;
     }
 
@@ -170,7 +185,8 @@ function PdfCanvasPageImpl({
           throw new Error('PDF 页面尺寸无效，无法绘制。');
         }
         const nextSize = { width: viewport.width, height: viewport.height };
-        const outputScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const outputScale = Math.min(deviceScale, Math.sqrt(Math.min(MAX_PAGE_BITMAP_PIXELS, pixelLimit) / (viewport.width * viewport.height)));
         renderCanvas = document.createElement('canvas');
         const renderContext = renderCanvas.getContext('2d');
         const visibleContext = canvas.getContext('2d');
@@ -217,6 +233,7 @@ function PdfCanvasPageImpl({
         canvas.dataset.pdfRendered = 'true';
         pageAspectRatioRef.current = baseViewport.height / baseViewport.width;
         hasRenderedPageRef.current = true;
+        renderedPixelLimit.current = pixelLimit;
         renderedPageWidthRef.current = pageWidth;
         setPageSize(nextSize);
       } catch (caught) {
@@ -259,7 +276,7 @@ function PdfCanvasPageImpl({
       if (rasterJobRef.current === job) rasterJobRef.current = null;
       cancelActiveRender?.();
     };
-  }, [pageIdx, pageWidth, pdfDocument, renderAttempt, renderEnabled]);
+  }, [pageIdx, pageWidth, pdfDocument, pixelLimit, renderAttempt, renderEnabled]);
 
   useEffect(() => {
     const textLayerElement = textLayerRef.current;
@@ -268,7 +285,8 @@ function PdfCanvasPageImpl({
       !renderEnabled ||
       renderPriority !== 'visible' ||
       !hasRenderedPageRef.current ||
-      renderedPageWidthRef.current !== pageWidth ||
+      !renderedPageWidthRef.current || renderedPageWidthRef.current < pageWidth ||
+      textForBitmap.current === pageSize ||
       !pageRef.current ||
       !pageSize
     ) {
@@ -306,6 +324,7 @@ function PdfCanvasPageImpl({
               textLayerElement.style.setProperty('--min-font-size', minFontSize);
             }
             textLayerElement.replaceChildren(...stagingLayer.childNodes);
+            textForBitmap.current = pageSize;
             applyPdfTextSearchHighlights(
               textLayerElement,
               searchQueryRef.current,
@@ -362,7 +381,7 @@ function PdfCanvasPageImpl({
       />
       {!pageSize && !renderError ? (
         <div className="absolute inset-0 z-[3] grid place-items-center text-xs text-muted-foreground">
-          <Loader2 className="animate-spin" size={16} aria-hidden="true" />
+          <Loader2 className="animate-spin text-primary motion-reduce:animate-none" size={20} aria-hidden="true" />
         </div>
       ) : null}
       {renderError ? (
@@ -425,7 +444,7 @@ export function PdfTextSelectionHighlightLayer({
 }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-[2]" aria-hidden="true">
-      {highlights.map(({ active = false, color, id, rect }) => (
+      {mergeHighlightRows(highlights).map(({ active = false, color, id, rect }) => (
         <span
           className={`absolute rounded-[1px] ${active ? 'pdf-annotation-highlight-active' : ''}`}
           data-pdf-annotation-active={active ? 'true' : undefined}
@@ -475,8 +494,11 @@ function textSelectionHighlightStyle(
 ) {
   const [x0, y0, x1, y1] = rect;
   return {
-    backgroundColor: textSelectionColor(color),
+    backgroundColor: textSelectionColor(color).replace(/0\.9(?:5)?\)/, '0.18)'),
+    borderBottom: `2px solid ${textSelectionColor(color)}`,
+    boxSizing: 'border-box' as const,
     mixBlendMode: 'multiply' as const,
+
     left: `${x0 / 10}%`,
     top: `${y0 / 10}%`,
     width: `${Math.max(0.4, x1 - x0) / 10}%`,
@@ -485,8 +507,28 @@ function textSelectionHighlightStyle(
 }
 
 function textSelectionColor(color: AnnotationHighlightColor) {
-  if (color === 'green') return 'rgb(110 231 183 / 0.38)';
-  if (color === 'blue') return 'rgb(125 211 252 / 0.38)';
-  if (color === 'pink') return 'rgb(249 168 212 / 0.38)';
-  return 'rgb(253 224 71 / 0.4)';
+  if (color === 'green') return 'rgb(5 150 105 / 0.9)';
+  if (color === 'blue') return 'rgb(2 132 199 / 0.9)';
+  if (color === 'pink') return 'rgb(219 39 119 / 0.9)';
+  return 'rgb(202 138 4 / 0.95)';
+}
+
+// PDF text runs can describe one visual line with overlapping boxes and slightly
+// different baselines. Merge only overlapping runs of the same colour and row.
+function mergeHighlightRows(highlights: PdfTextSelectionHighlight[]) {
+  const rows: PdfTextSelectionHighlight[] = [];
+  for (const item of [...highlights].sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0])) {
+    const [left, top, right, bottom] = item.rect;
+    const row = rows.find(candidate => {
+      const [x0, y0, x1, y1] = candidate.rect;
+      const overlap = Math.min(bottom, y1) - Math.max(top, y0);
+      return candidate.color === item.color && overlap >= Math.max(bottom - top, y1 - y0) * 0.65
+        && left <= x1 + 0.5 && right >= x0 - 0.5;
+    });
+    if (row) {
+      row.rect = [Math.min(row.rect[0], left), Math.min(row.rect[1], top), Math.max(row.rect[2], right), Math.max(row.rect[3], bottom)];
+      row.active = row.active || item.active;
+    } else rows.push({ ...item, rect: [...item.rect] });
+  }
+  return rows;
 }
