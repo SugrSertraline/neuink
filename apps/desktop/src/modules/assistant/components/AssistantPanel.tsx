@@ -73,10 +73,12 @@ import type {
   AssistantActiveNote,
   AssistantActiveSegment,
   AssistantActiveSurfaceSnapshot,
+  AssistantChatQuoteInput,
   AssistantComposerSnapshot,
   AssistantContext,
   AssistantContextInput,
   AssistantEntryMetaProposal,
+  AssistantLocateMessageTarget,
   AssistantNoteProposal,
   AssistantTagProposal
 } from '@/shared/types/assistant';
@@ -101,6 +103,11 @@ import {
 } from './assistantRunController';
 import { findAssistantBackgroundRun, getAssistantBackgroundRuns, getAssistantMessageQueues, guardAssistantView, queueAssistantBackgroundRun, stopAssistantBackgroundRun, syncAssistantMessageQueueConversation, type AssistantBackgroundRunSnapshot, type AssistantMessageQueueSnapshot } from './assistantBackgroundRuns';
 import { subscribeAssistantConversationNavigation } from './assistantConversationNavigation';
+import {
+  resolveAssistantQuoteBlocks,
+  subscribeAssistantChatQuote,
+  subscribeLocateAssistantMessage
+} from './assistantChatQuote';
 import { AssistantMessageQueue } from './AssistantMessageQueue';
 import { AssistantBackgroundTasks } from './AssistantBackgroundTasks';
 import {
@@ -254,6 +261,12 @@ export function AssistantPanel({
       : { mentions: [], text: '' }
   );
   const [composerPrefill, setComposerPrefill] = useState<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<{ id: string; quote: AssistantChatQuoteInput } | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [pendingLocateTarget, setPendingLocateTarget] = useState<AssistantLocateMessageTarget | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const highlightedBlocksRef = useRef<HTMLElement[]>([]);
+  const quoteSequenceRef = useRef(0);
   const [messageQueues, setMessageQueues] = useState<AssistantMessageQueueSnapshot[]>([]);
   const [busy, setBusy] = useState(false);
   const [compactingConversationId, setCompactingConversationId] = useState<string | null>(null);
@@ -447,6 +460,13 @@ export function AssistantPanel({
       setStreamingMessageId(null);
       setToolEventsByMessageId({});
       setNoteProposalsByMessageId({});
+      setPendingQuote(null);
+      setHighlightedMessageId(null);
+      for (const block of highlightedBlocksRef.current) {
+        block.removeAttribute('data-chat-quote-target');
+      }
+      highlightedBlocksRef.current = [];
+      setPendingLocateTarget(null);
       composerImages.clearImages();
     }
     const syncBackgroundRun = (finished?: AssistantBackgroundRunSnapshot) => {
@@ -745,6 +765,151 @@ export function AssistantPanel({
   const navigateConversation = useStableEvent((id: string) => { void openConversation(id); });
   useEffect(() => root ? subscribeAssistantConversationNavigation(root, request => navigateConversation(request.conversationId)) : undefined,
     [root, navigateConversation]);
+
+  const queueChatQuote = useStableEvent((quote: AssistantChatQuoteInput, requestId?: string) => {
+    if (composerDisabled) {
+      notify({
+        title: '当前无法引用到输入框',
+        description: !root ? '请先打开资料库。' : '请先在设置中配置模型或启用本地 Agent。'
+      });
+      return;
+    }
+    setResearchMode(false);
+    setHistoryOpen(false);
+    quoteSequenceRef.current += 1;
+    setPendingQuote({ id: requestId ?? String(quoteSequenceRef.current), quote });
+  });
+
+  const copySelectedChatText = useStableEvent((text: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text)
+        .then(() => notify({ title: '已复制到剪贴板', tone: 'success' }))
+        .catch(() => notify({ title: '复制失败', tone: 'danger' }));
+    }
+  });
+
+  const clearQuoteHighlight = useStableEvent(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setHighlightedMessageId(null);
+    for (const block of highlightedBlocksRef.current) {
+      block.removeAttribute('data-chat-quote-target');
+    }
+    highlightedBlocksRef.current = [];
+  });
+
+  const highlightMessage = useStableEvent((messageId: string) => {
+    clearQuoteHighlight();
+    setHighlightedMessageId(messageId);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId((current) => (current === messageId ? null : current));
+      highlightTimerRef.current = null;
+    }, 1800);
+  });
+
+  const highlightBlocks = useStableEvent((blocks: HTMLElement[]) => {
+    clearQuoteHighlight();
+    for (const block of blocks) {
+      block.setAttribute('data-chat-quote-target', 'true');
+    }
+    highlightedBlocksRef.current = blocks;
+    highlightTimerRef.current = window.setTimeout(() => {
+      for (const block of blocks) {
+        block.removeAttribute('data-chat-quote-target');
+      }
+      if (highlightedBlocksRef.current === blocks) {
+        highlightedBlocksRef.current = [];
+      }
+      highlightTimerRef.current = null;
+    }, 2000);
+  });
+
+  const scrollToMessageElement = useStableEvent((target: AssistantLocateMessageTarget) => {
+    const container = messagesScrollRef.current;
+    if (!container) return false;
+    const messageElement = [...container.querySelectorAll<HTMLElement>('[data-assistant-message-id]')]
+      .find((element) => element.dataset.assistantMessageId === target.messageId);
+    if (!messageElement) return false;
+    pauseAutoScroll();
+
+    if (target.role === 'assistant' && target.quoteAnchor) {
+      const region = messageElement.querySelector<HTMLElement>('[data-chat-quote-region="true"]');
+      const blocks = region ? resolveAssistantQuoteBlocks(region, target) : [];
+      if (blocks.length > 0) {
+        const primary = blocks[0];
+        const blockHeight = primary.getBoundingClientRect().height;
+        const containerHeight = container.clientHeight;
+        const align: ScrollLogicalPosition = containerHeight > 0 && blockHeight > containerHeight * 0.6
+          ? 'start'
+          : 'center';
+        primary.scrollIntoView({ behavior: 'smooth', block: align });
+        highlightBlocks(blocks);
+        return true;
+      }
+    }
+
+    messageElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    highlightMessage(target.messageId);
+    return true;
+  });
+
+  const locateMessage = useStableEvent((target: AssistantLocateMessageTarget) => {
+    setResearchMode(false);
+    setHistoryOpen(false);
+    if (target.conversationId && target.conversationId !== conversation?.id) {
+      setPendingLocateTarget(target);
+      void openConversation(target.conversationId).then((opened) => {
+        if (!opened) {
+          setPendingLocateTarget((current) => (current?.messageId === target.messageId ? null : current));
+          notify({ title: '未找到原消息', description: '对应对话可能已被删除。' });
+        }
+      });
+      return;
+    }
+    const index = visibleMessages.findIndex((item) => item.message_id === target.messageId);
+    if (index < 0) {
+      notify({ title: '未找到原消息', description: '该消息不在当前对话记录中。' });
+      return;
+    }
+    const requiredLimit = visibleMessages.length - index;
+    if (requiredLimit > messageRenderLimit) {
+      setMessageRenderLimit(requiredLimit);
+      setPendingLocateTarget(target);
+      return;
+    }
+    if (!scrollToMessageElement(target)) {
+      setPendingLocateTarget(target);
+    }
+  });
+
+  useEffect(() => {
+    if (!pendingLocateTarget) return;
+    const index = visibleMessages.findIndex((item) => item.message_id === pendingLocateTarget.messageId);
+    if (index < 0) return;
+    const requiredLimit = visibleMessages.length - index;
+    if (requiredLimit > messageRenderLimit) {
+      setMessageRenderLimit(requiredLimit);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (scrollToMessageElement(pendingLocateTarget)) {
+        setPendingLocateTarget(null);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messageRenderLimit, pendingLocateTarget, scrollToMessageElement, visibleMessages]);
+
+  useEffect(() => () => {
+    clearQuoteHighlight();
+  }, [clearQuoteHighlight]);
+
+  useEffect(() => root ? subscribeAssistantChatQuote(root, request => queueChatQuote(request.quote, request.id)) : undefined,
+    [root, queueChatQuote]);
+
+  useEffect(() => root ? subscribeLocateAssistantMessage(root, target => locateMessage(target)) : undefined,
+    [root, locateMessage]);
 
   const toggleConversationHistory = async () => {
     if (historyOpen) {
@@ -1269,9 +1434,12 @@ export function AssistantPanel({
             contentRef={messagesContentRef}
             endRef={messagesEndRef}
             hiddenMessageCount={hiddenMessageCount}
+            highlightedMessageId={highlightedMessageId}
             messageBatchSize={INITIAL_MESSAGE_RENDER_LIMIT}
             messagesAtBottom={messagesAtBottom}
             noteProposalsByMessageId={noteProposalsByMessageId}
+            quoteDisabled={composerDisabled}
+            quoteDisabledTitle={!root ? '请先打开资料库' : '请先在设置中配置模型或启用本地 Agent'}
             renderedMessages={renderedMessages}
             scrollRef={messagesScrollRef}
             streamingMessageId={streamingMessageId}
@@ -1280,10 +1448,13 @@ export function AssistantPanel({
             onApplyEntryMetaProposal={handleMessageApplyEntryMetaProposal}
             onApplyNoteProposal={handleMessageApplyNoteProposal}
             onApplyTagProposal={handleMessageApplyTagProposal}
+            onCopySelection={copySelectedChatText}
             onLoadEarlier={() =>
               setMessageRenderLimit((current) => current + INITIAL_MESSAGE_RENDER_LIMIT)
             }
+            onOpenMessage={locateMessage}
             onOpenSource={handleMessageOpenSource}
+            onQuoteSelection={(quote) => queueChatQuote(quote)}
             onAddSciverseSource={onAddSciverseSource}
             onRegenerateNoteProposal={handleMessageRegenerateNoteProposal}
             onRejectEntryMetaProposal={handleMessageRejectEntryMetaProposal}
@@ -1417,6 +1588,8 @@ export function AssistantPanel({
             disabled={composerDisabled}
             draftQuestion={composerPrefill ?? draftQuestion}
             appendReadingQuestion={!composerPrefill && Boolean(draftQuestion)}
+            pendingQuote={pendingQuote}
+            onPendingQuoteConsumed={() => setPendingQuote(null)}
             entries={selectableContextEntries}
             tags={tags}
             resetKey={composerResetKey}

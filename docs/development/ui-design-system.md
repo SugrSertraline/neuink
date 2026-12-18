@@ -1,5 +1,11 @@
 # NeuInk UI 设计与交互规范
 
+### 助手消息划词引用（2026-12-18）
+
+在助手聊天记录（Agent 回复与用户历史消息）以及工作区“完整回复”只读页签（`AssistantReplyReader`）中划选正文文本时，在选区附近弹出轻量浮动工具栏（`ChatSelectionToolbar`，经 Portal 渲染，复用 `calculateFloatingToolbarLayout` 与共享 `Button`、语义色和 Lucide 图标，无新增 UI 依赖），提供「引用」与「复制」两项操作。流式生成中的消息、消息头操作区、执行详情与跨消息选区不触发浮条；提取文本时自动去重 KaTeX 数学公式双层 DOM，并忽略芯片移除按钮。
+
+瞬时选区与浮条状态归 `ChatSelectionToolbar` 持有，原消息列表（`AssistantPanel`）与完整回复页（`AssistantReplyReader`）继续独占纵向滚动，不新增滚动容器或拖动手势；滚动列表、点击浮条外区域、窗口尺寸变化或按 `Escape` 均立即收起浮条。点击「引用」后通过 TipTap 既有 `contextMention` 原子节点（`kind: 'quote'`）插入当前输入框光标处并聚焦（不覆盖未发送草稿，支持单句穿插多段引用与 `Ctrl+Z` 撤销），仅序列化为 `[C#]` 与 `workspace_context.references` 中的有界引文快照，不进入资料库检索范围或文献上下文列表；模型未就绪或资料库未打开时禁用「引用」并保留「复制」。输入框与历史消息中的引用芯片复用 `AssistantContextChip`（HoverCard 以安全纯文本预览完整引文），点击用户消息引用滚回并高亮原用户气泡，点击助手回复引用则按划词时记录的语义块锚点（`blockIndex` / `endBlockIndex` 与前后上下文）精确滚回并短暂高亮命中的具体小段落（超长块顶部对齐）。本次尚未在原生 Tauri 窗口完成视觉与真实模型实测验收。
+
 ### 刊会评级
 
 条目概览按刊会显示适用的目录年份和 JCR 报告年份，保留用户原来的字段值。阅读器的「标签与属性」对话框持有候选和勾选状态。DialogBody 独占纵向滚动，Tab、空格、Enter 和 Escape 沿用共享控件，未增加拖动。新旧值不同时，明确勾选更新并提交后才写入。不同学科的 JCR 分区不一致时展示各分区，由用户决定。外部托管的条目只在概览展示实时结果。

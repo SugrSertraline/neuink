@@ -55,6 +55,7 @@ import type {
   AssistantComposerMention,
   AssistantEntryMetaProposal,
   AssistantImageAttachment,
+  AssistantLocateMessageTarget,
   AssistantNoteProposal,
   AssistantTagProposal,
   AssistantTaskPlan
@@ -74,6 +75,7 @@ import { visibleAssistantAnswer } from '../sdk/assistantAnswerMarkup';
 
 type ChatMessageProps = {
   reading?: boolean;
+  highlighted?: boolean;
   awaitingApproval?: boolean;
   proposalsDisabled?: boolean;
   decidingProposalId?: string | null;
@@ -84,6 +86,7 @@ type ChatMessageProps = {
   onApplyNoteProposal?: (proposal: AssistantNoteProposal) => void;
   onApplyEntryMetaProposal?: (proposal: AssistantEntryMetaProposal) => void;
   onApplyTagProposal?: (proposal: AssistantTagProposal) => void;
+  onOpenMessage?: (target: AssistantLocateMessageTarget) => void;
   onOpenSource: (source: ConversationSourceLink) => void;
   onAddSciverseSource?: (
     source: Extract<ConversationSourceLink, { provider: 'sciverse' }>
@@ -97,6 +100,7 @@ type ChatMessageProps = {
 
 function ChatMessageComponent({
   reading = false,
+  highlighted = false,
   awaitingApproval = false,
   proposalsDisabled = false,
   decidingProposalId,
@@ -107,6 +111,7 @@ function ChatMessageComponent({
   onApplyNoteProposal,
   onApplyEntryMetaProposal,
   onApplyTagProposal,
+  onOpenMessage,
   onOpenSource,
   onAddSciverseSource,
   onRegenerateNoteProposal,
@@ -150,25 +155,38 @@ function ChatMessageComponent({
   const answerContent = message.role === 'assistant'
     ? <PaperAnswerContent message={message} content={content} sources={sourceLinks} discovered={discoveredSciverseSources}
       streaming={streaming} onOpenSource={onOpenSource} onImport={onAddSciverseSource}
-      renderMarkdown={text => <MarkdownMessageContent content={text} sources={sourceLinks} streaming={streaming} onOpenSource={onOpenSource} />} />
-    : <MarkdownMessageContent content={content} sources={sourceLinks} mentions={mentions} streaming={streaming} onOpenSource={onOpenSource} />;
+      renderMarkdown={text => <MarkdownMessageContent content={text} sources={sourceLinks} streaming={streaming} onOpenMessage={onOpenMessage} onOpenSource={onOpenSource} />} />
+    : <MarkdownMessageContent content={content} sources={sourceLinks} mentions={mentions} streaming={streaming} onOpenMessage={onOpenMessage} onOpenSource={onOpenSource} />;
+  const quotableAnswer = (
+    <div
+      data-chat-quote-region="true"
+      data-chat-quote-streaming={streaming ? 'true' : undefined}
+      data-quote-conversation-id={message.conversation_id}
+      data-quote-message-id={message.message_id}
+      data-quote-message-role={message.role}
+    >
+      {answerContent}
+    </div>
+  );
   if (reading) return <div className="min-w-0 text-base leading-7 [overflow-wrap:anywhere]">
-    {answerContent}
+    {quotableAnswer}
     {diagrams.map(event => <ToolDiagram key={event.id} event={event} onOpenSource={onOpenSource} />)}
     {(sourceLinks.length > 0 || discoveredSciverseSources.length > 0) && <SourceLinkList discoveredSciverseSources={discoveredSciverseSources} sources={sourceLinks} onOpenSource={onOpenSource} />}
   </div>;
 
   return (
     <article aria-label={message.role === 'user' ? '你的消息' : 'Neuink 的回复'}
+      data-assistant-message-id={message.message_id}
+      data-highlighted={highlighted ? 'true' : undefined}
       className={`assistant-message-row group/reply mb-3 flex min-w-0 items-start gap-1.5 ${message.role === 'user' ? 'flex-row-reverse pl-5' : 'pr-3'}`}>
       <span aria-hidden="true" className={`assistant-message-avatar mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border ${message.role === 'user' ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground'}`}>
         {message.role === 'user' ? <UserRound size={14} /> : <Bot size={14} />}
       </span>
       <div
         data-message-role={message.role}
-        className={`assistant-chat-message min-w-0 max-w-full rounded-lg border px-2.5 py-2 text-sm leading-6 ${
+        className={`assistant-chat-message min-w-0 max-w-full rounded-lg border px-2.5 py-2 text-sm leading-6 transition-shadow ${
           message.role === 'user' ? 'rounded-tr-none bg-accent text-accent-foreground' : 'flex-1 rounded-tl-none bg-card text-card-foreground'
-        }`}
+        } ${highlighted ? 'ring-2 ring-primary/70' : ''}`}
       >
       <div className={`mb-2 flex min-w-0 items-center gap-2 ${message.role === 'user' ? 'justify-end' : 'justify-between'}`}>
         <span className="text-[11px] font-medium text-muted-foreground">{message.role === 'user' ? '你' : 'Neuink'}</span>
@@ -206,7 +224,7 @@ function ChatMessageComponent({
       ) : null}
       {extraContextItems.length > 0 ? <AssistantContextSummary items={extraContextItems} plan={contextPlan} onOpenSource={onOpenSource} /> : null}
       {message.role === 'user' && attachedImages.length > 0 ? <MessageImageGrid images={attachedImages} /> : null}
-      {content.trim() || message.role === 'assistant' ? answerContent : null}
+      {content.trim() || message.role === 'assistant' ? quotableAnswer : null}
       {diagrams.map(event => <ToolDiagram key={event.id} event={event} onOpenSource={onOpenSource} />)}
       {message.role === 'assistant' && resolvedNoteProposals.length > 0 ? (
         <NoteProposalList
@@ -1205,19 +1223,21 @@ function statusLabel(status: AssistantToolTraceEvent['status']) {
 export const MarkdownMessageContent = memo(function MarkdownMessageContent({
   content,
   mentions,
+  onOpenMessage,
   onOpenSource,
   sources,
   streaming
 }: {
   content: string;
   mentions?: AssistantComposerMention[];
+  onOpenMessage?: (target: AssistantLocateMessageTarget) => void;
   onOpenSource: (source: ConversationSourceLink) => void;
   sources: ConversationSourceLink[];
   streaming: boolean;
 }) {
   const markdown = normalizeMathDelimiters(content);
-  const citationState = useRef({ sources, mentions, onOpenSource });
-  citationState.current = { sources, mentions, onOpenSource };
+  const citationState = useRef({ sources, mentions, onOpenMessage, onOpenSource });
+  citationState.current = { sources, mentions, onOpenMessage, onOpenSource };
   const renderPre = useMemo<NonNullable<Components['pre']>>(() => ({ children, node }) => {
     const code = node?.children[0];
     if (code?.type === 'element' && code.tagName === 'code'
@@ -1235,7 +1255,7 @@ export const MarkdownMessageContent = memo(function MarkdownMessageContent({
             const contextMarker = href?.match(/^#neuink-context-C([1-9]\d*)-O\d+$/)?.[1];
             if (contextMarker) {
               const mention = citationState.current.mentions?.find(item => item.marker === `[C${contextMarker}]` || item.marker === `C${contextMarker}`);
-              return mention ? <AssistantMentionChip mention={mention} onOpenSource={source => citationState.current.onOpenSource(source)} />
+              return mention ? <AssistantMentionChip mention={mention} onOpenMessage={citationState.current.onOpenMessage} onOpenSource={source => citationState.current.onOpenSource(source)} />
                 : <span>[C{contextMarker}]</span>;
             }
             const citation = citationFromHref(href);

@@ -108,6 +108,10 @@ import { unsavedSurface } from './editRecoveryNavigation';
 import type { PdfJumpRequest } from '../modules/reader/types';
 import { SearchDialog } from '../modules/search/components/SearchDialog';
 import { AssistantReplyActionsContext } from '../modules/assistant/components/AssistantReplyActionsContext';
+import {
+  requestAssistantChatQuote,
+  requestLocateAssistantMessage
+} from '../modules/assistant/components/assistantChatQuote';
 import { ResearchPaperActionsProvider } from '../modules/assistant/components/ResearchPaperActions';
 import { ActivityNavigation } from './ActivityNavigation';
 import { AppearanceExit } from '../shared/components/AppearanceExit';
@@ -1854,7 +1858,23 @@ export function App() {
       <ResearchPaperActionsProvider key={workspace.root ?? 'no-workspace'} root={workspace.root} entries={workspace.entries} libraryStatus={workspace.status} onOpenEntry={openEntryTab}>
       <AssistantReplyActionsContext.Provider value={{ root: workspace.root, openReply: message => {
         openWorkspaceSurface({ kind: 'assistant-reply', message });
-      }, openSource: openAssistantSource, openContext: openAssistantContext, addSciverseSource: addSciversePaperToLibrary }}>
+      }, openSource: openAssistantSource, openContext: openAssistantContext, openMessage: target => {
+        if (!workspace.root) return;
+        setSidePanel('assistant');
+        setSidebarOpen(true);
+        requestLocateAssistantMessage(workspace.root, target);
+      }, quoteMessage: quote => {
+        if (!workspace.root) return;
+        setSidePanel('assistant');
+        setSidebarOpen(true);
+        requestAssistantChatQuote(workspace.root, quote);
+      }, copyText: text => {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(text)
+            .then(() => notify({ title: '已复制到剪贴板', tone: 'success' }))
+            .catch(() => notify({ title: '复制失败', tone: 'danger' }));
+        }
+      }, addSciverseSource: addSciversePaperToLibrary }}>
       <NoteReviewProvider key={workspace.root ?? 'no-workspace'}
         onOpen={({ proposal }) => openWorkspaceSurface({ kind: 'note-review', proposalId: proposal.id, label: proposal.title, entryId: proposal.entryId, noteId: proposal.noteId })}
         onShowAssistant={() => { setSidePanel('assistant'); setSidebarOpen(true); }}>

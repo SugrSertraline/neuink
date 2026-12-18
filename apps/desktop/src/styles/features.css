@@ -303,6 +303,28 @@
   text-underline-offset: 2px;
 }
 
+[data-chat-quote-region="true"] [data-chat-quote-target="true"] {
+  scroll-margin-top: 12px;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--primary) 13%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+  transition: background-color 220ms ease, box-shadow 220ms ease;
+}
+
+[data-chat-quote-region="true"] :is(p, li, h1, h2, h3, h4, h5, h6)[data-chat-quote-target="true"] {
+  padding-left: 0.45rem;
+}
+
+[data-chat-quote-region="true"] tr[data-chat-quote-target="true"] > :is(th, td) {
+  background-color: color-mix(in srgb, var(--primary) 13%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-quote-region="true"] [data-chat-quote-target="true"] {
+    transition: none;
+  }
+}
+
 .source-snapshot-preview {
   max-width: 100%;
   min-width: 0;

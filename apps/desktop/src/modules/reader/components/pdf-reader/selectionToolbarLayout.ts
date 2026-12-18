@@ -11,12 +11,14 @@ export function calculateFloatingToolbarLayout({
   contentHeight,
   contentWidth,
   cssScale = 1,
+  preferredPlacement = 'below',
   viewport
 }: {
   anchor: { bottom: number; left: number; right: number; top: number };
   contentHeight: number;
   contentWidth: number;
   cssScale?: number;
+  preferredPlacement?: 'above' | 'below';
   viewport: { height: number; left: number; top: number; width: number };
 }): FloatingToolbarLayout {
   const margin = 8;
@@ -31,10 +33,13 @@ export function calculateFloatingToolbarLayout({
   );
   const availableBelow = Math.max(0, viewportBottom - margin - anchor.bottom - gap);
   const availableAbove = Math.max(0, anchor.top - gap - (viewport.top + margin));
-  const placement: FloatingToolbarLayout['placement'] =
-    contentHeight <= availableBelow || (availableBelow >= availableAbove && contentHeight > availableAbove)
-      ? 'below'
-      : 'above';
+  const placement: FloatingToolbarLayout['placement'] = preferredPlacement === 'above'
+    ? (contentHeight <= availableAbove || (availableAbove >= availableBelow && contentHeight > availableBelow)
+        ? 'above'
+        : 'below')
+    : (contentHeight <= availableBelow || (availableBelow >= availableAbove && contentHeight > availableAbove)
+        ? 'below'
+        : 'above');
   const availableHeight = placement === 'below' ? availableBelow : availableAbove;
   const maxHeight = Math.max(0, availableHeight);
   const visibleHeight = Math.min(contentHeight, maxHeight);
