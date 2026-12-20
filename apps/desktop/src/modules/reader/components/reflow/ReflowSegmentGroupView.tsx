@@ -474,7 +474,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           {!requiresListItemChoice(segmentGroup.body) && <SegmentRecordButton open={recordOpen}
             onToggle={() => { onPreviewChange(null); onOpenSegmentNote(segmentGroup.body, true); }} />}
         </div>
-          <div {...tools.hoverHandlers} data-block-drag-enabled={canDrag ? '' : undefined} data-reflow-body={segmentGroup.body.segment_type} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
+          <div {...tools.hoverHandlers} data-block-drag-enabled={canDrag ? '' : undefined} data-reflow-body={segmentGroup.body.segment_type} data-reading-selection-card-segment={segmentGroup.body.uid} data-reading-selection-source={foldAvailable && foldLevel !== 'full' ? undefined : segmentGroup.body.uid}>
           <ReflowGroupContent
             content={tools.peek ? { parsed: true, translation: false, image: false, translationView: 'paragraph' } : content}
             paragraphRecord={paragraphTranslation.record}
@@ -513,7 +513,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
           </section>}
           {foldAvailable && foldRecord && foldLevel !== 'full' ? <ContentPreviewDialog className="mt-2" label="查看原文依据" title="原文依据">
             <div className="mt-1 space-y-1">{foldRecord.brief.map((sentence, index) =>
-              <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid}>{sentence}</div>)}</div>
+              <div key={foldRecord.evidence[index]} className="whitespace-pre-wrap" data-reading-selection-source={segmentGroup.body.uid} data-reading-selection-origin="derived">{sentence}</div>)}</div>
             {foldEligible ? <button type="button" className="mt-1 text-primary underline" disabled={fold?.running} onClick={event => { event.stopPropagation(); setConfirmRegenerate(true); }}>重新生成本段</button> : null}
             {confirmRegenerate && <DestructiveActionDialog open title="重新生成本段详略？"
               description="当前段落已有的详略和对应译文会被新结果替换。"
@@ -659,6 +659,7 @@ function ReflowGroupContent({
           reflowTranslationMode="translation" relatedImagePath={null} segment={segmentGroup.body}
           translatedText={foldedTranslationMissing ? foldedTranslation ?? null : savedTranslation ?? null} workspaceRoot={workspaceRoot} />}
         pairedContent={pairedContent}
+        parsedIsDerived={foldedTranslationMissing}
         relatedImagePath={relatedImagePath}
         segment={segmentGroup.body}
         translatedText={

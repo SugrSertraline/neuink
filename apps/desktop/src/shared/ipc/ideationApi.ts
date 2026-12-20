@@ -16,6 +16,8 @@ export type DraftRelation = { from: string; to: string; kind: IdeationLinkKind; 
 export type IdeationDraft = { entry_id: string; status: 'ready' | 'failed'; cards: PaperCard[]; relations?: DraftRelation[]; partial: boolean; model: string; error_code?: IdeationErrorCode | null };
 export type IdeationDraftSummary = { entry_id: string; status: 'ready' | 'failed'; count: number; partial: boolean; revision: string; card_ids: string[]; cards: { id: string; kind: CardKind; title: string; body?: string; pattern_ids?: string[] }[]; error_code?: IdeationErrorCode | null };
 export type IdeationDraftSnapshot = { revision: string; draft: IdeationDraft | null };
+export type IdeationDraftListError = { entry_id: string; error: string };
+export type IdeationDraftList = { summaries: IdeationDraftSummary[]; errors: IdeationDraftListError[] };
 
 export function readIdeation(root: string) {
   return invoke<IdeationSnapshot>('ideation_workspace', { request: { root, action: { kind: 'read' } } });
@@ -23,8 +25,8 @@ export function readIdeation(root: string) {
 export function saveIdeation(root: string, expectedRevision: string, state: IdeationState) {
   return invoke<IdeationSnapshot>('ideation_workspace', { request: { root, action: { kind: 'save', expected_revision: expectedRevision, state } } });
 }
-export function listIdeationDrafts(root: string) {
-  return invoke<IdeationDraftSummary[]>('ideation_workspace', { request: { root, action: { kind: 'list_drafts' } } });
+export function listIdeationDrafts(root: string): Promise<IdeationDraftList> {
+  return invoke<IdeationDraftList>('ideation_workspace', { request: { root, action: { kind: 'list_drafts' } } });
 }
 export function readIdeationDraft(root: string, entryId: string) {
   return invoke<IdeationDraftSnapshot>('ideation_workspace', { request: { root, action: { kind: 'read_draft', entry_id: entryId } } });

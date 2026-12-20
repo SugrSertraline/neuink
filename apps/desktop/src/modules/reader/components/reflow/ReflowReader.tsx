@@ -105,6 +105,7 @@ export function ReflowReader({
   onOpenSourceBacklink,
   onAddAssistantContext,
   onTranslateSegment,
+  onExtractCard,
   autoTranslateTextSelection = false,
   onTranslateTextSelection,
 }: {
@@ -157,6 +158,7 @@ export function ReflowReader({
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onTranslateSegment?: (segment: SourceSegment) => void;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   autoTranslateTextSelection?: boolean;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
 }) {
@@ -302,7 +304,7 @@ export function ReflowReader({
   const linkedSentenceUid = navigation.linkedTarget?.segmentUid ?? scrollToSegmentUid;
   const linkedSentenceIndex = navigation.linkedTarget ? navigation.linkedTarget.sentenceIndex : scrollSentenceIndex;
   const linkedSentenceRequest = navigation.linkedTarget?.requestKey ?? scrollRequestKey;
-  const textSelection = useReflowTextSelection(reflowScrollRef, visibleSegments);
+  const textSelection = useReflowTextSelection(reflowScrollRef, visibleSegments, Boolean(onExtractCard));
   const [idea, setIdea] = useState<IdeaSelection | null>(null);
   const virtualRows = rowVirtualizer.getVirtualItems();
   const scrollTop = reflowScrollRef.current?.scrollTop ?? 0;
@@ -550,6 +552,7 @@ export function ReflowReader({
       <ReflowSelectionActions autoTranslate={autoTranslateTextSelection || textSelection.pending?.translate}
         onExpandSentence={textSelection.expandSentence}
         pending={textSelection.pending} onClose={textSelection.close} onTranslate={onTranslateTextSelection}
+        onExtractCard={onExtractCard}
         onIdea={selection => { setIdea(selection); textSelection.close(); }}
         onAsk={onAddAssistantContext ? ({ segment, text }, intent) => {
           onAddAssistantContext(segment, { selectionText: text,

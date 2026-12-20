@@ -87,6 +87,7 @@ function ReflowEntryReaderBody({
   onCreateMarkdownSourceLink,
   onQueuePendingSourceLinkInsertion,
   onOpenSourceBacklink,
+  onExtractCard,
   onAddAssistantContext,
   onSaveAnnotation,
   workspaceRoot,
@@ -114,6 +115,7 @@ function ReflowEntryReaderBody({
   onCreateMarkdownSourceLink: (entryId: string, noteId: string, sourceEntryId: string, segmentUid: string) => Promise<SourceLink>;
   onQueuePendingSourceLinkInsertion: (entryId: string, noteId: string, link: SourceLink) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   onAddAssistantContext?: (context: AssistantContextInput, options?: AssistantContextAddOptions) => void;
   onSaveAnnotation: (entryId: string, annotation: {
     annotationId?: AnnotationId | null;
@@ -806,6 +808,7 @@ function ReflowEntryReaderBody({
           onOpenSourceBacklink={onOpenSourceBacklink}
           onAddAssistantContext={onAddAssistantContext ? (segment, options) =>
             onAddAssistantContext(readingAssistantContext(entry, segment, options), options) : undefined}
+          onExtractCard={onExtractCard}
           autoTranslateTextSelection={readerPreferences.autoTranslateTextSelection}
           onTranslateTextSelection={({ segment, text }) => translateTextSelection({ root: workspaceRoot, entryId: entry.id, entryTitle: entry.title, text, context: segment.markdown ?? segment.text })}
           onTranslateSegment={!translationBusy ? translateSingleSegment : undefined}

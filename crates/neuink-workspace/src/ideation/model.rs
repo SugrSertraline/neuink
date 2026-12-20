@@ -124,6 +124,18 @@ pub struct IdeationDraftSummary {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct IdeationDraftListError {
+    pub entry_id: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct IdeationDraftList {
+    pub summaries: Vec<IdeationDraftSummary>,
+    pub errors: Vec<IdeationDraftListError>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct IdeationDraftCardPreview {
     pub id: String,
     pub kind: String,

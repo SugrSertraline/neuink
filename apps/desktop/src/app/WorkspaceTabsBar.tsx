@@ -15,6 +15,7 @@ import {
 import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -56,6 +57,7 @@ type WorkspaceTabsBarProps = {
   readingLinkMode?: ReadingLinkMode;
   onReadingLinkModeChange?: (mode: ReadingLinkMode) => void;
   onNewTab?: () => void;
+  trailingAction?: ReactNode;
   entries: Array<{ id: string; title: string; pdfFileName?: string | null }>;
   layout: WorkspaceSurfaceLayout;
   onAddToAssistantContext?: (surface: WorkspaceSurface) => void;
@@ -76,6 +78,7 @@ export function WorkspaceTabsBar({
   readingLinkMode = 'scroll',
   onReadingLinkModeChange,
   onNewTab,
+  trailingAction,
   entries,
   layout,
   onAddToAssistantContext,
@@ -350,7 +353,7 @@ export function WorkspaceTabsBar({
           />
         ) : null}
       </div>
-      {split || onNewTab ? (
+      {split || onNewTab || trailingAction ? (
         <div className="workspace-tabsbar-actions">
           {onNewTab ? <Button aria-label="新建标签" title="新建标签" size="icon-sm" variant="ghost" type="button" onClick={onNewTab}><Plus size={16} /></Button> : null}
           {pairRelation === 'reader-sync' && onReadingLinkModeChange ? (
@@ -382,6 +385,7 @@ export function WorkspaceTabsBar({
           >
             <ArrowLeftRight size={13} aria-hidden="true" />
           </Button> : null}
+          {trailingAction}
         </div>
       ) : null}
       {!split && dragActive ? (

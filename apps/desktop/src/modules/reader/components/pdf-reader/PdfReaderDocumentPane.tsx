@@ -113,6 +113,7 @@ export function PdfReaderDocumentPane({
   onAddAssistantContext,
   onCloseSegmentOverlay,
   onCreateTextSelectionAnnotation,
+  onExtractCard,
   onTranslateTextSelection,
   onPreviewRecord,
   onToggleSegment,
@@ -186,6 +187,7 @@ export function PdfReaderDocumentPane({
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
   onCloseSegmentOverlay: () => void;
   onCreateTextSelectionAnnotation: ApplyTextSelectionAnnotation;
+  onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
   onPreviewRecord?: (segment: SourceSegment, origin: { x: number; y: number }) => (() => void) | undefined;
   onToggleSegment: (segment: SourceSegment, sentenceIndex?: number) => void;
@@ -414,6 +416,8 @@ export function PdfReaderDocumentPane({
                     onAddAssistantContext={onAddAssistantContext}
                     onCloseSegmentOverlay={onCloseSegmentOverlay}
                     onCreateTextSelectionAnnotation={onCreateTextSelectionAnnotation}
+                    onExtractCard={onExtractCard}
+                    parsedForCardExtraction={entry.status === 'Parsed'}
                     onTranslateTextSelection={onTranslateTextSelection}
                     onPreviewRecord={onPreviewRecord}
                     onToggleSegment={onToggleSegment}

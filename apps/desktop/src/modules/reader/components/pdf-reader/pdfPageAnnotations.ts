@@ -1,4 +1,6 @@
 import type { Annotation, SourceSegment } from '@/shared/types/domain';
+import { normalizeSourceQuote, sourceQuoteMatch } from '@/modules/ideation/sourceQuoteMatch';
+import { checkCardSelection, ineligibleCardSelection, type SelectionCardEligibility } from '../selectionCardEligibility';
 
 import type { PageSegments } from './types';
 
@@ -6,6 +8,59 @@ export const PDF_PAGE_ANNOTATION_SEGMENT_PREFIX = 'pdf-page:';
 
 export function pdfPageAnnotationSegmentUid(pageIdx: number) {
   return `${PDF_PAGE_ANNOTATION_SEGMENT_PREFIX}${pageIdx}`;
+}
+
+export function pdfSelectionCardEligibility({
+  parsed, translated, insidePage, anchor, rects, regions, quote,
+}: {
+  parsed: boolean;
+  translated: boolean;
+  insidePage: boolean;
+  anchor: SourceSegment;
+  rects: Array<[number, number, number, number]>;
+  regions: PageSegments['regions'];
+  quote: string;
+}): SelectionCardEligibility {
+  if (translated) return ineligibleCardSelection('derived');
+  if (!parsed || anchor.uid.startsWith(PDF_PAGE_ANNOTATION_SEGMENT_PREFIX)) return ineligibleCardSelection('unparsed');
+  if (!insidePage || !rects.length) return ineligibleCardSelection('boundary');
+
+  const bySegment = new Map<string, PageSegments['regions']>();
+  for (const region of regions) {
+    const uid = region.sourceSegment.uid;
+    if (uid.startsWith(PDF_PAGE_ANNOTATION_SEGMENT_PREFIX) ||
+      !rects.some(rect => intersectionArea(rect, region.bbox) > 0)) continue;
+    const group = bySegment.get(uid) ?? [];
+    group.push(region);
+    bySegment.set(uid, group);
+  }
+
+  // A list may contribute several boxes but has one persisted source segment.
+  // Count each selection rectangle once per segment even if its boxes overlap.
+  const coverage = [...bySegment.values()].map(group => {
+    const areas = rects.map(rect => group.reduce((max, region) => Math.max(max, intersectionArea(rect, region.bbox)), 0));
+    return { segment: group[0].sourceSegment, areas, total: areas.reduce((sum, area) => sum + area, 0) };
+  }).sort((a, b) => b.total - a.total);
+  const [primary, ...others] = coverage;
+  if (!primary) return ineligibleCardSelection('boundary');
+  const candidate = checkCardSelection(primary.segment, quote);
+  if (!candidate.eligible) return candidate;
+
+  const normalizedQuote = normalizeSourceQuote(quote, true);
+  const head = normalizedQuote.match(/^\S+(?: \S+)?/)?.[0] ?? '';
+  const tail = normalizedQuote.match(/\S+(?: \S+)?$/)?.[0] ?? '';
+  for (const { segment, areas } of others) {
+    const segmentText = segment.markdown ?? segment.text;
+    if (sourceQuoteMatch(segmentText, quote, { legacyPrefix: false }) !== 'missing') return ineligibleCardSelection('boundary');
+    // A line predominantly inside another block, carrying matching text at one
+    // end of the selection, is stronger evidence than a clipped glyph edge.
+    if (!areas.some((area, index) => area > primary.areas[index] && area > intersectionArea(rects[index], rects[index]) * 0.5)) continue;
+    const text = normalizeSourceQuote(segmentText, true);
+    if ((head.length >= 6 && text.endsWith(head)) || (tail.length >= 6 && text.startsWith(tail))) {
+      return ineligibleCardSelection('boundary');
+    }
+  }
+  return candidate;
 }
 
 export function resolvePdfSelectionAnchorSegment({

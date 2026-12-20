@@ -15,11 +15,12 @@ import { readCachedPdfSegmentSnapshot } from './pdfSourceSnapshot';
 
 /** One segment owns three independent layers. Parsed/translated text can retain its existing reader renderer. */
 export function ReflowContentLayers({ segment, content, relatedImagePath, entryId, workspaceRoot, pdfDocument, pdfError,
-  onRequirePdfDocument, onRetryPdf, translatedText, size, imageDetailEnabled, parsedContent, translationContent, pairedContent, translationEmptyMessage, translationMissingAction, translationLabel }: {
+  onRequirePdfDocument, onRetryPdf, translatedText, size, imageDetailEnabled, parsedContent, translationContent, pairedContent, parsedIsDerived = false, translationEmptyMessage, translationMissingAction, translationLabel }: {
   segment: SourceSegment; content: ReflowContentPreference; relatedImagePath: string | null; entryId: string;
   workspaceRoot: string | null; pdfDocument: PDFDocumentProxy | null; pdfError?: string | null;
   onRequirePdfDocument: () => void; onRetryPdf?: () => void; translatedText?: string | null;
   size: ReflowVisualSize; imageDetailEnabled: boolean;
+  parsedIsDerived?: boolean;
   parsedContent?: ReactNode; translationContent?: ReactNode; pairedContent?: ReactNode; translationEmptyMessage?: string; translationMissingAction?: ReactNode; translationLabel?: string;
 }) {
   const pins = useReaderPins();
@@ -44,9 +45,11 @@ export function ReflowContentLayers({ segment, content, relatedImagePath, entryI
     </section> : <>
     {content.parsed ? <section data-reflow-original="" aria-label="片段解析后内容">
       {multiple ? <LayerLabel>{textParagraph ? '源语言' : '解析后内容'}</LayerLabel> : null}
-      {parsed && !resolveSourceSnapshotAssetUrl(parsed, workspaceRoot, entryId) ? parsedContent ?? preview(parsed) : <Unavailable>此片段没有独立的解析内容。</Unavailable>}
+      {parsed && !resolveSourceSnapshotAssetUrl(parsed, workspaceRoot, entryId)
+        ? <div data-reading-selection-origin={parsedIsDerived ? 'derived' : 'source'}>{parsedContent ?? preview(parsed)}</div>
+        : <Unavailable>此片段没有独立的解析内容。</Unavailable>}
     </section> : null}
-    {content.translation ? <section aria-label="片段翻译">
+    {content.translation ? <section aria-label="片段翻译" data-reading-selection-origin="derived">
       {multiple ? <LayerLabel>{textParagraph ? translationLabel ?? '中文译文' : '翻译'}</LayerLabel> : null}
       {translatedText?.trim() ? translationContent ?? preview(translatedText) : <Unavailable>{translationEmptyMessage ?? '暂无翻译，可通过翻译任务生成。'} {translationMissingAction}</Unavailable>}
     </section> : null}

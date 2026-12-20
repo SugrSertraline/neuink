@@ -3,6 +3,8 @@ import { recommendedRelations } from './relationRules';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
 import { branchRules } from './ideationBranches';
 import { compactCardLabels } from './cardPresentation';
+import { useRef, useState } from 'react';
+import { clearDraftShadows, draftCleanupNotice, reviewPaperCard, savePaperCardChange } from './paperCardOperations';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +26,19 @@ export function IdeationInspector({ root, node, card, link, nodes, onClose, onRe
 }) {
   const context = useIdeationContext()!;
   const original = context.state?.cards.find(c => c.id === node?.card_id) ?? card;
+  const confirming = useRef(false);
+  const [mutating, setMutating] = useState(false);
+  const [feedback, setFeedback] = useState<{ id: string; message: string; error?: boolean } | null>(null);
+  const confirm = async (card: PaperCard) => {
+    if (confirming.current) return;
+    confirming.current = true; setMutating(true); setFeedback(null);
+    try {
+      await savePaperCardChange(context.updateCollection, context.save, current => reviewPaperCard(current, card));
+      try { await clearDraftShadows(context.background.updateDraft, card.entry_id, new Set([card.id])); }
+      catch { setFeedback({ id: card.id, message: draftCleanupNotice }); }
+    } catch { setFeedback({ id: card.id, error: true, message: '确认保存失败，请重试；卡片内容保留。' }); }
+    finally { confirming.current = false; setMutating(false); }
+  };
   const preceding = original ? (Object.entries(branchRules) as [CardKind, typeof branchRules[CardKind]][]).filter(([, rules]) => rules.some(rule => rule.kinds.includes(original.kind))).map(([kind]) => compactCardLabels[kind]) : [];
   const patchNode = (change: Partial<CanvasNode>) => context.update(state => ({ ...state, placements: state.placements.map(p => p.id === node?.id ? { ...p, ...change } : p) }));
   const patchLink = (change: Partial<IdeationLink>) => context.update(state => ({ ...state, links: state.links?.map(item => item.id === link?.id ? { ...item, ...change, origin: 'user' } : item) }));
@@ -54,7 +69,8 @@ export function IdeationInspector({ root, node, card, link, nodes, onClose, onRe
           {(node?.title != null || node?.body != null) && <ContentPreviewDialog label="查看来源卡片原始内容" title="来源卡片"><p className="mt-2 font-medium">{original.title}</p><p className="mt-1 whitespace-pre-wrap text-muted-foreground">{original.body}</p></ContentPreviewDialog>}
           {(original.pattern_ids?.length ?? 0) > 0 && <p className="text-muted-foreground">参考模式：{original.pattern_ids?.map(id => researchPatterns.find(p => p.id === id)?.title ?? id).join('、')}（适用性需核对）</p>}
           {original.sources?.map((source, index) => <SourceEvidence key={`${source.segment_uid}-${index}`} root={root} entryId={original.entry_id} source={source} onOpen={onOpenSource} />)}
-          {original.origin === 'ai_draft' && <Button size="sm" variant="outline" onClick={() => context.update(state => ({ ...state, cards: state.cards.map(c => c.id === original.id ? { ...c, origin: 'ai_reviewed' } : c) }))}>已核对来源卡片</Button>}
+          {original.origin === 'ai_draft' && <Button size="sm" variant="outline" disabled={mutating} onClick={() => void confirm(original)}>{mutating ? '保存中…' : '已核对来源卡片'}</Button>}
+          {feedback?.id === original.id && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-destructive' : 'text-warning'}>{feedback.message}</p>}
         </section>
         {node && <Button variant="outline" size="sm" onClick={() => onRemoveNode(node.id)}>从此构思移除</Button>}
       </>}

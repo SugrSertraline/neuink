@@ -6,6 +6,7 @@ import type { SourceSegment } from '@/shared/types/domain';
 import { readReflowSelection, useReflowTextSelection } from './useReflowTextSelection';
 import { reflowSentence } from './reflowSentence';
 import { hoverInteractionBlocked } from '@/components/ui/hover-interactions';
+import { BilingualHeading } from '../BilingualHeading';
 const segment: SourceSegment = { uid: 's', text: 'Full paragraph context', markdown: null, page_idx: 2, segment_type: 'paragraph', bbox: null };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.getSelection()?.removeAllRanges(); });
 function select(node: HTMLElement, other = node) {
@@ -78,4 +79,95 @@ it('hides old controls as the next selection starts and preserves another pane o
   select(screen.getByText('Another pane'));
   fireEvent.click(screen.getByText('关闭选区'));
   expect(window.getSelection()?.toString()).toBe('Anothe');
+});
+
+it('uses real source markers and still captures translated text and fold evidence for existing actions', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const text = 'Shared wording in source and derived text';
+  const paper = { ...segment, text };
+  const ui = render(<div data-testid="reader" data-reading-selection-card-segment="s">
+    <div data-reading-selection-source="s">
+      <p data-reading-selection-origin="source" data-testid="source">{text}</p>
+      <p data-reading-selection-origin="derived" data-testid="translation">{text}</p>
+    </div>
+    <p data-reading-selection-origin="derived" data-reading-selection-source="s" data-testid="brief">{text}</p>
+    <p data-reading-selection-origin="derived" data-testid="summary">{text}</p>
+  </div>);
+  const root = ui.getByTestId('reader');
+  for (const key of ['source', 'translation', 'brief', 'summary']) {
+    const selection = select(ui.getByTestId(key));
+    const ordinary = readReflowSelection(root, [paper], selection);
+    const result = readReflowSelection(root, [paper], selection, true);
+    if (key === 'summary') {
+      expect(ordinary).toBeNull();
+      expect(result?.cardOnly).toBe(true);
+    } else {
+      expect(ordinary).toMatchObject({ segment: paper, selection: { text: 'Shared' } });
+      expect(result).toMatchObject({ segment: paper, selection: { text: 'Shared' }, cardOnly: false });
+    }
+    expect(result?.cardEligibility).toMatchObject(key === 'source'
+      ? { eligible: true, segmentUid: 's' }
+      : { eligible: false, reason: 'derived', message: expect.stringContaining('原文层') });
+  }
+});
+
+it('returns a card-only rejection on cross-paragraph selection without enabling other actions', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const second = { ...segment, uid: 't', text: 'Second text' };
+  const ui = render(<div data-testid="reader">
+    <p data-reading-selection-source="s" data-reading-selection-origin="source">First text</p>
+    <p data-reading-selection-source="t" data-reading-selection-origin="source">Second text</p>
+  </div>);
+  const root = ui.getByTestId('reader'), range = select(ui.getByText('First text'), ui.getByText('Second text'));
+  expect(readReflowSelection(root, [segment, second], range)).toBeNull();
+  expect(readReflowSelection(root, [segment, second], range, true)).toMatchObject({
+    cardOnly: true, cardEligibility: { eligible: false, reason: 'boundary' },
+  });
+});
+
+it('retains the list item for existing tools, and binds a card to the persisted parent list UID', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const list: SourceSegment = { ...segment, uid: 'list', segment_type: 'list', text: '- Chosen list item\n- Other list item' };
+  const ui = render(<div data-testid="reader">
+    <div data-reading-selection-source="list" data-reading-selection-card-segment="list">
+      <div data-reading-selection-origin="source"><p data-reading-selection-source="list:list-item:0">Chosen list item</p></div>
+    </div>
+  </div>);
+  const result = readReflowSelection(ui.getByTestId('reader'), [list], select(ui.getByText('Chosen list item')), true);
+  expect(result).toMatchObject({ segment: { uid: 'list:list-item:0' }, cardEligibility: { eligible: true, segmentUid: 'list', quote: 'Chosen' } });
+});
+
+it('marks bilingual heading source and translation halves accurately for card selection', () => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  const englishHeading: SourceSegment = { ...segment, uid: 'h-en', segment_type: 'heading', text: '2.1 Method Overview' };
+  const chineseHeading: SourceSegment = { ...segment, uid: 'h-zh', segment_type: 'heading', text: '2.1 方法总览与评估' };
+  const ui = render(<div data-testid="reader">
+    <div data-reading-selection-source="h-en" data-reading-selection-card-segment="h-en">
+      <BilingualHeading source="## 2.1 Method Overview" translation="2.1 方法总览与评估" renderText={text => <span>{text}</span>} />
+    </div>
+    <div data-reading-selection-source="h-zh" data-reading-selection-card-segment="h-zh">
+      <BilingualHeading source="## 2.1 方法总览与评估" translation="2.1 Method Overview" renderText={text => <span>{text}</span>} />
+    </div>
+  </div>);
+  const root = ui.getByTestId('reader');
+  const enSource = ui.getAllByText('2.1 Method Overview')[0];
+  const enTranslated = ui.getAllByText('方法总览与评估')[0];
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enSource), true)?.cardEligibility).toMatchObject({
+    eligible: true, segmentUid: 'h-en',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(enSource, enTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
+  // Reverse order: Chinese source renders second after English translation, but still owns origin="source".
+  const zhTranslated = ui.getAllByText('2.1 Method Overview')[1];
+  const zhSource = ui.getAllByText('方法总览与评估')[1];
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(zhSource), true)?.cardEligibility).toMatchObject({
+    eligible: true, segmentUid: 'h-zh',
+  });
+  expect(readReflowSelection(root, [englishHeading, chineseHeading], select(zhTranslated), true)?.cardEligibility).toMatchObject({
+    eligible: false, reason: 'derived',
+  });
 });

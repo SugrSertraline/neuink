@@ -58,6 +58,7 @@ export function InteractiveListContent({ entryId, hoverPreviewEnabled, onPreview
       const key = `${translated ? 'translation' : 'source'}:${item.uid}`;
       return <div key={key} role="listitem" tabIndex={0}
         data-reflow-list-item={item.uid} data-reading-selection-source={item.uid}
+        data-reading-selection-origin={translated ? 'derived' : undefined}
         className={cn('group/list-item grid min-w-0 grid-cols-[minmax(0,1fr)_1.75rem] items-start gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           interaction.activeUid === item.uid && 'bg-primary/5', interaction.flashUid === item.uid && 'segment-navigation-highlight',
           interaction.dragUid === item.uid && 'bg-primary/15')}

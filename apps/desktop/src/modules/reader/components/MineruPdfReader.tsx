@@ -138,6 +138,7 @@ type MineruPdfReaderProps = {
   onRefreshEntries?: () => Promise<void>;
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
+  onExtractCard?: import('./selectionCardEligibility').ExtractCardHandler;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onOpenSegmentNotesSurface: (segmentUid: string, mode?: 'note' | 'annotation') => void;
   onOpenAnnotationsSurface: (segmentUid: string) => void;
@@ -205,6 +206,7 @@ function MineruPdfReaderBody({
   onRefreshEntries,
   onRetryPdfParse,
   onStartPdfParse,
+  onExtractCard,
   onOpenSourceBacklink,
   onOpenSegmentNotesSurface,
   onOpenAnnotationsSurface,
@@ -1263,6 +1265,7 @@ function MineruPdfReaderBody({
             // The panel close button remains the explicit, draft-guarded dismissal route.
             onCloseSegmentOverlay={() => {}}
             onCreateTextSelectionAnnotation={createTextSelectionAnnotation}
+            onExtractCard={onExtractCard}
             onTranslateTextSelection={translateSelectedText}
             onPreviewRecord={previewRecord}
             onToggleSegment={guardedToggleSegment}

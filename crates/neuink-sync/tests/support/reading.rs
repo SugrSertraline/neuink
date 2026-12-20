@@ -112,7 +112,9 @@ pub fn assert_received(a: &Workspace, b: &Workspace, id: &EntryId) {
         serde_json::to_value(b.read_ideation().unwrap().state).unwrap(),
         serde_json::to_value(a.read_ideation().unwrap().state).unwrap()
     );
-    assert!(b.list_ideation_drafts().unwrap().is_empty());
+    let drafts = b.list_ideation_drafts().unwrap();
+    assert!(drafts.summaries.is_empty());
+    assert!(drafts.errors.is_empty());
     let entry = b.read_entry(id).unwrap();
     let ContentItem::Note { note_id, .. } = entry.contents.last().unwrap();
     assert!(b
