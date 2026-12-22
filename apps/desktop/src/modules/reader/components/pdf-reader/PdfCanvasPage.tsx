@@ -26,6 +26,15 @@ const TEXT_LAYER_RENDER_DELAY_MS = 240;
 const RESIZE_RASTER_DELAY_MS = 140;
 // A render holds both a scratch canvas and the visible bitmap.
 const MAX_PAGE_BITMAP_PIXELS = 8_000_000;
+const MAX_PAGE_BITMAP_DIMENSION = 8192;
+
+// Very long scans can exceed a canvas edge limit even below the pixel budget.
+// Only cap the backing bitmap. Text selection and overlays use PDF geometry.
+function bitmapScale(width: number, height: number, pixelLimit: number) {
+  const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+  return Math.min(deviceScale, MAX_PAGE_BITMAP_DIMENSION / Math.max(width, height),
+    Math.sqrt(Math.min(MAX_PAGE_BITMAP_PIXELS, pixelLimit) / (width * height)));
+}
 
 export type PdfTextSelectionHighlight = {
   active?: boolean;
@@ -138,11 +147,10 @@ function PdfCanvasPageImpl({
     const painted = renderedPageWidthRef.current;
     // More visible pages change the allowance, even if both limits exceed
     // the device-resolution bitmap. In that case PDF.js would paint identical pixels.
-    const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
-    const fullPixels = painted ? Math.ceil(painted * painted * pageAspectRatioRef.current * deviceScale ** 2) : 0;
-    const effectiveLimit = (limit: number) => Math.min(fullPixels, MAX_PAGE_BITMAP_PIXELS, limit);
+    const effectiveScale = (limit: number) => painted
+      ? bitmapScale(painted, painted * pageAspectRatioRef.current, limit) : 0;
     if (hasRenderedPageRef.current && painted && pageWidth <= painted && pageWidth >= painted * 0.45 &&
-        effectiveLimit(renderedPixelLimit.current) === effectiveLimit(pixelLimit) && !renderError) {
+        effectiveScale(renderedPixelLimit.current) === effectiveScale(pixelLimit) && !renderError) {
       return undefined;
     }
 
@@ -185,8 +193,7 @@ function PdfCanvasPageImpl({
           throw new Error('PDF 页面尺寸无效，无法绘制。');
         }
         const nextSize = { width: viewport.width, height: viewport.height };
-        const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
-        const outputScale = Math.min(deviceScale, Math.sqrt(Math.min(MAX_PAGE_BITMAP_PIXELS, pixelLimit) / (viewport.width * viewport.height)));
+        const outputScale = bitmapScale(viewport.width, viewport.height, pixelLimit);
         renderCanvas = document.createElement('canvas');
         const renderContext = renderCanvas.getContext('2d');
         const visibleContext = canvas.getContext('2d');

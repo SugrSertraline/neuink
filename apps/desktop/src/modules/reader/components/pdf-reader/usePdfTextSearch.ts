@@ -9,7 +9,8 @@ export type PdfTextSearchMatch = {
 type PdfTextSearchState = {
   activeMatchIndex: number;
   error: string | null;
-  matches: PdfTextSearchMatch[];
+  matchCount: number;
+  cumulativeCounts: number[];
   matchCountsByPage: Map<number, number>;
   processedPageCount: number;
   status: 'idle' | 'searching' | 'ready' | 'error';
@@ -18,7 +19,8 @@ type PdfTextSearchState = {
 const EMPTY_SEARCH_STATE: PdfTextSearchState = {
   activeMatchIndex: -1,
   error: null,
-  matches: [],
+  matchCount: 0,
+  cumulativeCounts: [],
   matchCountsByPage: new Map(),
   processedPageCount: 0,
   status: 'idle'
@@ -60,7 +62,8 @@ export function usePdfTextSearch(
           status: 'searching'
         });
         try {
-          const matches: PdfTextSearchMatch[] = [];
+          let matchCount = 0;
+          const cumulativeCounts: number[] = [];
           const matchCountsByPage = new Map<number, number>();
           const cache = pageTextCacheRef.current;
 
@@ -69,7 +72,9 @@ export function usePdfTextSearch(
             let pageText = cache.pages.get(pageIdx);
             if (pageText === undefined) {
               const page = await pdfDocument.getPage(pageIdx + 1);
+              if (cancelled) return;
               const textContent = await page.getTextContent();
+              if (cancelled) return;
               pageText = normalizePdfSearchText(
                 textContent.items
                   .map((item) => ('str' in item ? item.str : ''))
@@ -81,10 +86,9 @@ export function usePdfTextSearch(
             const occurrenceCount = countPdfTextOccurrences(pageText, normalizedQuery);
             if (occurrenceCount > 0) {
               matchCountsByPage.set(pageIdx, occurrenceCount);
-              for (let occurrenceIndex = 0; occurrenceIndex < occurrenceCount; occurrenceIndex += 1) {
-                matches.push({ occurrenceIndex, pageIdx });
-              }
             }
+            matchCount += occurrenceCount;
+            cumulativeCounts.push(matchCount);
 
             if (!cancelled && (pageIdx + 1) % 8 === 0) {
               setState((current) => ({
@@ -96,17 +100,12 @@ export function usePdfTextSearch(
           }
 
           if (cancelled) return;
-          const nearestMatchIndex = matches.findIndex(
-            (match) => match.pageIdx >= anchorPageRef.current
-          );
+          const beforeAnchor = cumulativeCounts[anchorPageRef.current - 1] ?? 0;
           setState({
-            activeMatchIndex: matches.length === 0
-              ? -1
-              : nearestMatchIndex >= 0
-                ? nearestMatchIndex
-                : 0,
+            activeMatchIndex: matchCount === 0 ? -1 : beforeAnchor < matchCount ? beforeAnchor : 0,
             error: null,
-            matches,
+            matchCount,
+            cumulativeCounts,
             matchCountsByPage,
             processedPageCount: pdfDocument.numPages,
             status: 'ready'
@@ -131,39 +130,57 @@ export function usePdfTextSearch(
 
   const nextMatch = useCallback(() => {
     setState((current) => {
-      if (current.matches.length === 0) return current;
+      if (current.matchCount === 0) return current;
       return {
         ...current,
-        activeMatchIndex: (current.activeMatchIndex + 1) % current.matches.length
+        activeMatchIndex: (current.activeMatchIndex + 1) % current.matchCount
       };
     });
   }, []);
 
   const previousMatch = useCallback(() => {
     setState((current) => {
-      if (current.matches.length === 0) return current;
+      if (current.matchCount === 0) return current;
       const currentIndex = current.activeMatchIndex < 0 ? 0 : current.activeMatchIndex;
       return {
         ...current,
         activeMatchIndex:
-          (currentIndex - 1 + current.matches.length) % current.matches.length
+          (currentIndex - 1 + current.matchCount) % current.matchCount
       };
     });
   }, []);
 
   const activeMatch = useMemo(
-    () => state.matches[state.activeMatchIndex] ?? null,
-    [state.activeMatchIndex, state.matches]
+    () => locatePdfTextMatch(state.cumulativeCounts, state.activeMatchIndex),
+    [state.cumulativeCounts, state.activeMatchIndex]
   );
 
   return {
-    ...state,
+    activeMatchIndex: state.activeMatchIndex,
+    error: state.error,
+    matchCount: state.matchCount,
+    matchCountsByPage: state.matchCountsByPage,
+    processedPageCount: state.processedPageCount,
+    status: state.status,
     activeMatch,
     nextMatch,
     previousMatch,
     query,
     setQuery
   };
+}
+
+function locatePdfTextMatch(cumulativeCounts: number[], index: number): PdfTextSearchMatch | null {
+  if (index < 0) return null;
+  // The first page ending after this index owns the match, even across pages with zero hits.
+  let low = 0;
+  let high = cumulativeCounts.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (cumulativeCounts[mid] <= index) low = mid + 1;
+    else high = mid;
+  }
+  return { pageIdx: low, occurrenceIndex: index - (cumulativeCounts[low - 1] ?? 0) };
 }
 
 export function normalizePdfSearchText(value: string) {

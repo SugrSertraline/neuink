@@ -46,6 +46,39 @@ afterEach(() => {
 });
 
 describe('PdfCanvasPage', () => {
+  it.each([
+    { pageWidth: 800, pageHeight: 1200, dpr: 2 },
+    { pageWidth: 3600, pageHeight: 5400, dpr: 2 },
+    { pageWidth: 26000, pageHeight: 120, dpr: 1 },
+    { pageWidth: 120, pageHeight: 26000, dpr: 1 }
+  ])('bounds the bitmap and preserves the page geometry at $pageWidth × $pageHeight, DPR $dpr', async ({ pageWidth, pageHeight, dpr }) => {
+    vi.stubGlobal('devicePixelRatio', dpr);
+    try {
+      const fixture = createPdfFixture(Promise.resolve());
+      const pdfPage = await fixture.document.getPage(1);
+      vi.spyOn(pdfPage, 'getViewport').mockImplementation(options => {
+        const scale = options?.scale ?? 1;
+        return { width: pageWidth * scale, height: pageHeight * scale } as ReturnType<PDFPageProxy['getViewport']>;
+      });
+      mockCanvasContexts(fixture.drawImage);
+      const view = render(<PdfCanvasPage pageIdx={0} pageWidth={pageWidth} pdfDocument={fixture.document}
+        renderEnabled renderPriority="visible" />);
+      await waitFor(() => expect(fixture.drawImage).toHaveBeenCalledOnce());
+      const canvas = view.container.querySelector('canvas')!;
+      expect(canvas.width * canvas.height).toBeLessThanOrEqual(8_000_000);
+      expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(8192);
+      const scale = Math.min(dpr, Math.sqrt(8_000_000 / (pageWidth * pageHeight)), 8192 / Math.max(pageWidth, pageHeight));
+      expect(canvas.width).toBe(Math.floor(pageWidth * scale));
+      expect(canvas.height).toBe(Math.floor(pageHeight * scale));
+      const renderArgs = (fixture.render.mock.calls as unknown[][])[0][0] as { transform?: number[] };
+      expect(renderArgs.transform).toEqual(scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0]);
+      expect(canvas.style.width).toBe(`${pageWidth}px`);
+      expect(canvas.style.height).toBe(`${pageHeight}px`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('reuses the bitmap when a different budget still allows the same device resolution', async () => {
     vi.useFakeTimers();
     const fixture = createPdfFixture(Promise.resolve());
