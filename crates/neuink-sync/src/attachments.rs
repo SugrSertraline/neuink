@@ -167,7 +167,7 @@ impl SyncClient {
             .base
             .join(&format!("/v1/uploads/{id}?offset={offset}"))
             .map_err(|_| "上传地址无效")?;
-        let request = self.client.put(url).body(bytes);
+        let request = self.http().put(url).body(bytes);
         let mut response = self.send_with_access(request, Some(token), |_| "附件上传中断，可重试继续")
             .await.map_err(|e| e.message)?;
         let status = response.status();
@@ -300,7 +300,7 @@ impl SyncClient {
                 .base
                 .join(&format!("/v1/blobs/{hash}"))
                 .map_err(|_| "下载地址无效")?;
-            let request = self.client.get(url).header("x-neuink-offset", offset);
+            let request = self.http().get(url).header("x-neuink-offset", offset);
             let mut response = self.send_with_access(request, Some(token), |_| "附件下载中断，可重试继续")
                 .await.map_err(|e| e.message)?;
             if !response.status().is_success() {

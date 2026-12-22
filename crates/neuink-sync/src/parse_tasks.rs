@@ -41,7 +41,7 @@ impl SyncClient {
         if !valid_id(id) { return Err("解析任务标识无效".into()); }
         let url = self.base.join(&format!("/v1/parse/tasks/{id}/result")).map_err(|_| "解析结果地址无效")?;
         let mut response = self
-            .send_with_access(self.client.get(url), Some(token), |_| "读取解析结果失败")
+            .send_with_access(self.http().get(url), Some(token), |_| "读取解析结果失败")
             .await
             .map_err(|error| error.message)?;
         if !response.status().is_success() { return Err(format!("读取解析结果失败（HTTP {}）", response.status().as_u16())); }
