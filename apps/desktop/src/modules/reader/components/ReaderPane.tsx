@@ -7,6 +7,7 @@ import { RecoveryCenter } from '@/app/useRecoveryCenter';
 import { recoverySurface } from '@/app/editRecoveryNavigation';
 
 import { ReaderLoading } from './ReaderLoading';
+import { PdfReaderOpening } from './pdf-reader/PdfReaderHeader';
 import { LoadingStatus } from '@/components/ui/loading-status';
 import { Settings2 } from 'lucide-react';
 import { OtherSourceImportPage } from '@/modules/import/OtherSourceImportPage';
@@ -789,7 +790,8 @@ export function ReaderPane({
     const externalPdfJump = jumpForSurface(pdfJumpByEntryId[parsed.entryId] ?? null, editorScopeOverride ?? surfaceKey(currentSurface));
 
     return (
-      <Suspense fallback={<ReaderLoading reflow={parsed.contentId === 'reflow'} />}>
+      <Suspense fallback={parsed.contentId === 'pdf' && openEntry.pdfFileName
+        ? <PdfReaderOpening entry={openEntry} /> : <ReaderLoading reflow={parsed.contentId === 'reflow'} />}>
       <EntryWorkspaceView
         editRequestId={editRequestId}
         activeContentId={parsed.contentId}
@@ -955,6 +957,7 @@ export function ReaderPane({
   };
   const renderCreateEntryPanel = () => (
     <CreateEntryPanel
+      workspaceRoot={workspaceRoot}
       parserEndpoint={parserEndpoint}
       tags={tags}
       onCreateEntry={onCreateEntry}

@@ -386,7 +386,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
         onMouseMove={(event) => { event.stopPropagation(); onPreviewChange(null); }}
       />
       <button
-        className="pointer-events-none absolute left-0 top-2 z-[2] grid size-6 -translate-x-[calc(100%+0.75rem)] place-items-center rounded-sm border bg-background/95 text-muted-foreground opacity-0 shadow-sm ring-1 ring-foreground/5 transition-[opacity,background-color,color] duration-150 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+        className="pointer-events-none absolute left-0 top-2 z-[2] reflow-hide-segment grid size-7 -translate-x-full place-items-center rounded-sm border bg-background/95 text-muted-foreground opacity-0 shadow-sm ring-1 ring-foreground/5 transition-[opacity,background-color,color] duration-150 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
         title="隐藏此重排元素"
         type="button"
         onClick={(event) => {
@@ -395,7 +395,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
         }}
         onMouseMove={(event) => { event.stopPropagation(); onPreviewChange(null); }}
       >
-        <EyeOff size={13} aria-hidden="true" />
+        <EyeOff size={15} aria-hidden="true" />
       </button>
       <div className="min-w-0">
         <div data-reflow-tools className="mb-2 flex min-w-0 items-center gap-1"
@@ -406,7 +406,7 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
               {segmentDisplayLabel(segmentGroup.body)}
             </Badge>
             <span className="shrink-0 whitespace-nowrap">第 {segmentGroup.body.page_idx + 1} 页</span>
-            {openPanel && metrics.length > 0 && <Button type="button" variant="ghost" size="xs" data-experiment-trigger=""
+            {openPanel && metrics.length > 0 && <Button type="button" variant="ghost" size="sm" data-experiment-trigger=""
               className="shrink-0 cursor-grab touch-none active:cursor-grabbing" title="向右拖动生成图表，或点击打开数据可视化"
               onClick={event => {
                 event.stopPropagation();
@@ -415,18 +415,18 @@ export const ReflowSegmentGroupView = memo(function ReflowSegmentGroupView({
               }}>
               <ChartNoAxesCombined aria-hidden />可视化
             </Button>}
-            {metrics.length > 0 && <Button type="button" size="xs" variant={compare ? 'secondary' : 'ghost'}
+            {metrics.length > 0 && <Button type="button" size="sm" variant={compare ? 'secondary' : 'ghost'}
               className="shrink-0" aria-expanded={compare}
               onClick={event => { event.stopPropagation(); onPreviewChange(null); setCompare(value => !value); }}>
               {compare ? '收起对照' : '展开对照'}
             </Button>}
             {isVisualReflowComponent(componentKey) && (segmentGroup.body.bbox || componentKey !== 'figure') &&
-              <Button type="button" size="xs" variant="ghost" className="shrink-0" title="选取图中文字或复制全部"
+              <Button type="button" size="sm" variant="ghost" className="shrink-0" title="选取图中文字或复制全部"
                 onClick={event => { event.stopPropagation(); onPreviewChange(null); setShowText(true); }}>
                 <TextSelect aria-hidden />图中文字
               </Button>}
             {pins && isVisualReflowComponent(componentKey) && (
-              <Button size="xs" variant="ghost" className="shrink-0" title="固定在阅读区，滚动时文字自动环绕"
+              <Button size="sm" variant="ghost" className="shrink-0" title="固定在阅读区，滚动时文字自动环绕"
                 onClick={event => {
                   event.stopPropagation();
                   onPreviewChange(null);

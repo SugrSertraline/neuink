@@ -41,7 +41,6 @@ function moveOrigin(stage: HTMLElement, frame: Frame, floating: boolean, stackTo
 export function FloatingSegmentPanel({
   children,
   closing = false,
-  previewOrigin,
   onClose,
   open,
   storageKey,
@@ -50,7 +49,6 @@ export function FloatingSegmentPanel({
   label = "片段笔记与批注面板",
 }: {
   closing?: boolean;
-  previewOrigin?: { x: number; y: number };
   children: ReactNode;
   onClose: () => void;
   open: boolean;
@@ -86,21 +84,6 @@ export function FloatingSegmentPanel({
   const anchor = useRef<{ uid: string; top: number } | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  // A staged card can cover its own source in a narrow pane. Keep the second click on the PDF.
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!previewOrigin || !panel || !open) return;
-    panel.inert = true;
-    const enable = () => {
-      panel.inert = false;
-      window.removeEventListener('pointermove', onMove, true);
-    };
-    const onMove = (event: PointerEvent) => {
-      if (Math.hypot(event.clientX - previewOrigin.x, event.clientY - previewOrigin.y) > 8) enable();
-    };
-    window.addEventListener('pointermove', onMove, true);
-    return enable;
-  }, [previewOrigin, open, Boolean(frame)]);
   const frameRef = useRef<Frame | null>(null);
   const [bounds, setBounds] = useState<Bounds | null>(null);
   // A card may overlap text freely. Share the side only after it clears the center,

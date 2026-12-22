@@ -10,10 +10,31 @@ import { readStoredReaderPreferences } from '@/shared/lib/readerPreferences';
 
 const binding = vi.hoisted(() => ({ set: null as null | ((key: string, value: ReadingNoteBinding | null) => void) }));
 vi.mock('@/app/useRecoveryCenter', () => ({ RecoveryCenter: () => null }));
-vi.mock('./EntryWorkspaceView', () => ({ EntryWorkspaceView: ({ editorScopeKey, pdfJumpRequest }: { editorScopeKey: string; pdfJumpRequest: { requestKey: number } | null }) => <div data-testid="reader" data-scope={editorScopeKey} data-jump={pdfJumpRequest?.requestKey}><input defaultValue="草稿" /></div> }));
+vi.mock('./EntryWorkspaceView', () => ({
+  EntryWorkspaceView: ({ editorScopeKey, pdfJumpRequest, entry }: {
+    editorScopeKey: string; pdfJumpRequest: { requestKey: number } | null; entry: { id: string };
+  }) => {
+    if (entry.id === 'opening') throw new Promise(() => {});
+    return <div data-testid="reader" data-scope={editorScopeKey} data-jump={pdfJumpRequest?.requestKey}><input defaultValue="草稿" /></div>;
+  },
+}));
 vi.mock('@/modules/notes/components/OwnedNoteSurfaceView', () => ({ OwnedNoteSurfaceView: ({ onBinding }: { onBinding: typeof binding.set }) => { binding.set = onBinding; return <div>笔记</div>; } }));
 vi.mock('./useSourceBacklinks', () => ({ useSourceBacklinks: () => ({}) }));
 afterEach(cleanup);
+
+it('shows PDF library metadata while the lazy workspace is still pending', () => {
+  const pdf = { kind: 'pdf' as const, entryId: 'opening' };
+  const props = { entries: [{ id: pdf.entryId, title: '首屏标题', status: 'Parsed', pdfFileName: 'paper.pdf', contents: [] }],
+    tags: [], trashItems: [], workspaceRoot: null, markdownNoteRefreshById: {}, pdfJumpByEntryId: {}, pdfReaderReloadByEntryId: {},
+    onFocusSurface: vi.fn(), onOpenSurface: vi.fn(), readerPreferences: readStoredReaderPreferences(),
+    surfaceLayout: { focusedPane: 'left', left: pdf, leftTabs: [pdf], right: null, rightTabs: [] },
+  } as unknown as ComponentProps<typeof ReaderPane>;
+  const ui = render(<ReaderPane {...props} />);
+  const header = ui.getByText('首屏标题').closest('[data-guide="pdf-tools"]');
+  expect(header?.textContent).toContain('已解析');
+  expect(header?.textContent).not.toContain('0 个区域');
+  expect(ui.getByText('正在打开条目…').closest('[data-reader-body]')).toBeTruthy();
+});
 
 it('delivers source navigation to exactly one retained reader copy', async () => {
   const original = { kind: 'pdf' as const, entryId: 'e' };

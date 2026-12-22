@@ -17,7 +17,7 @@ import { WorkspaceSurfaceDeck } from '@/modules/reader/components/WorkspaceSurfa
 import { ReadingStateRetention, useRetainedReadingSnapshot } from '@/modules/reader/components/navigation/ReadingStateRetention';
 import { ReadingViewSession } from '@/modules/reader/components/navigation/ReadingViewSession';
 import type { WorkspaceSurfaceLayout } from '@/app/workspaceSurface';
-import { experimentRows, readerPdfFixture } from './readerPdfFixture';
+import { experimentRows, forecastRows, readerPdfFixture } from './readerPdfFixture';
 import '../styles/globals.css';
 
 const noop = () => undefined;
@@ -28,9 +28,10 @@ const twoColumnReferences = new URLSearchParams(window.location.search).has('two
 const translatedReferences = twoColumnReferences && new URLSearchParams(window.location.search).has('translatedReferences');
 const denseRail = new URLSearchParams(window.location.search).has('denseRail');
 const longNotes = new URLSearchParams(window.location.search).has('longNotes');
-const wrapFigures = new URLSearchParams(window.location.search).has('wrapFigures');
+const forecast = new URLSearchParams(window.location.search).has('forecast');
+const wrapFigures = forecast || new URLSearchParams(window.location.search).has('wrapFigures');
 const study = new URLSearchParams(window.location.search).has('study');
-const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences, study || wrapFigures);
+const bytes = readerPdfFixture(true, new URLSearchParams(window.location.search).has('brokenReference'), twoColumnReferences, study || wrapFigures, forecast);
 // Real reader components and PDF.js; all persistence stays in this page's memory.
 mockIPC(async command => {
   if (command === 'read_pdf_bytes') return Array.from(bytes);
@@ -72,8 +73,10 @@ if (wrapFigures) {
   segments.splice(3, 4, ...Array.from({ length: 16 }, (_, i) =>
     paragraph('wrap-' + i, Array.from({ length: i % 3 === 1 ? 1 : 4 }, (_, j) =>
       paragraphs[(i + j) % paragraphs.length]).join(''), 2, [80, 880, 920, 980])));
-  segments.splice(1, 0, { ...paragraph('wrap-table', 'Model comparison', 2, [78, 419, 922, 578]), segment_type: 'table',
-    markdown: [experimentRows[0], '---|---|---', ...experimentRows.slice(1)].join('\n') });
+  const rows = forecast ? forecastRows : experimentRows;
+  segments.splice(1, 0, { ...paragraph('wrap-table', forecast ? 'Forecasting datasets' : 'Model comparison', 2,
+    forecast ? [78, 276, 922, 621] : [78, 419, 922, 578]), segment_type: 'table',
+    markdown: [rows[0], rows[0].split('|').map(() => '---').join('|'), ...rows.slice(1)].join('\n') });
 }
 if (study) {
   segments[1] = { ...segments[1], bbox: [80, 216, 920, 365] };

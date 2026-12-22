@@ -1,5 +1,6 @@
+import { useRef } from 'react';
 import { CompactReaderSearch, PageNavigationControls, ReaderControlsRow, ReaderSearchControls } from '../ReaderControlsRow';
-import { ReaderTaskActions, ToolbarTooltip } from '../ReaderTaskActions';
+import { ToolbarTooltip } from '../ReaderTaskActions';
 import { EntryFieldRecommendations } from '../EntryFieldRecommendations';
 import type { SourceSegment } from '@/shared/types/domain';
 import { ReadingModeControls } from '../ReadingModeControls';
@@ -8,10 +9,10 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
-  ListChecks,
+  Languages,
+  ListPlus,
   Loader2,
   MoreHorizontal,
-  Pause,
   Play,
   RotateCcw,
 } from 'lucide-react';
@@ -31,7 +32,7 @@ import type { TagRecommendation } from '@/shared/ipc/assistantApi';
 
 import type { LibraryEntry } from '../../../library/components/LibrarySidebar';
 import { StatusBadge } from '../EntryDisplay';
-import { EntryContentHeader, ReaderDocumentHeading } from '../EntryContentHeader';
+import { PdfReaderHeader } from './PdfReaderHeader';
 import { useReadingSession } from '../../parallel-reading/ReadingSessionContext';
 import { PdfReadingModeControl } from './PdfReadingModeControl';
 import { PdfViewControls } from '../navigation/ReadingViewSession';
@@ -40,6 +41,9 @@ import { RecommendedTagControls } from './RecommendedTagControls';
 import { EntryTitleConsistency } from '../EntryTitleConsistency';
 
 export function ReaderToolbar({
+  metadataReady = true,
+  compactSearch = false,
+  viewportWidth = 0,
   navigation,
   entry,
   workspaceRoot,
@@ -75,10 +79,6 @@ export function ReaderToolbar({
   onTagSuggestionsOpenChange,
   onExportTranslation,
   onExportPaper,
-  onPauseTranslation,
-  onCancelTranslation,
-  onResumeTranslation,
-  translationStopPending,
   onOpenTranslationTask,
   onReaderPreferencesChange,
   onCurrentPageChange,
@@ -96,6 +96,9 @@ export function ReaderToolbar({
   onZoomReset,
   onCenterPage
 }: {
+  metadataReady?: boolean;
+  compactSearch?: boolean;
+  viewportWidth?: number;
   navigation?: import('react').ReactNode;
   paperSegments?: SourceSegment[];
   workspaceRoot?: string | null;
@@ -131,10 +134,6 @@ export function ReaderToolbar({
   onTagSuggestionsOpenChange: (open: boolean) => void;
   onExportTranslation: () => void;
   onExportPaper?: () => void;
-  onPauseTranslation: () => void;
-  onCancelTranslation?: () => void;
-  onResumeTranslation?: () => void;
-  translationStopPending?: 'pause' | 'cancel' | 'resume' | null;
   onOpenTranslationTask: () => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onCurrentPageChange?: (pageNumber: number) => void;
@@ -164,12 +163,16 @@ export function ReaderToolbar({
     pageStep={dual ? 2 : 1} onCurrentPageChange={onCurrentPageChange} /></>;
   const searchControls = <ReaderSearchControls activeMatchNumber={searchActiveMatchNumber} matchCount={searchMatchCount}
     query={searchQuery} status={searchStatus} onNext={onSearchNext} onPrevious={onSearchPrevious} onQueryChange={onSearchQueryChange} />;
-  const overflowMenu = (compact = false) => <ReaderToolbarOverflowMenu compact={compact} hasTranslation={hasTranslation}
+  const compact = Boolean(readingSession);
+  const search = (compact || compactSearch)
+    ? <CompactReaderSearch surface="PDF" active={Boolean(searchQuery)}>{searchControls}</CompactReaderSearch> : searchControls;
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const showExport = metadataReady ? segmentCount > 0 : entry.status === 'Parsed';
+  const overflowMenu = (label?: string, onReview?: () => void) => <ReaderToolbarOverflowMenu width={viewportWidth} compact={compact} trigger={menuTrigger}
+    reviewLabel={label} onReview={onReview} hasTranslation={hasTranslation}
     parseStatus={entry.status} parsed={entry.status === 'Parsed'} reparseBusy={reparseBusy} translationBusy={translationBusy}
-    onExportTranslation={onExportTranslation} onExportPaper={segmentCount > 0 ? onExportPaper : undefined}
-    onOpenPdf={onOpenPdf} onOpenTranslationTask={onOpenTranslationTask} onPauseTranslation={onPauseTranslation}
-    onCancelTranslation={onCancelTranslation} translationStopPending={translationStopPending}
-    onResumeTranslation={onResumeTranslation} translationPaused={translationPaused}
+    onExportTranslation={onExportTranslation} onExportPaper={showExport ? onExportPaper : undefined}
+    onOpenPdf={onOpenPdf} onOpenTranslationTask={onOpenTranslationTask} translationPaused={translationPaused}
     onRetryPdfParse={onRetryPdfParse} onRevealPdf={onRevealPdf} onStartPdfParse={onStartPdfParse} />;
 
   const tagProps = {
@@ -179,12 +182,12 @@ export function ReaderToolbar({
     onGenerate: onGenerateRecommendedTags, disabledReason: tagSuggestionDisabledReason,
     generatedAt: tagSuggestionGeneratedAt, phase: tagSuggestionPhase,
   };
-  const recommendations = entry.status !== 'Parsed' ? null
+  const documentActions = entry.status !== 'Parsed' ? overflowMenu()
     : workspaceRoot && onRefreshEntries && !entry.sourceInfo?.kinds.length
-      ? <EntryFieldRecommendations root={workspaceRoot} entry={entry} segments={paperSegments}
+      ? <EntryFieldRecommendations enabled={metadataReady} menuTrigger={menuTrigger} renderMenu={overflowMenu} root={workspaceRoot} entry={entry} segments={paperSegments}
           refresh={onRefreshEntries} tags={showTagSuggestionsInReader ? tagProps : undefined} />
       : showTagSuggestionsInReader && (onGenerateRecommendedTags || recommendedTags.length > 0 || tagSuggestionBusy || tagSuggestionError)
-        ? <RecommendedTagControls {...tagProps} /> : null;
+        ? <RecommendedTagControls {...tagProps} menuTrigger={menuTrigger} renderMenu={overflowMenu} /> : overflowMenu();
 
   const resetCards = onResetCards && (
     <Button size="icon-sm" variant="ghost" aria-label="重置侧卡布局" title="重置全部侧卡位置和 PDF 缩放" onClick={onResetCards}>
@@ -193,14 +196,14 @@ export function ReaderToolbar({
   );
 
   // The parallel-reading frame already owns the title and PDF/reflow switch.
-  if (readingSession) return <div data-guide="pdf-tools" aria-label="PDF 阅读工具" data-reader-compact-toolbar className="flex min-h-9 min-w-0 shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1 text-xs">
+  const count = metadataReady ? segmentCount : undefined;
+  if (readingSession) return <PdfReaderHeader entry={entry} segmentCount={count}>
     {pageNavigation}
     <div className="min-w-0 flex-1" />
     <PdfViewControls />
     <PdfReadingModeControl preferences={readerPreferences} onChange={onReaderPreferencesChange} />
     {resetCards}
     <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
-    {recommendations}
     <Popover>
       <PopoverTrigger asChild><Button size="sm" variant="outline" className="px-2 text-xs" aria-label="阅读显示" title="调整单页、双页与阅读方式">显示</Button></PopoverTrigger>
       <PopoverContent viewportAligned align="end" className="w-72 max-w-[calc(100vw-2rem)] space-y-3 text-xs">
@@ -213,44 +216,33 @@ export function ReaderToolbar({
         <StatusBadge status={entry.status} />
       </PopoverContent>
     </Popover>
-    <CompactReaderSearch surface="PDF" active={Boolean(searchQuery)}>{searchControls}</CompactReaderSearch>
-    {overflowMenu(true)}
+    {search}
+    {documentActions}
     {translationBusy ? <span className="sr-only" role="status">{translationMessage || '正在翻译'}</span> : null}
-  </div>;
+  </PdfReaderHeader>;
   return (
-    <div data-guide="pdf-tools" className="pdf-reader-toolbar border-b bg-background">
-      <EntryContentHeader
-        className="border-b-0"
-        contentTitle={<ReaderDocumentHeading title={entry.title} action={onRefreshEntries ?
+    <PdfReaderHeader entry={entry} segmentCount={count}
+      titleAction={metadataReady && onRefreshEntries ?
           <EntryTitleConsistency entryId={entry.id} entryTitle={entry.title}
             pdfFileName={entry.pdfFileName} parsed={entry.status === 'Parsed'} root={workspaceRoot ?? null}
-            reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} /> : null}>
-            <span className="shrink-0" title={entry.pdfFileName ?? undefined}>PDF 内容</span><span className="shrink-0">{segmentCount} 个区域</span><StatusBadge status={entry.status} />
-            {translationBusy ? (
-              <span
-                aria-live="polite"
-                title={translationMessage || '正在翻译'}
-                className="pdf-reader-translation-status min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
-              >
-                <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                <span className="truncate">{translationMessage || '正在翻译'}</span>
-              </span>
-            ) : null}
-        </ReaderDocumentHeading>}
-        entryTitle={entry.title}
-        showEntryTitle={false}
-      >
-        <ReaderTaskActions translationBusy={translationBusy} translationPaused={translationPaused}
-          translationStopPending={Boolean(translationStopPending)} onPauseTranslation={onPauseTranslation}
-          onResumeTranslation={onResumeTranslation} onCancelTranslation={onCancelTranslation}
-          onExportPaper={segmentCount > 0 ? onExportPaper : undefined}
-          onExportTranslation={hasTranslation && !onExportPaper ? onExportTranslation : undefined}
-          onOpenTranslationTask={entry.status === 'Parsed' ? onOpenTranslationTask : undefined} />
+            reloadKey={titleCheckReloadKey} onRefreshEntries={onRefreshEntries} /> : null}
+      actions={<>
+        {entry.status === 'Parsed' && <ToolbarTooltip content={translationMessage || '查看翻译进度、选择片段或管理任务'}>
+          <Button aria-label={translationBusy ? '翻译任务进行中' : translationPaused ? '翻译已暂停' : '翻译任务'}
+            className="shrink-0" size="sm" type="button" variant={translationBusy ? 'secondary' : 'outline'}
+            onClick={onOpenTranslationTask}>
+            {translationBusy ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> :
+              <Languages size={15} aria-hidden="true" />}
+            <span className="pdf-reader-toolbar-label max-w-44 truncate" aria-live="polite">
+              {translationBusy ? translationMessage || '翻译中' : translationPaused ? '翻译已暂停' : '翻译任务'}
+            </span>
+          </Button>
+        </ToolbarTooltip>}
         {(entry.status === 'Not started' || entry.status === 'Canceled') && onStartPdfParse ? (
           <ToolbarTooltip content="原 PDF 已可阅读；开始解析后将增加片段、重排和证据能力">
             <Button
               aria-label="开始解析 PDF"
-              className="pdf-reader-toolbar-overflow-action shrink-0"
+              className="shrink-0"
               disabled={reparseBusy}
               size="sm"
               type="button"
@@ -267,7 +259,7 @@ export function ReaderToolbar({
           <ToolbarTooltip content="原 PDF 仍可阅读；重新提交解析以恢复结构化内容">
             <Button
               aria-label="重试解析 PDF"
-              className="pdf-reader-toolbar-overflow-action shrink-0"
+              className="shrink-0"
               disabled={reparseBusy}
               size="sm"
               type="button"
@@ -280,12 +272,10 @@ export function ReaderToolbar({
           </ToolbarTooltip>
         ) : null}
 
-        {recommendations}
+        {documentActions}
+      </>}>
 
-        {overflowMenu()}
-      </EntryContentHeader>
-
-      <ReaderControlsRow label="PDF" navigation={pageNavigation} search={searchControls} display={<>
+      <ReaderControlsRow label="PDF" navigation={pageNavigation} search={search} display={<>
         <div className="reader-display-options">
           <PdfViewControls />
           <ReadingModeControls
@@ -310,11 +300,15 @@ export function ReaderToolbar({
           {resetCards}
           <PdfZoomControls zoom={zoom} onZoomIn={onZoomIn} onZoomOut={onZoomOut} onZoomReset={onZoomReset} onCenterPage={onCenterPage} />
         </>} />
-    </div>
+    </PdfReaderHeader>
   );
 }
 
 function ReaderToolbarOverflowMenu({
+  width,
+  trigger,
+  reviewLabel,
+  onReview,
   compact = false,
   hasTranslation,
   parseStatus,
@@ -325,15 +319,15 @@ function ReaderToolbarOverflowMenu({
   onExportPaper,
   onOpenPdf,
   onOpenTranslationTask,
-  onPauseTranslation,
-  onCancelTranslation,
-  onResumeTranslation,
   translationPaused,
-  translationStopPending,
   onRetryPdfParse,
   onRevealPdf,
   onStartPdfParse
 }: {
+  width: number;
+  trigger: React.RefObject<HTMLButtonElement>;
+  reviewLabel?: string;
+  onReview?: () => void;
   compact?: boolean;
   hasTranslation: boolean;
   parseStatus: LibraryEntry['status'];
@@ -344,21 +338,61 @@ function ReaderToolbarOverflowMenu({
   onExportPaper?: () => void;
   onOpenPdf?: () => void;
   onOpenTranslationTask: () => void;
-  onPauseTranslation: () => void;
-  onCancelTranslation?: () => void;
-  onResumeTranslation?: () => void;
   translationPaused: boolean;
-  translationStopPending?: 'pause' | 'cancel' | 'resume' | null;
   onRetryPdfParse?: () => void;
   onRevealPdf?: () => void;
   onStartPdfParse?: () => void;
 }) {
-  return (
+  const reviewing = useRef(false);
+  // Reserve the document heading, the task button and header padding. The viewport
+  // already accounts for split panes and app zoom; no extra layout reads on resize.
+  const actions: { label: string; short?: string; Icon: typeof Download; run: () => void; file?: boolean; review?: boolean; disabled?: boolean }[] = [];
+  if (compact && parsed) actions.push({ label: translationBusy ? '查看翻译任务' : '打开翻译任务',
+    short: translationBusy ? '翻译中' : translationPaused ? '翻译已暂停' : '翻译任务', Icon: Languages, run: onOpenTranslationTask });
+  if (compact && (parseStatus === 'Not started' || parseStatus === 'Canceled') && onStartPdfParse) {
+    actions.push({ label: '开始解析 PDF', short: '开始解析', Icon: Play, run: onStartPdfParse, disabled: reparseBusy });
+  }
+  if (compact && parseStatus === 'Failed' && onRetryPdfParse) {
+    actions.push({ label: '重试解析 PDF', short: '重试解析', Icon: RotateCcw, run: onRetryPdfParse, disabled: reparseBusy });
+  }
+  if (onReview && reviewLabel) actions.push({ review: true, label: reviewLabel, short: reviewLabel, Icon: ListPlus, run: onReview });
+  if (onExportPaper) actions.push({ label: '导出论文内容', Icon: Download, run: onExportPaper });
+  else if (!translationBusy && hasTranslation) actions.push({ label: '导出译文笔记', Icon: Download, run: onExportTranslation });
+  if (onOpenPdf) actions.push({ label: '使用系统打开原 PDF', Icon: ExternalLink, run: onOpenPdf, file: true });
+  if (onRevealPdf) actions.push({ label: '在文件夹中显示', Icon: FolderOpen, run: onRevealPdf, file: true });
+  if (!actions.length) return null;
+  // Parallel reading shares one line with the page, zoom and search controls.
+  const reserve = compact ? 760 : 264;
+  const slots = Math.max(0, Math.floor((width - reserve) / 36));
+  const count = slots >= actions.length ? actions.length : Math.max(0, slots - 1);
+  const labels = width >= reserve + actions.reduce((sum, action) => sum + (action.short ? 164 : 36), 0);
+  const inline = actions.slice(0, count);
+  const remaining = actions.slice(count);
+  // After a review closes, return focus to the next available document action.
+  const focusAction = inline.find(action => action.review) ?? (!remaining.length ? inline.find(action => !action.disabled) : undefined);
+  const menuItems = (files: boolean) => remaining.filter(action => !!action.file === files).map(({ label, Icon, run, review, disabled }) =>
+    <DropdownMenuItem key={label} disabled={disabled} onSelect={() => {
+      if (review) reviewing.current = true;
+      run();
+    }}><Icon size={14} aria-hidden />{label}</DropdownMenuItem>);
+  return <div className="flex shrink-0 items-center gap-1.5">
+    {inline.map(action => {
+      const { label, short, Icon, run, disabled } = action;
+      const text = labels && short;
+      return <ToolbarTooltip key={label} content={label}>
+        <Button ref={action === focusAction ? trigger : undefined} disabled={disabled} size={text ? 'sm' : 'icon-sm'} variant="outline"
+          type="button" className="shrink-0" aria-label={label} onClick={run}>
+          <Icon size={14} aria-hidden />{text && <span className="max-w-32 truncate">{text}</span>}
+        </Button>
+      </ToolbarTooltip>;
+    })}
+    {remaining.length > 0 && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={focusAction ? undefined : trigger}
           aria-label="更多 PDF 操作"
-          className={compact ? 'shrink-0 px-2 text-xs' : 'pdf-reader-toolbar-overflow shrink-0'}
+          className={compact ? 'shrink-0 px-2 text-xs' : 'shrink-0'}
           size={compact ? 'sm' : 'icon-sm'}
           title="更多 PDF 操作"
           type="button"
@@ -367,56 +401,15 @@ function ReaderToolbarOverflowMenu({
           {compact ? translationBusy ? '翻译中' : translationPaused ? '翻译已暂停' : '工具' : <MoreHorizontal size={14} aria-hidden="true" />}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent viewportAligned align="end">
-        {translationBusy ? (
-          <DropdownMenuItem disabled={Boolean(translationStopPending)} onSelect={onPauseTranslation}>
-            <Pause size={14} aria-hidden="true" />
-            暂停翻译
-          </DropdownMenuItem>
-        ) : null}
-        {translationPaused && onResumeTranslation ? <DropdownMenuItem disabled={Boolean(translationStopPending)} onSelect={onResumeTranslation}><Play size={14} aria-hidden="true" />继续翻译</DropdownMenuItem> : null}
-        {(translationBusy || translationPaused) && onCancelTranslation ? <DropdownMenuItem disabled={Boolean(translationStopPending)} onSelect={onCancelTranslation}>取消翻译</DropdownMenuItem> : null}
-        {onExportPaper ? <DropdownMenuItem onSelect={onExportPaper}>
-          <Download size={14} aria-hidden="true" />导出论文内容
-        </DropdownMenuItem> : null}
-        {!translationBusy && hasTranslation ? (
-          <DropdownMenuItem onSelect={onExportTranslation}>
-            <Download size={14} aria-hidden="true" />
-            {onExportPaper ? <span>生成内部译文笔记<span className="block text-xs text-muted-foreground">仅包含已翻译片段</span></span> : '导出译文笔记'}
-          </DropdownMenuItem>
-        ) : null}
-        {parsed ? (
-          <DropdownMenuItem onSelect={onOpenTranslationTask}>
-            <ListChecks size={14} aria-hidden="true" />
-            {translationBusy ? '查看翻译任务' : '打开翻译任务'}
-          </DropdownMenuItem>
-        ) : null}
-        {(parseStatus === 'Not started' || parseStatus === 'Canceled') && onStartPdfParse ? (
-          <DropdownMenuItem disabled={reparseBusy} onSelect={onStartPdfParse}>
-            <Play size={14} aria-hidden="true" />
-            开始解析 PDF
-          </DropdownMenuItem>
-        ) : null}
-        {parseStatus === 'Failed' && onRetryPdfParse ? (
-          <DropdownMenuItem disabled={reparseBusy} onSelect={onRetryPdfParse}>
-            <RotateCcw size={14} aria-hidden="true" />
-            重试解析 PDF
-          </DropdownMenuItem>
-        ) : null}
-        {(onOpenPdf || onRevealPdf) ? <DropdownMenuSeparator /> : null}
-        {onOpenPdf ? (
-          <DropdownMenuItem onSelect={onOpenPdf}>
-            <ExternalLink size={14} aria-hidden="true" />
-            使用系统打开原 PDF
-          </DropdownMenuItem>
-        ) : null}
-        {onRevealPdf ? (
-          <DropdownMenuItem onSelect={onRevealPdf}>
-            <FolderOpen size={14} aria-hidden="true" />
-            在文件夹中显示
-          </DropdownMenuItem>
-        ) : null}
+      <DropdownMenuContent viewportAligned align="end" onCloseAutoFocus={event => {
+        // Do not immediately steal focus back from the review popover.
+        if (reviewing.current) event.preventDefault();
+        reviewing.current = false;
+      }}>
+        {menuItems(false)}
+        {remaining.some(action => action.file) && remaining.some(action => !action.file) && <DropdownMenuSeparator />}
+        {menuItems(true)}
       </DropdownMenuContent>
-    </DropdownMenu>
-  );
+    </DropdownMenu>)}
+  </div>;
 }

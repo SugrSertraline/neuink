@@ -158,7 +158,7 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
         onZoomIn={() => updateZoom(v => v + PDF_ZOOM_STEP)} onZoomOut={() => updateZoom(v => v - PDF_ZOOM_STEP)} onZoomReset={() => updateZoom(() => 1)}
         recommendedTags={[]} selectedRecommendedTagPaths={[]} tagSuggestionBusy={false} tagSuggestionsOpen={false} translation={null} translationBusy={false}
         onCurrentPageChange={goToPage} onApplyRecommendedTags={noop} onDismissRecommendedTags={noop} onRecommendedTagToggle={noop} onTagSuggestionsOpenChange={noop}
-        onExportTranslation={noop} onPauseTranslation={noop} onOpenTranslationTask={noop} onOpenPdf={noop}
+        onExportTranslation={noop} onOpenTranslationTask={noop} onOpenPdf={noop}
         searchQuery={search.query} searchStatus={search.status} searchMatchCount={search.matches.length} searchActiveMatchNumber={search.activeMatchIndex+1}
         onSearchQueryChange={search.setQuery} onSearchNext={search.nextMatch} onSearchPrevious={search.previousMatch} />}>
         <div data-reader-body className="relative grid h-full min-h-0 min-w-0 overflow-hidden" style={{gridTemplateColumns:auxOpen?'minmax(0,1fr) 8px minmax(200px, 34%)':'minmax(0,1fr)',gridTemplateRows:'minmax(0,1fr)'}}>
@@ -178,7 +178,7 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
             sourceBacklinksBySegmentUid={{}} translationBySegmentUid={sentenceFallbackCheck ? sentenceFallbackTranslations : new Map()}
             translationStatus={null} translationMode="hover" translationVisible={sentenceFallbackCheck} workspaceRoot={null}
             onCtrlWheelZoom={handleCtrlWheelZoom} onOpenSegmentAnnotation={segment=>{setSelectedSegment(segment);setAuxOpen(true);}} onOpenSegmentNote={noop}
-            onOpenSourceBacklink={noop} onCloseSegmentOverlay={noop} onCreateTextSelectionAnnotation={input => setAnnotations(current => {
+            onOpenSourceBacklink={noop} onCreateTextSelectionAnnotation={input => setAnnotations(current => {
               const draft = textSelectionAnnotationDraft(input, current);
               return draft.annotationId
                 ? current.map(annotation => annotation.annotation_id === draft.annotationId ? { ...annotation, content: draft.content, importance: draft.importance } : annotation)

@@ -1,5 +1,5 @@
 import { Switch } from '@/components/ui/switch';
-import { canHighlightPdfRegion, type ReaderPreferences } from '@/shared/lib/readerPreferences';
+import { canHighlightPdfRegion, readingMode, sideSentenceTranslationEnabled, type ReaderPreferences } from '@/shared/lib/readerPreferences';
 import { HoverContentSwitch } from './HoverContentSwitch';
 
 export function ReaderPreviewControls({ preferences, mode, update }: {
@@ -8,6 +8,14 @@ export function ReaderPreviewControls({ preferences, mode, update }: {
   update: (changes: Partial<ReaderPreferences>) => void;
 }) {
   const enabled = mode === 'pdf' ? preferences.hoverPreviewEnabled : preferences.reflowHoverSourceEnabled;
+  const sideOnly = mode === 'pdf' && readingMode(preferences) === 'cards' && !enabled;
+  const sideSentence = sideSentenceTranslationEnabled(preferences);
+  const changeSentenceTranslation = (checked: boolean) => update({
+    pdfSentenceHoverEnabled: true,
+    pdfSentenceHoverShowOriginal: preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowOriginal,
+    pdfSentenceHoverShowTranslation: checked,
+    ...(sideOnly && checked ? { hoverPreviewShowTranslation: true } : {}),
+  });
   return <>
     {mode === 'pdf' ? <HoverPreviewToggle checked={preferences.hoverPreviewShowRegion} disabled={!canHighlightPdfRegion(preferences)}
       label="区域高亮" onClick={() => update({ hoverPreviewShowRegion: !preferences.hoverPreviewShowRegion })} /> : null}
@@ -17,12 +25,13 @@ export function ReaderPreviewControls({ preferences, mode, update }: {
       onSentenceChange={mode === 'pdf' ? checked => update({ pdfSentenceHoverEnabled: true,
         pdfSentenceHoverShowTranslation: preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowTranslation,
         pdfSentenceHoverShowOriginal: checked }) : undefined} />
-    <HoverContentSwitch label="译文" checked={preferences.hoverPreviewShowTranslation} disabled={!enabled}
+    {sideOnly ? <div>
+      <HoverPreviewToggle checked={sideSentence} label="侧卡逐句译文" onClick={() => changeSentenceTranslation(!sideSentence)} />
+      <p className="px-2 text-xs text-muted-foreground">悬停原文时预览当前句。已打开译文侧卡时在卡内显示，移开恢复整段。</p>
+    </div> : <HoverContentSwitch label="译文" checked={preferences.hoverPreviewShowTranslation} disabled={!enabled}
       sentence={preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowTranslation}
       onVisibilityChange={checked => update({ hoverPreviewShowTranslation: checked })}
-      onSentenceChange={mode === 'pdf' ? checked => update({ pdfSentenceHoverEnabled: true,
-        pdfSentenceHoverShowOriginal: preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowOriginal,
-        pdfSentenceHoverShowTranslation: checked }) : undefined} />
+      onSentenceChange={mode === 'pdf' ? changeSentenceTranslation : undefined} />}
     <HoverPreviewToggle checked={preferences.hoverPreviewShowNote} disabled={!enabled}
       label="片段笔记" onClick={() => update({ hoverPreviewShowNote: !preferences.hoverPreviewShowNote })} />
     <HoverPreviewToggle checked={preferences.hoverPreviewShowAnnotation} disabled={!enabled}

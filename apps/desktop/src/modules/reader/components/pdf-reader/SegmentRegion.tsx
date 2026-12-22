@@ -4,7 +4,7 @@ import { Link2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { annotationPaperProps } from '@/modules/annotations/annotationPaper';
-import { PointerPreview, placePointerPreview } from '@/components/ui/pointer-preview';
+import { PointerPreview, placePointerPreview, type PreviewArea } from '@/components/ui/pointer-preview';
 import { READER_BLOCK_PREVIEW_DELAY_MS, useReaderPreviewVisible } from '@/components/ui/hover-interactions';
 import { cn } from '@/lib/utils';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
@@ -16,13 +16,32 @@ import { segmentColor, segmentDisplayLabel, segmentRegionStyle } from './readerU
 import { ListHoverPreview } from './ListHoverPreview';
 import { BilingualHeadingPreview } from '../BilingualHeading';
 import { pdfPreviewTextMetrics } from './pdfPreviewTypography';
-import { translatedListItemText } from './listItemTranslation';
+import { regionTranslation } from './listItemTranslation';
 import { FittedTranslation } from './FittedTranslation';
 import { preservesOriginalContent } from '../../translation/translationEligibility';
 import { parseListItemRegions, type ListItemRegion } from './listItemRegions';
 
 const PREVIEW_MARGIN = 12;
 const PREVIEW_COLUMN_GAP = 18;
+
+// Read geometry only when an open preview is placed. Text-layer spans and inactive
+// pages do not participate in collision checks.
+function pdfPreviewArea(pane: HTMLElement | null): PreviewArea | null {
+  if (!pane) return null;
+  const rect = pane.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const body = pane.closest('[data-reader-body]') ?? pane;
+  const rail = body.querySelector('[data-reader-rail]')?.getBoundingClientRect();
+  const toolbar = body.closest('[data-reader-frame]')?.querySelector('[data-material="reader-toolbar"]')?.getBoundingClientRect();
+  const tools = body.querySelectorAll(
+    '[data-record-side]:not(.is-hidden), .app-floating-segment-panel-controls, .pdf-book-controls button, ' +
+    '.pdf-page-caption button, div[data-record-trigger], [data-block-drag-grip], [data-segment-outline-panel]'
+  );
+  const avoid = Array.from(tools, element => element.getBoundingClientRect()).filter(r =>
+    r.width && r.height && r.top < rect.bottom && r.bottom > rect.top && r.left < rect.right && r.right > rect.left);
+  return { bounds: { left: Math.max(rect.left, rail?.right ?? rect.left), right: rect.right,
+    top: Math.max(rect.top, toolbar?.bottom ?? rect.top), bottom: rect.bottom }, avoid };
+}
 
 function SegmentRegionImpl({
   flashed,
@@ -118,22 +137,13 @@ function SegmentRegionImpl({
   const displayLabel = segmentDisplayLabel(segment);
   const hasIndicators = hasNote || hasAnnotation || sourceBacklinkCount > 0;
   const visible = !interactionSuppressed && (showRegions || (hovered && previewShowRegion));
+  const tint = !showRegions ? '0A' : active ? '24' : hovered ? '10' : '20';
   const indicatorsExpanded = hovered || active;
   const interactive = !interactionSuppressed && (showRegions || flashed || hasIndicators || hovered || active);
-  const translatedText = useMemo(() => {
-    const fullTranslation = translatedSegment?.translated_text?.trim() || null;
-    if (
-      !fullTranslation ||
-      segment.segment_type !== 'list' ||
-      listItemIndex === undefined || translatedSegment?.segment_uid === segment.uid
-    ) {
-      return fullTranslation;
-    }
-    return translatedListItemText(segment.markdown ?? segment.text, translatedSegment?.source_text ?? '', fullTranslation);
-  }, [listItemIndex, segment.segment_type, segment.markdown, segment.text, translatedSegment?.source_text, translatedSegment?.translated_text]);
-  const showTranslationMask =
-    translationVisible && translationMode === 'replace' && shouldMaskInTranslationMode(segment);
-  const showTranslationReplacement = showTranslationMask;
+  const translatedText = useMemo(() => regionTranslation(segment, listItemIndex, translatedSegment),
+    [listItemIndex, segment, translatedSegment]);
+  const showTranslationMask = translationVisible && translationMode === 'replace' &&
+    !preservesOriginalContent(segment.segment_type) && Boolean(translatedText);
   const replacementStyle = useMemo(
     () =>
       buildReplacementTextStyle({
@@ -161,6 +171,8 @@ function SegmentRegionImpl({
     }
   };
   const selectWithPointer = (event: MouseEvent<HTMLDivElement>) => {
+    // Let the page distinguish translated glyph clicks, word selection and native drags.
+    if ((event.target as Element).closest('[data-pdf-translation-region]')) return;
     event.stopPropagation();
     onToggleSegment(segment);
   };
@@ -181,18 +193,8 @@ function SegmentRegionImpl({
         ...segmentRegionStyle(regionBbox),
         border: flashed
           ? '3px solid var(--primary)'
-          : showTranslationMask
-            ? '1.5px solid transparent'
-            : `1.5px solid ${visible ? color : 'transparent'}`,
-        backgroundColor: showTranslationMask || !visible
-          ? 'transparent'
-          : active
-            ? `${color}24`
-            : hovered
-              ? `${color}10`
-              : showRegions
-                ? `${color}20`
-            : 'transparent'
+          : `1.5px solid ${visible && (!showTranslationMask || hovered) ? color : 'transparent'}`,
+        backgroundColor: showTranslationMask || !visible ? 'transparent' : `${color}${tint}`
       }}
       title={`${displayLabel} · 第 ${
         pageIdx + 1
@@ -208,18 +210,16 @@ function SegmentRegionImpl({
           )}
           data-pdf-translation-region={regionId}
         >
-          {showTranslationReplacement ? (
-            <FittedTranslation fontSize={Number(replacementStyle.fontSize)} missing={!translatedText}>
+          <FittedTranslation fontSize={Number(replacementStyle.fontSize)}>
               <SourceSnapshotPreview
                 allowScroll={false}
                 flush
-                markdown={translatedText || '缺少翻译'}
+                markdown={translatedText ?? ''}
                 segmentType={segment.segment_type}
                 sourceEntryId={sourceEntryId}
                 workspaceRoot={workspaceRoot}
               />
-            </FittedTranslation>
-          ) : null}
+          </FittedTranslation>
         </div>
       ) : null}
 
@@ -361,10 +361,6 @@ function replacementLineHeight(fontSize: number, isHeading: boolean) {
   return Math.max(fontSize + 2, Math.ceil(fontSize * (isHeading ? 1.15 : 1.35)));
 }
 
-function shouldMaskInTranslationMode(segment: SourceSegment) {
-  return !preservesOriginalContent(segment.segment_type);
-}
-
 const PREVIEW_EXIT_MS = 120;
 
 function animatePreviewExit() {
@@ -462,6 +458,7 @@ function SegmentPreview({
     translationStatus
   });
   if (
+    !actions && !notice &&
     !showOriginal &&
     !showTranslationPreview &&
     !translationHint &&
@@ -503,6 +500,7 @@ function SegmentPreview({
       aria-hidden={!visible || undefined}
       inert={!visible}
       getScrollFallback={getScrollFallback}
+      getBlockArea={() => pdfPreviewArea(getScrollFallback())}
       className={cn("pdf-segment-preview select-text font-sans", visible ? "reader-hover-enter" : "reader-hover-exit")}
       role="region"
       aria-label="片段悬停预览"
@@ -513,9 +511,8 @@ function SegmentPreview({
       onClick={event => event.stopPropagation()}
       onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}
     >
-      {actions ? <div className="px-2 pb-2">{actions}</div> : null}
       {notice ? <p role="status" className="px-2 pt-2 text-xs leading-4 text-muted-foreground">{notice}</p> : null}
-      <div className="mb-1 flex items-center gap-2 px-2 pt-2">
+      <div className="mb-1 flex flex-wrap items-center gap-2 px-2 pt-2">
         <Badge variant="secondary">
           {segmentDisplayLabel(segment)}
         </Badge>
@@ -523,6 +520,7 @@ function SegmentPreview({
         {isContinuation ? (
           <span className="text-[11px] text-muted-foreground">续段推断</span>
         ) : null}
+        {actions && <div className="ml-auto">{actions}</div>}
       </div>
 
       <div className="block min-w-0 overflow-visible px-2 pb-2 text-muted-foreground">

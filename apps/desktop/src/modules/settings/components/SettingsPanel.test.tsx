@@ -135,9 +135,14 @@ describe('settings information architecture and navigation', () => {
     expect(highlight.hasAttribute('disabled')).toBe(false);
     fireEvent.click(highlight);
     expect(highlight.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole('switch', { name: '译文逐句显示' }).hasAttribute('disabled')).toBe(true);
+    const sentence = screen.getByRole('switch', { name: '侧卡逐句译文' });
+    expect(sentence.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sentence);
+    expect(sentence.getAttribute('aria-checked')).toBe('false');
+    expect(preview.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(preview);
     expect(screen.getByRole('switch', { name: '译文逐句显示' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('switch', { name: '译文逐句显示' }).getAttribute('aria-checked')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: '专注阅读' }));
     expect(screen.getByRole('switch', { name: '区域高亮' }).hasAttribute('disabled')).toBe(true);
   });

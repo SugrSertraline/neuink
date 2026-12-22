@@ -16,7 +16,7 @@ export function ReaderControlsRow({ display, navigation, search, label }: {
 
 export function CompactReaderSearch({ children, surface, active }: { children: ReactNode; surface: string; active: boolean }) {
   return <Popover>
-    <PopoverTrigger asChild><Button size="sm" variant={active ? 'secondary' : 'outline'} className="px-2 text-xs"
+    <PopoverTrigger asChild><Button data-reader-find size="sm" variant={active ? 'secondary' : 'outline'} className="px-2 text-xs"
       aria-label={`查找 ${surface} 文字`} title={`查找当前 ${surface} 中的文字`}>查找</Button></PopoverTrigger>
     <PopoverContent viewportAligned align="end" collisionPadding={8}
       className="reader-search-popover w-80 max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain p-3">
@@ -49,6 +49,7 @@ export function PageNavigationControls({
     : currentPage;
   const spreadStartPage = Math.floor((navigationPage - 1) / pageStep) * pageStep + 1;
   const requestPage = (pageNumber: number) => {
+    if (pageCount < 1) return;
     const clampedPage = Math.min(pageCount, Math.max(firstPage, pageNumber));
     setPageDraft(String(clampedPage));
     onCurrentPageChange?.(clampedPage);
@@ -68,7 +69,7 @@ export function PageNavigationControls({
     <form aria-label={label} className="flex shrink-0 items-center gap-1" onSubmit={commitPage}>
       <Button
         aria-label="上一页"
-        disabled={currentPage <= firstPage}
+        disabled={pageCount < 1 || currentPage <= firstPage}
         size="icon-sm"
         title="上一页"
         type="button"
@@ -84,7 +85,15 @@ export function PageNavigationControls({
         inputMode="numeric"
         pattern="[0-9]*"
         type="text"
-        value={pageDraft}
+        disabled={pageCount < 1}
+        placeholder="—"
+        value={pageCount > 0 ? pageDraft : ''}
+        onKeyDown={event => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          event.preventDefault();
+          setPageDraft(String(currentPage));
+        }}
         onBlur={() => {
           const nextPage = Number.parseInt(pageDraft, 10);
           if (Number.isFinite(nextPage) && pageDraft !== String(currentPage)) {
@@ -98,7 +107,7 @@ export function PageNavigationControls({
           setPageDraft(nextDraft);
         }}
       />
-      <span className="shrink-0 tabular-nums">/ {pageCount}</span>
+      <span className="shrink-0 tabular-nums">/ {pageCount > 0 ? pageCount : '—'}</span>
       <Button
         aria-label="下一页"
         disabled={spreadStartPage + pageStep > pageCount}
@@ -156,6 +165,7 @@ export function ReaderSearchControls({
       <div className="relative min-w-28 max-w-48 flex-1">
         <Search data-slot="search-input-icon" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" size={13} aria-hidden="true" />
         <Input
+          data-reader-find
           aria-label={surface === 'PDF' ? '在当前 PDF 中查找' : '在重排正文中查找'}
           className="h-7 w-full pl-7 pr-7 text-xs [&::-webkit-search-cancel-button]:hidden"
           placeholder="查找文字"

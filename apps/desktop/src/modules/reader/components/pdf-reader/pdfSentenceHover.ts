@@ -121,7 +121,7 @@ export function pdfSentenceGeometry(layer: HTMLElement, region: SegmentRegionIte
       }
       range.detach();
     }
-    if (!rects.length) return null;
+    if (!rects.length) continue;
     const first = runs.find(run => run.end > start && run.start < end);
     const last = [...runs].reverse().find(run => run.end > start && run.start < end);
     const textRange = first && last ? document.createRange() : undefined;
@@ -133,7 +133,7 @@ export function pdfSentenceGeometry(layer: HTMLElement, region: SegmentRegionIte
     result.push({ index, source: linkedSentenceIndex !== null ? match!.sourceSentences[linkedSentenceIndex] : sentence,
       linkedSentenceIndex, rects: mergeLineRects(rects), textRange });
   }
-  return result;
+  return result.length ? result : null;
 }
 
 /** Measure the rendered translation itself; never reuse the hidden PDF text geometry. */

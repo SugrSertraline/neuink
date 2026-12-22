@@ -1048,10 +1048,15 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
 }
 ::highlight(reflow-sentence) { background-color: color-mix(in srgb, var(--primary) 10%, transparent); }
 @media (hover: hover) and (pointer: fine) {
-  .reflow-segment [data-reflow-tools][data-quiet] { transition: opacity 120ms; }
-  .reflow-segment:not(:hover):not(:focus-within) [data-reflow-tools][data-quiet] {
+  .reflow-segment [data-reflow-tools][data-quiet],
+  .reflow-segment-fold-tabs { transition: opacity 120ms ease-out; }
+  /* Keep the exit grace local to reading actions. Re-entry is immediate. */
+  .reflow-segment:not(:hover):not(:focus-within) :is([data-reflow-tools][data-quiet], .reflow-segment-fold-tabs, .reflow-hide-segment) {
     opacity: 0;
     pointer-events: none;
+    transition-delay: 650ms;
+    transition-property: opacity, pointer-events;
+    transition-behavior: normal, allow-discrete;
   }
 }
 .reflow-segment-metadata { scrollbar-width: thin; scrollbar-color: transparent transparent; }
@@ -1061,14 +1066,10 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
 .reflow-segment:focus-within .reflow-segment-metadata { scrollbar-color: var(--border) transparent; }
 .reflow-segment:hover .reflow-segment-metadata::-webkit-scrollbar-thumb,
 .reflow-segment:focus-within .reflow-segment-metadata::-webkit-scrollbar-thumb { background: var(--border); }
-.reflow-segment-fold-tabs { opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
-.reflow-segment:hover .reflow-segment-fold-tabs,
-.reflow-segment:focus-within .reflow-segment-fold-tabs { opacity: 1; pointer-events: auto; }
-@media (hover: none) {
-  .reflow-segment-fold-tabs { opacity: 1; pointer-events: auto; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .reflow-segment-fold-tabs { transition: none; }
+  .reflow-segment [data-reflow-tools][data-quiet],
+  .reflow-segment-fold-tabs,
+  .reflow-hide-segment { transition-duration: 0s; }
 }
 
 @container reflow-reader (max-width: 600px) {
@@ -1187,9 +1188,6 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
   margin: 0;
 }
 
-.pdf-reader-toolbar-overflow {
-  display: none;
-}
 
 :is(.pdf-reader-toolbar, .reflow-toolbar) .entry-content-header {
   display: grid;
@@ -1207,7 +1205,6 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
   justify-content: flex-end;
   gap: 6px;
 }
-.pdf-reader-translation-status { display: inline-flex; }
 .pdf-reader-controls-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1344,19 +1341,17 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
 @container pdf-reader-toolbar (max-width: 680px) {
   .pdf-reader-toolbar .entry-content-header { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 8px; }
   .pdf-reader-toolbar .entry-content-header-actions { gap: 4px; }
-  .pdf-reader-toolbar .pdf-reader-translation-status > span { display: none; }
   .pdf-reader-controls-row { padding: 6px 8px; }
 }
 @container pdf-reader-toolbar (max-width: 520px) {
-  .pdf-reader-toolbar .pdf-reader-toolbar-overflow-action { display: none; }
-  .pdf-reader-toolbar .pdf-reader-toolbar-overflow { display: inline-flex; }
   .pdf-reader-controls-row { grid-template-columns: minmax(0, 1fr); }
   .pdf-reader-display-controls { flex-wrap: wrap; }
   .pdf-reader-page-controls { justify-content: center; }
-  .reflow-toolbar .pdf-reader-controls-row:has(.pdf-reader-search > button) {
+  .pdf-reader-toolbar .pdf-reader-controls-row:has(.pdf-reader-search > :is(button, [data-search-placeholder])) {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
   }
+  .pdf-reader-search > [data-search-placeholder] { width: 2.5rem; }
   .reflow-toolbar .pdf-reader-page-controls { justify-content: flex-start; gap: 4px; }
 }
 @container pdf-reader-toolbar (max-width: 490px) {
@@ -1366,7 +1361,7 @@ body:has([data-native-browser-overlay="task-dock"][data-state="open"]) [data-son
   .pdf-reader-toolbar:not(.reflow-toolbar) .pdf-reader-display-controls .reader-display-options { margin-right: max(0px, calc(100% - 15.5rem)); }
 }
 @container pdf-reader-toolbar (max-width: 360px) {
-  .pdf-reader-toolbar:not(.reflow-toolbar) .pdf-reader-zoom-value { display: none; }
+  .pdf-reader-toolbar:not(.reflow-toolbar) .pdf-reader-zoom-value { width: 3rem; }
   .pdf-reader-document-meta { gap: 4px; font-size: 11px; }
   .pdf-reader-document-meta > span:first-child { display: none; }
 }

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, type PointerEvent } from 'react';
 import { hoverInteractionBlocked, useHoverDismiss } from '@/components/ui/hover-interactions';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
-import { alignSavedTranslation } from '../../translation/sentenceAlignment';
+import { alignHoverTranslation } from '../../translation/sentenceAlignment';
 import { useRecordSentences } from './recordSentenceLink';
 
 /** Keep the saved paragraph intact when the sentence boundaries are ambiguous. */
@@ -12,10 +12,11 @@ export function RecordTranslation({ source, translation, uid, entryId, workspace
   entryId: string;
   workspaceRoot: string | null;
 }) {
-  const pairs = useMemo(() => alignSavedTranslation(source, translation), [source, translation]);
+  const rows = useMemo(() => alignHoverTranslation(source, translation), [source, translation]);
   const { register, record, focus, owner } = useRecordSentences(uid);
   const activeRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => register?.(uid, source, pairs), [register, uid, source, pairs]);
+  const isolated = record?.isolated && record.owner !== owner;
+  useLayoutEffect(() => register?.(uid, source, rows), [register, uid, source, rows]);
   useHoverDismiss(() => focus(null));
   useLayoutEffect(() => {
     const line = activeRef.current;
@@ -28,7 +29,9 @@ export function RecordTranslation({ source, translation, uid, entryId, workspace
   }, [record, owner]);
   const preview = (markdown: string) => <SourceSnapshotPreview markdown={markdown} allowScroll={false}
     compact flush sourceEntryId={entryId} workspaceRoot={workspaceRoot} />;
-  if (!register || !pairs) return preview(translation);
+  const unavailable = isolated && !record.active
+    ? <p data-record-sentences className="text-xs text-muted-foreground" role="status">当前句译文暂不可用</p> : null;
+  if (!register || !rows) return unavailable ?? preview(translation);
 
   const highlight = (event: PointerEvent, index: number) => {
     if (event.buttons || event.pointerType === 'touch' ||
@@ -36,8 +39,9 @@ export function RecordTranslation({ source, translation, uid, entryId, workspace
     if (!hoverInteractionBlocked()) focus(index);
   };
   return <div className="grid min-w-0 gap-1" data-record-sentences>
-    {pairs.map((pair, index) => (
-      <div key={pair.id} tabIndex={0} role="group" aria-label={`译文第 ${index + 1} 句`}
+    {unavailable}
+    {rows.map(({ match: pair, translation: text }, index) => pair ? (
+      <div key={index} hidden={isolated && record.active !== pair} tabIndex={0} role="group" aria-label={`译文第 ${index + 1} 句`}
         ref={record?.active === pair ? activeRef : undefined}
         data-highlighted={record?.active === pair || undefined}
         onPointerEnter={event => highlight(event, pair.sourceStartIndex)}
@@ -46,9 +50,9 @@ export function RecordTranslation({ source, translation, uid, entryId, workspace
         onPointerCancel={() => focus(null)}
         onFocus={() => { if (!hoverInteractionBlocked()) focus(pair.sourceStartIndex); }}
         onBlur={() => focus(null)}
-        className="-mx-1 min-w-0 select-text rounded-sm px-1 py-0.5 outline-none motion-safe:transition-colors focus-visible:ring-1 focus-visible:ring-ring data-[highlighted]:bg-primary/15 data-[highlighted]:ring-1 data-[highlighted]:ring-primary/35">
+        className="-mx-1 min-w-0 select-text rounded-sm px-1 py-0.5 outline-none motion-safe:transition-colors focus-visible:ring-1 focus-visible:ring-ring data-[highlighted]:underline data-[highlighted]:decoration-primary/80 data-[highlighted]:decoration-1 data-[highlighted]:underline-offset-[0.2em]">
         {preview(pair.translation)}
       </div>
-    ))}
+    ) : <div key={index} hidden={isolated} className="py-0.5">{preview(text)}</div>)}
   </div>;
 }

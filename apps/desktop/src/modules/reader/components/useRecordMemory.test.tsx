@@ -73,7 +73,7 @@ it('shares open cards, tab and side live, protecting unsaved edits before closin
   canClose.mockReturnValue(true);
   act(() => reflow.result.current.closeOther('a'));
   expect(onSharedClose).toHaveBeenCalledOnce();
-  act(() => vi.advanceTimersByTime(110));
+  act(() => vi.advanceTimersByTime(170));
   expect(pdf.result.current.panelUids).toEqual(['b']);
   pdf.unmount();
   reflow.unmount();
@@ -131,7 +131,7 @@ it('keeps the exit slot stable and cancels a removal when reopened', () => {
   act(() => vi.advanceTimersByTime(120));
   expect(reader.result.current.panels.map(item => item.closing)).toEqual([false, false]);
   act(() => reader.result.current.closeOther('b'));
-  act(() => vi.advanceTimersByTime(110));
+  act(() => vi.advanceTimersByTime(170));
   expect(reader.result.current.panels.map(item => item.segment.uid)).toEqual(['a']);
 });
 

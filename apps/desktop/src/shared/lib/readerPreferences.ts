@@ -95,6 +95,7 @@ export type ReaderPreferences = {
   paperReferenceHoverEnabled: boolean;
   hoverPreviewShowTranslation: boolean;
   segmentNoteOpenGesture: 'single' | 'modifier';
+  reflowNoteOpenGesture?: 'single' | 'modifier';
   reflowBackgroundColor: string;
   reflowComponents: ReflowComponentPreferences;
   reflowFontSize: number;
@@ -183,6 +184,11 @@ export function readingMode(preferences: ReaderPreferences): ReadingMode {
   return preferences.pdfMode ?? (preferences.hoverPreviewEnabled ? 'hover' : 'cards');
 }
 
+export function sideSentenceTranslationEnabled(preferences: ReaderPreferences) {
+  return readingMode(preferences) === 'cards' && preferences.hoverPreviewShowTranslation &&
+    preferences.pdfSentenceHoverEnabled && preferences.pdfSentenceHoverShowTranslation;
+}
+
 /** Side cards and custom plans support highlighting without a preview popup. */
 export function canHighlightPdfRegion(preferences: ReaderPreferences) {
   const mode = readingMode(preferences);
@@ -264,6 +270,7 @@ const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
   paperReferenceHoverEnabled: true,
   hoverPreviewShowTranslation: true,
   segmentNoteOpenGesture: 'single',
+  reflowNoteOpenGesture: 'single',
   reflowBackgroundColor: REFLOW_BACKGROUND_COLOR_DEFAULT,
   reflowComponents: DEFAULT_REFLOW_COMPONENT_PREFERENCES,
   reflowFontSize: REFLOW_FONT_SIZE_DEFAULT,
@@ -330,6 +337,7 @@ export function equalReaderPreferences(left: ReaderPreferences, right: ReaderPre
     left.paperReferenceHoverEnabled === right.paperReferenceHoverEnabled &&
     left.hoverPreviewShowTranslation === right.hoverPreviewShowTranslation &&
     left.segmentNoteOpenGesture === right.segmentNoteOpenGesture &&
+    (left.reflowNoteOpenGesture ?? left.segmentNoteOpenGesture) === (right.reflowNoteOpenGesture ?? right.segmentNoteOpenGesture) &&
     left.reflowBackgroundColor === right.reflowBackgroundColor &&
     equalReflowComponentPreferences(left.reflowComponents, right.reflowComponents) &&
     left.reflowFontSize === right.reflowFontSize &&
@@ -420,6 +428,8 @@ function normalizeReaderPreferences(value: unknown): ReaderPreferences {
       typeof candidate.hoverPreviewShowTranslation === 'boolean'
         ? candidate.hoverPreviewShowTranslation
         : DEFAULT_READER_PREFERENCES.hoverPreviewShowTranslation,
+    // Before the two views had independent settings, both followed the PDF gesture.
+    reflowNoteOpenGesture: (candidate.reflowNoteOpenGesture ?? candidate.segmentNoteOpenGesture) === 'modifier' ? 'modifier' : 'single',
     segmentNoteOpenGesture: candidate.segmentNoteOpenGesture === 'modifier' ? 'modifier' : 'single',
     reflowBackgroundColor: normalizeReflowBackgroundColor(candidate.reflowBackgroundColor),
     reflowComponents: normalizeReflowComponentPreferences(candidate.reflowComponents),

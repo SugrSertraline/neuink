@@ -15,6 +15,15 @@ it('keeps automatic reading-detail generation disabled by default and persists a
 });
 
 describe('reader preferences', () => {
+  it('migrates the shared click gesture once, then keeps reflow independent of PDF plans', () => {
+    localStorage.setItem('neuink.reader.preferences', JSON.stringify({ segmentNoteOpenGesture: 'modifier', pdfMode: 'hover' }));
+    const old = readStoredReaderPreferences();
+    expect(old.reflowNoteOpenGesture).toBe('modifier');
+    const cards = withReadingMode(old, 'cards');
+    expect(cards.segmentNoteOpenGesture).toBe('single');
+    persistReaderPreferences(cards);
+    expect(readStoredReaderPreferences().reflowNoteOpenGesture).toBe('modifier');
+  });
   it('defaults to scroll linking, persists click linking and rejects invalid modes', () => {
     const original = readStoredReaderPreferences();
     expect(original.readingLinkMode).toBe('scroll');

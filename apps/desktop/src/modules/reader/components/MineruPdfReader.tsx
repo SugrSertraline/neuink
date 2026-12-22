@@ -24,7 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/shared/hooks/useToast";
 import { useAppearance } from '@/shared/components/AppearanceProvider';
-import { canHighlightPdfRegion, type ReaderPreferences } from "@/shared/lib/readerPreferences";
+import { canHighlightPdfRegion, readingMode, sideSentenceTranslationEnabled, type ReaderPreferences } from "@/shared/lib/readerPreferences";
 import type {
   Annotation,
   AnnotationId,
@@ -82,7 +82,6 @@ import { usePdfBytes } from "./pdf-reader/usePdfBytes";
 import { usePdfDocument } from "./pdf-reader/usePdfDocument";
 import { usePdfReaderData } from "./pdf-reader/usePdfReaderData";
 import { usePdfReaderZoom } from "./pdf-reader/usePdfReaderZoom";
-import { isVisualSegment } from "./pdf-reader/usePdfVisualDetail";
 import { useReadingActivityTracker } from "./pdf-reader/useReadingActivityTracker";
 import { usePdfAnnotationActions } from "./pdf-reader/usePdfAnnotationActions";
 import { usePdfSegmentNavigation } from "./pdf-reader/usePdfSegmentNavigation";
@@ -333,7 +332,11 @@ function MineruPdfReaderBody({
     updateNoteText,
   } = useSegmentNoteDraft({
     workspaceRoot,
-    onReveal: () => { setNoteMode('segment'); setSegmentOverlayOpen(true); },
+    onReveal: () => {
+      if (selectedSegment) showRecord(selectedSegment.uid);
+      setNoteMode('segment');
+      setSegmentOverlayOpen(true);
+    },
     draftScopeKey: editorScopeKey,
     entryId: entry.id,
     notesBySegmentUid,
@@ -404,20 +407,18 @@ function MineruPdfReaderBody({
     },
   });
 
-  const [pendingRecord, setPendingRecord] = useState<{ entryId: string; segment: SourceSegment; origin: { x: number; y: number } } | null>(null);
   const clickOpensRecord = readerPreferences.segmentNoteOpenGesture === 'single' && !syncOnlyOnSegmentClick;
-  // Reuse the same keyed panel on commit. Preview geometry immediately, persist only on confirmation.
-  const pendingSegment = clickOpensRecord && pendingRecord?.entryId === entry.id ? pendingRecord.segment : null;
-  const staged = pendingSegment && !recordMemory.panels.some(card =>
-    logicalSegmentUid(card.segment) === logicalSegmentUid(pendingSegment)) ? pendingSegment : null;
-  const recordAnchorUids = useMemo(() => staged ? [...recordMemory.panelUids, staged.uid] : recordMemory.panelUids,
-    [recordMemory.panelUids, staged]);
-  const visibleCards = staged
-    ? [...recordMemory.panels, { segment: staged, active: false, closing: false }]
-    : recordMemory.panels;
-  // Keep a figure under the pointer until we know whether the user double-clicked.
-  // Its provisional card can paint immediately, but only a committed card resizes the paper.
-  const layoutCards = visibleCards.filter(card => !card.closing && !(card.segment === staged && isVisualSegment(card.segment)));
+  // Focus hides records locally. Keep memory, editor instances and shared reflow state intact.
+  const focusMode = readingMode(readerPreferences) === 'focus';
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setRevealed(new Set()); }, [entry.id, workspaceRoot, focusMode]);
+  const showRecord = (uid: string) => {
+    if (focusMode) setRevealed(current => current.has(uid) ? current : new Set([...current, uid]));
+  };
+  const recordAnchorUids = useMemo(() => focusMode ? recordMemory.panelUids.filter(uid => revealed.has(uid))
+    : recordMemory.panelUids, [focusMode, recordMemory.panelUids, revealed]);
+  const visibleCards = focusMode ? recordMemory.panels.filter(card => revealed.has(card.segment.uid)) : recordMemory.panels;
+  const layoutCards = visibleCards.filter(card => !card.closing);
   const fitRecord = !bookMode && layoutCards.length > 0;
   const recordWidth = pdfRecordWidth(pdfViewportWidth);
   const repeatedReset = useClickBurst();
@@ -627,6 +628,7 @@ function MineruPdfReaderBody({
       logicalSegmentUid(selectedSegment) !== logicalSegmentUid(segment) &&
       hasUnsavedSegmentEditors(editorScopeKey)
     ) {
+      showRecord(selectedSegment.uid);
       notify({
         tone: "default",
         title: "当前修改尚未保存",
@@ -671,23 +673,21 @@ function MineruPdfReaderBody({
     }
   }, [closeSegmentOverlayNow, editorScopeKey, segmentCloseBusy]);
 
-  const previewRecord = useCallback((segment: SourceSegment, origin: { x: number; y: number }) => {
-    if (hasUnsavedSegmentEditors(editorScopeKey)) return;
-    const pending = { entryId: entry.id, segment, origin };
-    setPendingRecord(pending);
-    return () => setPendingRecord(current => current === pending ? null : current);
-  }, [entry.id, editorScopeKey]);
+  const locateSegment = (segment: SourceSegment, sentenceIndex?: number) => {
+    restartSegmentHighlight(segment.uid);
+    readingNavigation?.linkTarget({ ...segmentTarget(segment), sentenceIndex });
+  };
 
   const toggleSegment = (segment: SourceSegment, sentenceIndex?: number) => {
     if (!clickOpensRecord && !syncOnlyOnSegmentClick) {
-      readingNavigation?.linkTarget({ ...segmentTarget(segment), sentenceIndex });
+      locateSegment(segment, sentenceIndex);
       return;
     }
     const currentSegmentUid = selectedSegment
       ? logicalSegmentUid(selectedSegment)
       : null;
     const nextSegmentUid = logicalSegmentUid(segment);
-    const existing = recordMemory.panels.find(card => !card.active && !card.closing && logicalSegmentUid(card.segment) === nextSegmentUid);
+    const existing = visibleCards.find(card => !card.active && !card.closing && logicalSegmentUid(card.segment) === nextSegmentUid);
     if (existing && clickOpensRecord && readerPreferences.closeSegmentOverlayOnSameSegmentClick) {
       recordMemory.closeOther(existing.segment.uid);
       return;
@@ -695,7 +695,7 @@ function MineruPdfReaderBody({
 
     if (
       !syncOnlyOnSegmentClick && readerPreferences.closeSegmentOverlayOnSameSegmentClick &&
-      segmentOverlayOpen &&
+      segmentOverlayOpen && (!focusMode || revealed.has(segment.uid)) &&
       currentSegmentUid === nextSegmentUid
     ) {
       closeSegmentOverlay();
@@ -708,13 +708,14 @@ function MineruPdfReaderBody({
     })) return;
     readingNavigation?.linkTarget({ ...segmentTarget(segment), sentenceIndex });
     if (clickOpensRecord) {
+      showRecord(segment.uid);
       setSegmentOverlayOpen(true);
     }
   };
   const guardedToggleSegment = useGuardedSegmentAction(toggleSegment);
 
   const openSegmentNotePane = (segment: SourceSegment, toggle = false) => {
-    const open = toggle && recordMemory.panels.find(card => !card.closing &&
+    const open = toggle && visibleCards.find(card => !card.closing &&
       logicalSegmentUid(card.segment) === logicalSegmentUid(segment));
     if (open) {
       if (open.active) closeSegmentOverlay();
@@ -723,6 +724,7 @@ function MineruPdfReaderBody({
     }
     const start = performance.now();
     if (!activateSegment(segment, { mode: "segment" })) return;
+    showRecord(segment.uid);
     requestAnimationFrame(() => metric('panel.note.frame', performance.now() - start));
     setSegmentOverlayOpen(true);
   };
@@ -730,6 +732,7 @@ function MineruPdfReaderBody({
   const openSegmentAnnotationPane = (segment: SourceSegment, annotationId?: string) => {
     const start = performance.now();
     if (!activateSegment(segment, { mode: "annotation" })) return;
+    showRecord(segment.uid);
     requestAnimationFrame(() => metric('panel.annotation.frame', performance.now() - start));
     setAnnotationFocusId(annotationId ?? null);
     setSegmentOverlayOpen(true);
@@ -943,28 +946,23 @@ function MineruPdfReaderBody({
     );
   }
 
-  if (loadState.status === "loading" || loadState.status === "idle") {
-    return (
-      <ReaderLoading />
-    );
-  }
+  // The library already owns the title and parse status. Keep the frame, toolbar
+  // and scroll viewport mounted across the metadata and PDF.js requests.
+  const metadataReady = loadState.status === 'ready';
+  const entryPlaceholder = metadataReady ? null : loadState.status === 'error' ? (
+    <ReaderMessage
+      title="无法打开 PDF"
+      description={loadState.error}
+      tone="danger"
+      action={
+        <Button size="sm" type="button" variant="outline" onClick={retryPdfReaderData}>
+          重新加载
+        </Button>
+      }
+    />
+  ) : <ReaderLoading />;
 
-  if (loadState.status === "error") {
-    return (
-      <ReaderMessage
-        title="无法打开 PDF"
-        description={loadState.error}
-        tone="danger"
-        action={
-          <Button size="sm" type="button" variant="outline" onClick={retryPdfReaderData}>
-            重新加载
-          </Button>
-        }
-      />
-    );
-  }
-
-  const segmentPanel = visibleCards.map(({ segment, active, closing }) => {
+  const segmentPanel = recordMemory.panels.map(({ segment, active, closing }) => {
     const activate = () => {
       if (active) return true;
       if (!activateSegment(segment, { localOnly: true })) return false;
@@ -974,8 +972,8 @@ function MineruPdfReaderBody({
     const side = sideFor(segment, effectivePageDisplayMode === 'dual');
     const move = (next: 'left' | 'right' | null) => recordMemory.moveOther(segment.uid, next);
     return <FloatingSegmentPanel key={segment.uid} closing={closing}
-      previewOrigin={segment === staged ? pendingRecord?.origin : undefined}
-      onClose={active ? closeSegmentOverlay : () => recordMemory.closeOther(segment.uid)} open
+      open={!focusMode || revealed.has(segment.uid)}
+      onClose={active ? closeSegmentOverlay : () => recordMemory.closeOther(segment.uid)}
       resetVersion={cardReset} compact={!bookMode} preferredSide={side} compactWidth={recordWidth}
       onSideChange={bookMode ? undefined : move} onResetSide={() => move(null)}
       storageKey="neuink.reader.segmentPanel.pdf" layoutVersion={pageWidth}
@@ -1047,6 +1045,9 @@ function MineruPdfReaderBody({
     <PaperReferencesProvider segments={segments} entryId={entry.id} workspaceRoot={workspaceRoot} pdfDocument={pdfState.status === "ready" ? pdfState.document : null} hoverEnabled={readerPreferences.paperReferenceHoverEnabled && !readingSession?.resizing}>
     <ReaderSurfaceFrame className="pdf-reader-surface bg-muted/30" toolbar={
       <ReaderToolbar
+        metadataReady={metadataReady}
+        viewportWidth={pdfViewportWidth}
+        compactSearch={pdfViewportWidth > 0 && pdfViewportWidth <= 520}
         workspaceRoot={workspaceRoot}
         titleCheckReloadKey={reloadKey}
         onRefreshEntries={onRefreshEntries}
@@ -1055,7 +1056,7 @@ function MineruPdfReaderBody({
         currentPage={currentPageIdx + 1}
         effectivePageDisplayMode={effectivePageDisplayMode}
         entry={entry}
-        pageCount={pageCount}
+        pageCount={metadataReady && pdfState.status === 'ready' ? pageCount : 0}
         segmentCount={segments.length}
         recommendedTags={recommendedTags}
         selectedRecommendedTagPaths={[...selectedSuggestedTagPaths]}
@@ -1082,15 +1083,11 @@ function MineruPdfReaderBody({
         onApplyRecommendedTags={applyRecommendedTags}
         onDismissRecommendedTags={dismissTagSuggestions}
         onRecommendedTagToggle={toggleRecommendedTag}
-        onPauseTranslation={() => void pauseTranslation()}
-        onCancelTranslation={() => void cancelTranslation()}
-        onResumeTranslation={() => void resumeTranslation()}
-        translationStopPending={translationStopPending}
         onOpenTranslationTask={() => setTranslationTaskOpen(true)}
-        onOpenPdf={pdfPath ? () => void openOriginalPdf() : undefined}
+        onOpenPdf={!metadataReady || pdfPath ? openOriginalPdf : undefined}
         onReaderPreferencesChange={onReaderPreferencesChange}
         onRetryPdfParse={() => void retryPdfParse()}
-        onRevealPdf={pdfPath ? () => void revealOriginalPdf() : undefined}
+        onRevealPdf={!metadataReady || pdfPath ? revealOriginalPdf : undefined}
         onSearchNext={() => { beginUserNavigation?.(); pdfTextSearch.nextMatch(); }}
         onSearchPrevious={() => { beginUserNavigation?.(); pdfTextSearch.previousMatch(); }}
         onSearchQueryChange={(query) => { beginUserNavigation?.(); pdfTextSearch.setQuery(query); }}
@@ -1163,7 +1160,7 @@ function MineruPdfReaderBody({
       >
         <SegmentRailLayout
           overlay={bookMode ? segmentPanel : undefined}
-          rail={
+          rail={metadataReady && (
             <SegmentRail
               onOpenNote={segment => { scrollToMountedOrPendingSegment(segment); openSegmentNotePane(segment); }}
               onOpenAnnotation={(segment, id) => { scrollToMountedOrPendingSegment(segment); openSegmentAnnotationPane(segment, id); }}
@@ -1191,14 +1188,15 @@ function MineruPdfReaderBody({
                 scrollToSegment(segmentUid, pdfScrollRef.current);
               }}
             />
-          }
+          )}
         >
 
           <PdfReaderDocumentPane
+            entryPlaceholder={entryPlaceholder}
             noteOverlay={!bookMode ? segmentPanel : undefined}
             recordAnchorUids={bookMode ? undefined : recordAnchorUids}
             cardReset={cardReset} recordWidth={fitRecord ? recordWidth : 0}
-            openedPanelSegmentUid={segmentOverlayOpen && selectedSegment ? logicalSegmentUid(selectedSegment) : undefined}
+            openedPanelSegmentUid={segmentOverlayOpen && selectedSegment && (!focusMode || revealed.has(selectedSegment.uid)) ? logicalSegmentUid(selectedSegment) : undefined}
             openedPanel={segmentOverlayOpen ? (noteMode === "annotation" ? "annotation" : "segment") : undefined}
             activeAnnotationId={annotationFocusId}
             activeSearchPageIdx={pdfTextSearch.activeMatch?.pageIdx ?? null}
@@ -1218,6 +1216,8 @@ function MineruPdfReaderBody({
             resumePageIdx={resumeBookmarkRef.current?.page}
             leftInset={PDF_RAIL_WIDTH}
             hoverPreviewEnabled={readerPreferences.hoverPreviewEnabled && !readingSession?.resizing}
+            sideSentenceMode={sideSentenceTranslationEnabled(readerPreferences) && !readingSession?.resizing &&
+              !(translationVisible && translationMode === 'replace')}
             hoverPreviewFontSize={readerPreferences.pdfHoverPreviewFontSize}
             hoverPreviewSize={readerPreferences.pdfHoverPreviewSize}
             hoverPreviewShowRegion={readerPreferences.hoverPreviewShowRegion}
@@ -1261,21 +1261,17 @@ function MineruPdfReaderBody({
             onTranslateSegment={!translationBusy ? translateSingleSegment : undefined}
             onAddSourceLink={readingSession ? (readingSession.note ? createSourceLinkForMarkdownNote : undefined) : pairedMarkdownNoteTarget ? createSourceLinkForMarkdownNote : undefined}
             onAddAssistantContext={addSegmentToAssistantContext}
-            // Open records stay visible while selecting text or clicking paper/viewport whitespace.
-            // The panel close button remains the explicit, draft-guarded dismissal route.
-            onCloseSegmentOverlay={() => {}}
+            focusMode={focusMode}
+            onLocateSegment={locateSegment}
             onCreateTextSelectionAnnotation={createTextSelectionAnnotation}
             onExtractCard={onExtractCard}
             onTranslateTextSelection={translateSelectedText}
-            onPreviewRecord={previewRecord}
             onToggleSegment={guardedToggleSegment}
             clickOpensRecord={clickOpensRecord}
             sentenceLinkEnabled={sentenceLinkEnabled}
             sentenceHoverEnabled={readerPreferences.hoverPreviewEnabled && readerPreferences.pdfSentenceHoverEnabled && ((readerPreferences.hoverPreviewShowOriginal && readerPreferences.pdfSentenceHoverShowOriginal) || (readerPreferences.hoverPreviewShowTranslation && readerPreferences.pdfSentenceHoverShowTranslation)) && !readingSession?.resizing}
             onVisiblePageIndexesChange={setVisiblePageIndexes}
-            altClickOpensNote={
-              readerPreferences.segmentNoteOpenGesture === 'modifier' && !syncOnlyOnSegmentClick
-            }
+            altClickOpensNote={!syncOnlyOnSegmentClick}
           />
         </SegmentRailLayout>
       </div>

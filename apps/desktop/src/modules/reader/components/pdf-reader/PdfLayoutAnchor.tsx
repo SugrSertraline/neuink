@@ -26,10 +26,9 @@ export class PdfLayoutAnchor extends Component<Props, Record<string, never>, Lay
     this.motions = [];
   }
 
-  private animateCards(viewport: HTMLElement, previous: Props) {
+  private animateCards(viewport: HTMLElement) {
     if (!this.before.size) return;
-    const closing = !this.props.recordLayout || previous.recordLayout === 'both';
-    const duration = closing ? 100 : 160;
+    const duration = 160;
     const scale = viewport.getBoundingClientRect().width / viewport.offsetWidth || 1;
     // Animate painted pages without changing the PDF.js raster width on every frame.
     const pages = Array.from(viewport.querySelectorAll<HTMLElement>('[data-record-motion-page]'),
@@ -141,7 +140,7 @@ export class PdfLayoutAnchor extends Component<Props, Record<string, never>, Lay
     if (!container) return;
     if (snapshot && 'zoom' in snapshot) this.restoreZoomAnchor();
     else if (snapshot) restorePdfReadingPosition(container, snapshot.reading);
-    this.animateCards(container, _previous);
+    this.animateCards(container);
   }
   componentWillUnmount() { this.motions.forEach(animation => animation.cancel()); this.cancelZoomAnchor(); }
   render() { return this.props.children; }

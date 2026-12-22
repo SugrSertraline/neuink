@@ -11,10 +11,12 @@ vi.mock('./usePdfBookNavigation', () => ({ usePdfBookNavigation: () => ({ rowInd
 vi.mock('./PdfLayoutAnchor', () => ({ PdfLayoutAnchor: ({ children }: { children: ReactNode }) => children }));
 afterEach(cleanup);
 const noop = () => {};
-function Harness({ onZoom, ready = true, recordWidth = 0 }: { recordWidth?: number; onZoom: ReturnType<typeof vi.fn>; ready?: boolean }) {
+function Harness({ onZoom, ready = true, recordWidth = 0, renderWidth }: {
+  recordWidth?: number; renderWidth?: number; onZoom: ReturnType<typeof vi.fn>; ready?: boolean;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
   const props: ComponentProps<typeof PdfReaderDocumentPane> = {
-    recordWidth,
+    recordWidth, renderWidth,
     noteOverlay: <div className="app-floating-segment-panel">Block note</div>,
     entry: { id: 'test', title: 'PDF', contents: [], tagIds: [], tags: [], fields: {}, createdAt: '', updatedAt: '',
       status: 'Parsed', progress: 100, pdfFileName: 'test.pdf', parseMessage: null, parseEndpoint: null },
@@ -22,16 +24,28 @@ function Harness({ onZoom, ready = true, recordWidth = 0 }: { recordWidth?: numb
     hoverPreviewEnabled: false, hoverPreviewFontSize: 100, hoverPreviewSize: 100, hoverPreviewShowRegion: false,
     hoverPreviewShowOriginal: false, hoverPreviewShowNote: false, hoverPreviewShowAnnotation: false, inlineAnnotationHoverEnabled: false,
     hoverPreviewShowTranslation: false, sentenceHoverShowOriginal: false, sentenceHoverShowTranslation: false,
-    rows: [], pdfAvailable: true, pdfBytesState: { status: 'ready', bytes: new Uint8Array(), error: null, retry: noop },
+    rows: [[{ pageIdx: 0, segments: [], regions: [] }]], pdfAvailable: true, pdfBytesState: { status: 'ready', bytes: new Uint8Array(), error: null, retry: noop },
     bindPdfScrollElement: element => { ref.current = element; }, pdfScrollRef: ref,
     pdfState: ready ? { status: 'ready', document: {} as PDFDocumentProxy, error: null } : { status: 'loading', document: null, error: null },
     showRegions: false, suppressRegions: false, sourceBacklinksBySegmentUid: {}, translationBySegmentUid: new Map(),
     translationStatus: null, translationMode: 'hover', translationVisible: false, workspaceRoot: null,
     onCtrlWheelZoom: onZoom, onOpenSegmentAnnotation: noop, onOpenSegmentNote: noop, onOpenSourceBacklink: noop,
-    onCloseSegmentOverlay: noop, onCreateTextSelectionAnnotation: noop, onToggleSegment: noop,
+    onCreateTextSelectionAnnotation: noop, onToggleSegment: noop,
   };
   return <PdfReaderDocumentPane {...props} />;
 }
+it('cancels only the paper scale for page controls as the card lanes open, zoom and close', () => {
+  const onZoom = vi.fn();
+  const ui = render(<Harness onZoom={onZoom} />);
+  const row = ui.getByText('PDF page').parentElement!;
+  for (const renderWidth of [800, 1250, 250, 400]) {
+    ui.rerender(<Harness onZoom={onZoom} recordWidth={renderWidth === 400 ? 0 : 280} renderWidth={renderWidth} />);
+    const scale = Number(row.style.zoom || 1);
+    expect(scale).toBeCloseTo(400 / renderWidth);
+    expect(scale * Number(row.style.getPropertyValue('--pdf-control-zoom') || 1)).toBeCloseTo(1);
+  }
+});
+
 it('owns Ctrl+wheel without browser zoom or parent scrolling and preserves ordinary wheel scrolling', () => {
   const onZoom = vi.fn(), parentWheel = vi.fn();
   const ui = render(<div onWheel={parentWheel}><Harness onZoom={onZoom} /></div>);

@@ -208,22 +208,20 @@ it('uses the segment midpoint on single pages and the outer edge of a spread', (
   expect(recordSideForSegment(null)).toBe('left');
 });
 
-it('keeps the click location available to the PDF until leaving it or confirming the card', () => {
+it('preserves an editor and its unsaved draft while focus mode temporarily hides the panel', () => {
   vi.stubGlobal('PointerEvent', class extends MouseEvent {});
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(600);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(900);
-  const stage = (pending: boolean) => <div><FloatingSegmentPanel open compact storageKey="preview"
-    previewOrigin={pending ? { x: 60, y: 60 } : undefined} onClose={vi.fn()}>Preview</FloatingSegmentPanel></div>;
+  const stage = (open: boolean) => <div><FloatingSegmentPanel open={open} compact storageKey="focus"
+    onClose={vi.fn()}><textarea aria-label="draft" /></FloatingSegmentPanel></div>;
   const ui = render(stage(true));
   const panel = ui.getByRole('dialog');
-  expect(panel.inert).toBe(true);
-  fireEvent.pointerMove(window, { clientX: 61, clientY: 61 });
-  expect(panel.inert).toBe(true);
-  fireEvent.pointerMove(window, { clientX: 100, clientY: 60 });
-  expect(panel.inert).toBe(false);
-  ui.rerender(stage(true));
+  const field = ui.getByLabelText('draft');
+  fireEvent.change(field, { target: { value: 'unsaved' } });
   ui.rerender(stage(false));
+  expect(ui.queryByRole('dialog')).toBeNull();
+  ui.rerender(stage(true));
   expect(ui.getByRole('dialog')).toBe(panel);
-  expect(panel.inert).toBe(false);
+  expect(ui.getByDisplayValue('unsaved')).toBe(field);
 });

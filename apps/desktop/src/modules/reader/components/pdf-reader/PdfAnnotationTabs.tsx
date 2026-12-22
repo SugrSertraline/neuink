@@ -21,7 +21,7 @@ export function PdfAnnotationTabs({ page, annotations, onOpen, visible }: {
     <PopoverTrigger asChild>
       <Button className="pdf-annotation-tab" size="xs" variant="outline" aria-label={`第 ${page.pageIdx + 1} 页的 ${notes.length} 条批注`}
         title="查看本页批注与高亮" data-paper-color={notes[0].annotation.text_selection?.color ?? 'yellow'}>
-        <StickyNote size={12} aria-hidden="true" />批注 {notes.length}
+        <StickyNote size={12} aria-hidden="true" /><span>批注 {notes.length}</span>
       </Button>
     </PopoverTrigger>
     <PopoverContent viewportAligned align="end" className="w-80 max-w-[calc(100vw-2rem)] p-3">

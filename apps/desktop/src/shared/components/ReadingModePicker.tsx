@@ -44,7 +44,7 @@ export function ReadingModePicker({ value, onSelect, disabled, preferences, onCh
       </SaveReaderLayout>
     } />
     <p aria-live="polite" className="mt-1 shrink-0 px-1 text-xs text-muted-foreground">
-      {hover}，{gesture}{value.startsWith('custom:') && ' · 自动保存至本方案'}
+      {hover}，{gesture}{value === 'focus' && ' · 暂藏已开的侧卡，退出后恢复'}{value.startsWith('custom:') && ' · 自动保存至本方案'}
     </p>
   </>;
 }

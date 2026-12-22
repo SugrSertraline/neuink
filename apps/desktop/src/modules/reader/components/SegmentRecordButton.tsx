@@ -1,12 +1,12 @@
 import { MessageSquareText } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { TooltipIconButton } from '@/shared/components/TooltipIconButton';
 
 export function SegmentRecordButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const label = open ? '收起片段卡片' : '打开片段卡片';
-  return <Button type="button" variant={open ? 'secondary' : 'ghost'} size="icon-xs"
-    className="shrink-0" data-record-trigger="" aria-expanded={open} aria-label={label} title={label}
+  return <TooltipIconButton label={label} tooltipSide="right" variant={open ? 'secondary' : 'ghost'}
+    className="size-8 shrink-0" data-record-trigger="" aria-expanded={open}
     onPointerDown={event => event.stopPropagation()}
     onClick={event => { event.stopPropagation(); onToggle(); }}>
     <MessageSquareText aria-hidden />
-  </Button>;
+  </TooltipIconButton>;
 }

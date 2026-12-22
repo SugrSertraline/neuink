@@ -100,7 +100,7 @@ export function usePdfTextSelection(root: RefObject<HTMLDivElement>, page: PageS
     const previous = dismissed.current;
     // selectionchange can already be queued when blur/cancel dismisses the UI.
     // Suppress that exact range, not the next user selection or a timed cooldown.
-    if (previous && selection?.anchorNode === previous.anchor && selection.focusNode === previous.focus &&
+    if (!explicit && previous && selection?.anchorNode === previous.anchor && selection.focusNode === previous.focus &&
       selection.anchorOffset === previous.start && selection.focusOffset === previous.end) return;
     setPending(element ? readSelection(element, page, parsed) : null);
   }, [enabled, page, parsed, root]);

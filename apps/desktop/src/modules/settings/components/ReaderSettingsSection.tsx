@@ -13,7 +13,7 @@ export function ReaderSettingsSection({ props }: { props: SettingsPanelLayoutPro
   return <SettingsPage tab="reader" title="阅读与批注" description="选择常用的阅读方式，阅读中也可以从工具栏切换。">
     <SettingsGroup id="reader-mode" title="PDF 阅读预设" description="每档分别保存悬停、侧卡与区域显示设置。重排视图从左侧单独打开。">
       <ReadingModePicker preferences={p} onChange={props.onReaderPreferencesChange} value={readingMode(p)} onSelect={mode => props.onReaderPreferencesChange(withReadingMode(p, mode))} />
-      <SettingSwitch id="reader-open-note" label="单击打开侧卡" description="同时用于 PDF 与重排版。关闭后可点击片段边缘的卡片按钮或按住 Alt 单击。分屏联动时单击只定位对侧。"
+      <SettingSwitch id="reader-open-note" label="单击打开侧卡" description="仅用于当前 PDF 方案。Alt + 单击可开关侧卡，双击图表放大。分屏仅定位时单击只联动对侧。"
         checked={p.segmentNoteOpenGesture === 'single'} onCheckedChange={enabled => update({ segmentNoteOpenGesture: enabled ? 'single' : 'modifier' })} />
       <SettingSwitch id="reader-open-pdf" label="打开条目时直接阅读" description="关闭后先显示条目概览。" checked={p.openEntryPdfByDefault ?? true} onCheckedChange={openEntryPdfByDefault => update({ openEntryPdfByDefault })} />
     </SettingsGroup>
@@ -26,6 +26,9 @@ export function ReaderSettingsSection({ props }: { props: SettingsPanelLayoutPro
       </section>
       <SettingSwitch id="reader-inline-annotation-hover" label="行内批注" description="悬停在选区批注上时预览原文和批注，独立于片段悬停。" checked={p.inlineAnnotationHoverEnabled} onCheckedChange={inlineAnnotationHoverEnabled => update({ inlineAnnotationHoverEnabled })} />
       <SettingSwitch id="reader-paper-reference-hover" label="文内引用悬停" description="悬停预览参考文献和图表，关闭后仍可点击定位。" checked={p.paperReferenceHoverEnabled} onCheckedChange={paperReferenceHoverEnabled => update({ paperReferenceHoverEnabled })} />
+      <SettingSwitch id="reader-reflow-gesture" label="重排单击打开片段卡片" description="独立于 PDF 阅读方案。关闭后可点击片段边缘的按钮或按住 Alt 单击。"
+        checked={(p.reflowNoteOpenGesture ?? p.segmentNoteOpenGesture) === 'single'}
+        onCheckedChange={enabled => update({ reflowNoteOpenGesture: enabled ? 'single' : 'modifier' })} />
       <SettingSwitch id="reader-reflow-preview" label="重排悬停预览" description="预览内容在重排视图的工具栏中单独配置。" checked={p.reflowHoverSourceEnabled} onCheckedChange={reflowHoverSourceEnabled => update({ reflowHoverSourceEnabled })} />
     </SettingsGroup>
     <SettingsGroup title="片段与侧卡">

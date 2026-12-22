@@ -38,6 +38,28 @@
   .reader-image-shade[data-slot="dialog-overlay"] { animation: none; }
 }
 
+/* Above note connectors, cards and drag guides (54–57), below the outline (60). */
+.pdf-block-tools { z-index: 58; }
+
+/* Keep the hit areas at UI size. Percentage anchors still follow the paper. */
+.pdf-block-tools,
+.pdf-page-caption {
+  zoom: var(--pdf-control-zoom, 1);
+}
+/* A centered, reduced page can use the extra space beside the sheet. */
+.pdf-single-page-row { container-type: inline-size; }
+.pdf-single-page-row > [data-pdf-page-index] {
+  --pdf-left-gutter: clamp(20px, 50cqi - 50% + 20px, 36px);
+  --pdf-right-gutter: var(--pdf-left-gutter);
+}
+.pdf-page-caption { container: pdf-caption / inline-size; }
+@container pdf-caption (width < 11rem) {
+  .pdf-annotation-tab > span, .pdf-page-caption > span:last-child { display: none; }
+}
+@container pdf-caption (width < 7rem) {
+  .pdf-page-caption > [data-slot="badge"]:has(+ .pdf-annotation-tab) { display: none; }
+}
+
 /* Opt-in book presentation. PDF bitmap, text layer and hit bounds stay identical. */
 .pdf-document-scroll[data-book-mode] { position: relative; isolation: isolate; background: var(--reader-desk); }
 .pdf-document-scroll[data-book-mode]:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }

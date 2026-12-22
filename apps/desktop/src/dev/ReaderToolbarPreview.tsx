@@ -70,7 +70,7 @@ export function ReaderToolbarPreview() {
           readerPreferences={preferences} onReaderPreferencesChange={setPreferences} zoom={zoom}
           onZoomIn={() => setZoom(z => z + .01)} onZoomOut={() => setZoom(z => z - .01)} onZoomReset={() => setZoom(1)} onApplyRecommendedTags={noop} onDismissRecommendedTags={noop}
           onRecommendedTagToggle={noop} onTagSuggestionsOpenChange={setTagsOpen} onExportTranslation={noop}
-          onExportPaper={() => setMessage('PDF 导出已触发')} onPauseTranslation={() => setMessage('暂停翻译')} onCancelTranslation={() => setMessage('取消翻译')} onOpenTranslationTask={() => setMessage('打开翻译任务')}
+          onExportPaper={() => setMessage('PDF 导出已触发')} onOpenTranslationTask={() => setMessage('打开翻译任务')}
           onOpenPdf={noop} onRevealPdf={noop} />
         </ReadingNavigationScope></ReadingViewSession>
         <p className="p-3 text-sm">PDF 正文区域</p>

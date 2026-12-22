@@ -209,6 +209,8 @@ export function ReflowReader({
     else recordsByRow.set(row, [panel]);
   }
   const paperWidth = controls?.width ? reflowColumnWidth(controls.column, controls.zoom) : undefined;
+  // Use the existing left margin first. Only reserve the missing space beside the rail.
+  const actionInset = controls && paperWidth ? Math.max(0, 28 - (controls.column.available - paperWidth) / 2) : 0;
   // Reserve only the rows that own open cards in addition to the visible window.
   const rangeExtractor = useMemo(() => {
     const pinned = recordUids?.map(uid => groupIndexBySegmentUid.get(uid)).filter((i): i is number => i !== undefined);
@@ -236,7 +238,7 @@ export function ReflowReader({
       estimateReflowGroupSize(
         visibleSegmentGroups[index],
         reflowTranslationMode,
-        paperWidth,
+        paperWidth && paperWidth - actionInset,
         reflowFontSize,
       ) * (reflowFontSize / 16) * reflowGroupEstimateScale(
         visibleSegmentGroups[index],
@@ -283,7 +285,7 @@ export function ReflowReader({
   }, [rowVirtualizer]);
   useLayoutEffect(() => {
     remeasureRows();
-  }, [paperWidth, reflowComponents, reflowFontSize, reflowTranslationMode, remeasureRows, rowVirtualizer]);
+  }, [paperWidth, actionInset, reflowComponents, reflowFontSize, reflowTranslationMode, remeasureRows, rowVirtualizer]);
   const managedWidth = Boolean(controls);
   useEffect(() => {
     const surface = readingSurfaceRef.current;
@@ -489,7 +491,7 @@ export function ReflowReader({
                 key={segmentGroup.id}
                 ref={rowVirtualizer.measureElement}
                 className="absolute left-0 top-0 w-full"
-                style={{ transform: `translateY(${virtualRow.start}px)` }}
+                style={{ transform: `translateY(${virtualRow.start}px)`, paddingInlineStart: actionInset }}
               >
                 <ReflowSegmentGroupView
                   activeSegmentUid={activeSegmentUid}

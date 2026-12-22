@@ -306,12 +306,20 @@ function PdfCanvasPageImpl({
         run: async (signal) => {
           if (cancelled) return;
           const stagingLayer = document.createElement('div');
+          // Use the same language as PDF.js for font metrics. Inheriting the app's
+          // Chinese locale can widen Latin text ranges beyond the painted glyphs.
+          let language: string | null = null;
           const textLayer = new TextLayer({
             container: stagingLayer,
             textContentSource: page.streamTextContent({
               includeMarkedContent: true,
               disableNormalization: true
-            }),
+            }).pipeThrough(new TransformStream({
+              transform(chunk, controller) {
+                language ??= chunk.lang;
+                controller.enqueue(chunk);
+              }
+            })),
             viewport
           });
           const abortTextLayer = () => textLayer.cancel();
@@ -323,6 +331,7 @@ function PdfCanvasPageImpl({
             if (minFontSize) {
               textLayerElement.style.setProperty('--min-font-size', minFontSize);
             }
+            textLayerElement.lang = language || 'und';
             textLayerElement.replaceChildren(...stagingLayer.childNodes);
             textForBitmap.current = pageSize;
             applyPdfTextSearchHighlights(

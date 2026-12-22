@@ -6,9 +6,9 @@ import type { SegmentRegionItem } from './types';
 
 export function PdfSentenceHighlight({ index, rects }: { index: number; rects: PdfSentenceRect[] }) {
   return <div className="pointer-events-none absolute inset-0 z-[3]" aria-hidden="true" data-pdf-hover-sentence={index}>
-    {rects.map(([left, top, right, bottom], i) => <span key={i}
-      className="absolute rounded-sm bg-primary/15 ring-1 ring-primary/35"
-      style={{ left: `${left / 10}%`, top: `${top / 10}%`, width: `${(right - left) / 10}%`, height: `${(bottom - top) / 10}%` }} />)}
+    {rects.map(([left, , right, bottom], i) => <span key={i}
+      className="absolute h-px -translate-y-full bg-primary/80"
+      style={{ left: `${left / 10}%`, top: `${bottom / 10}%`, width: `${(right - left) / 10}%` }} />)}
   </div>;
 }
 

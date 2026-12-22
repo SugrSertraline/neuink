@@ -7,13 +7,17 @@ export const isVisualSegment = (segment: SourceSegment) =>
   segment.block_role !== 'caption' && segment.block_role !== 'footnote';
 
 /** Page-local transient UI; no reading position or workspace data is changed. */
-export function usePdfVisualDetail(pdf: PDFDocumentProxy, entryId: string, workspaceRoot: string | null, disabled: boolean) {
+export function usePdfVisualDetail(pdf: PDFDocumentProxy, entryId: string, workspaceRoot: string | null, disabled: boolean, gestureKey: string) {
   const [segment, setSegment] = useState<SourceSegment | null>(null);
+  const [pendingUid, setPendingUid] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopWatching = useRef<(() => void) | null>(null);
   const clickCandidate = useRef<string | null>(null);
   const cancelClick = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+      setPendingUid(null);
+    }
     timer.current = null;
     clickCandidate.current = null;
     stopWatching.current?.();
@@ -24,44 +28,45 @@ export function usePdfVisualDetail(pdf: PDFDocumentProxy, entryId: string, works
     close();
     return cancelClick;
   }, [pdf, entryId, workspaceRoot, close, cancelClick]);
-  useEffect(() => { if (disabled) cancelClick(); }, [disabled, cancelClick]);
+  useEffect(cancelClick, [disabled, gestureKey, cancelClick]);
   useEffect(() => {
     if (!segment) return;
     window.addEventListener('neuink:reader-surface-change', close);
     return () => window.removeEventListener('neuink:reader-surface-change', close);
   }, [segment, close]);
-  return { segment, close, cancelClick, clickCandidate,
+  return { segment, close, cancelClick, clickCandidate, pendingUid,
     open: (next: SourceSegment) => { cancelClick(); if (!disabled && isVisualSegment(next)) setSegment(next); },
-    deferClick: (action: () => void, delay = 500, preview?: () => void, origin?: { x: number; y: number }) => {
-      if (timer.current !== null) clearTimeout(timer.current);
-      stopWatching.current?.();
-      // Only the pending gesture subscribes; hundreds of PDF pages must not add scroll listeners.
-      const finish = () => { cancelClick(); action(); };
-      const nextPointer = (event: PointerEvent) => {
-        // A separate click on the card or another segment confirms the first click.
-        if (preview && origin && event.button === 0 &&
-            Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8 &&
-            (event.target as Element | null)?.closest?.('.app-floating-segment-panel, [data-testid^="pdf-page-hit-layer-"]')) {
-          finish();
-        } else cancelClick();
-      };
-      window.addEventListener('pointerdown', nextPointer, true);
-      // Restoring the reading anchor after preview zoom can itself emit scroll.
-      const onScroll = (event: Event) => {
-        if (preview && event.target instanceof Element && event.target.matches('[data-reader-scroll]') &&
-            event.target.querySelector('[data-pdf-document-stage][data-motion-until]')) return;
+    deferTextClick: (uid: string, action: () => void, origin: { x: number; y: number }, page: HTMLElement) => {
+      cancelClick();
+      setPendingUid(uid);
+      // Keep selectable glyphs still until the double-click window has passed.
+      const finish = () => {
         cancelClick();
+        if (page.isConnected && window.getSelection()?.isCollapsed !== false) action();
       };
+      const nextPointer = (event: PointerEvent) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const sameReader = page.closest('[data-reader-scroll]') ?? page;
+        if (event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+            target && sameReader.contains(target) && target.closest('[data-pdf-page-surface]') &&
+            !target.closest('button, [data-paper-reference]') &&
+            Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) finish();
+        else cancelClick();
+      };
+      const onScroll = (event: Event) => {
+        if (!(event.target instanceof Element) ||
+            event.target.contains(page)) cancelClick();
+      };
+      const events = ['blur', 'wheel', 'keydown', 'pointercancel', 'neuink:reader-surface-change'];
+      window.addEventListener('pointerdown', nextPointer, true);
       window.addEventListener('scroll', onScroll, true);
-      const events = ['blur', 'wheel', 'keydown', 'neuink:reader-surface-change'];
       events.forEach(event => window.addEventListener(event, cancelClick, true));
       stopWatching.current = () => {
-        window.removeEventListener('scroll', onScroll, true);
         window.removeEventListener('pointerdown', nextPointer, true);
+        window.removeEventListener('scroll', onScroll, true);
         events.forEach(event => window.removeEventListener(event, cancelClick, true));
-        preview?.();
       };
-      timer.current = setTimeout(finish, delay);
+      timer.current = setTimeout(finish, 240);
     },
   };
 }

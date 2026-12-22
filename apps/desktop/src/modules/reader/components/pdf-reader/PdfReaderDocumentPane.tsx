@@ -2,7 +2,6 @@ import { useRecordScrollMotion } from '../useRecordScrollMotion';
 import { ReaderLoading } from '../ReaderLoading';
 import { ExternalLink, FolderOpen, RotateCcw } from 'lucide-react';
 import type {
-  MouseEvent as ReactMouseEvent,
   RefObject,
   ReactNode
 } from 'react';
@@ -49,6 +48,7 @@ import type { PdfWheelZoomRequest } from './pdfWheelZoom';
 const EMPTY_SELECTIONS: Annotation[] = [];
 
 export function PdfReaderDocumentPane({
+  entryPlaceholder,
   noteOverlay,
   recordAnchorUids,
   cardReset = 0,
@@ -71,6 +71,7 @@ export function PdfReaderDocumentPane({
   leftInset = 0,
   hoverPreviewEnabled,
   hoverRegionOnly,
+  sideSentenceMode,
   hoverPreviewFontSize,
   hoverPreviewSize,
   hoverPreviewShowRegion,
@@ -111,11 +112,11 @@ export function PdfReaderDocumentPane({
   onOpenSegmentWorkspace,
   onOpenSourceBacklink,
   onAddAssistantContext,
-  onCloseSegmentOverlay,
+  focusMode = false,
   onCreateTextSelectionAnnotation,
   onExtractCard,
   onTranslateTextSelection,
-  onPreviewRecord,
+  onLocateSegment,
   onToggleSegment,
   sentenceLinkEnabled = false,
   sentenceHoverEnabled = false,
@@ -145,6 +146,7 @@ export function PdfReaderDocumentPane({
   leftInset?: number;
   hoverPreviewEnabled: boolean;
   hoverRegionOnly?: boolean;
+  sideSentenceMode?: boolean;
   hoverPreviewFontSize: PdfHoverPreviewFontSize;
   hoverPreviewSize: PdfHoverPreviewSize;
   hoverPreviewShowRegion: boolean;
@@ -159,6 +161,7 @@ export function PdfReaderDocumentPane({
   searchMatchCountsByPage?: Map<number, number>;
   searchQuery?: string;
   pdfAvailable: boolean;
+  entryPlaceholder?: ReactNode;
   pdfBytesState: RetryablePdfBytesLoadState;
   bindPdfScrollElement: (element: HTMLDivElement | null) => void;
   pdfScrollRef: RefObject<HTMLDivElement>;
@@ -185,11 +188,11 @@ export function PdfReaderDocumentPane({
   onOpenSegmentWorkspace?: (segment: SourceSegment) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onAddAssistantContext?: (segment: SourceSegment, options?: AssistantContextAddOptions) => void;
-  onCloseSegmentOverlay: () => void;
+  focusMode?: boolean;
   onCreateTextSelectionAnnotation: ApplyTextSelectionAnnotation;
   onExtractCard?: import('../selectionCardEligibility').ExtractCardHandler;
   onTranslateTextSelection?: (input: { segment: SourceSegment; text: string }) => Promise<string>;
-  onPreviewRecord?: (segment: SourceSegment, origin: { x: number; y: number }) => (() => void) | undefined;
+  onLocateSegment?: (segment: SourceSegment) => void;
   onToggleSegment: (segment: SourceSegment, sentenceIndex?: number) => void;
   sentenceLinkEnabled?: boolean;
   sentenceHoverEnabled?: boolean;
@@ -204,6 +207,7 @@ export function PdfReaderDocumentPane({
       keys.add(region.segment.uid);
       keys.add(region.sourceSegment.uid);
       keys.add(logicalSegmentUid(region.segment));
+      keys.add(logicalSegmentUid(region.sourceSegment));
       if (region.hoverGroupUid) keys.add(region.hoverGroupUid);
     }
     return [page.pageIdx, keys] as const;
@@ -211,9 +215,9 @@ export function PdfReaderDocumentPane({
   const recordAnchors = useMemo(() => {
     const byPage = new Map<number, ReadonlySet<string>>();
     if (recordAnchorUids?.length) {
-      const open = new Set(recordAnchorUids);
       for (const [index, keys] of pageKeys) {
-        if (recordAnchorUids.some(uid => keys.has(uid))) byPage.set(index, open);
+        const here = recordAnchorUids.filter(uid => keys.has(uid));
+        if (here.length) byPage.set(index, new Set(here));
       }
     }
     return byPage;
@@ -252,7 +256,9 @@ export function PdfReaderDocumentPane({
   const bookWidth = (book.pageWidth + 2) * spreadLength + (spreadLength - 1) * 2;
   const continuousSpreadLength = rows.some(row => row.length > 1) ? 2 : 1;
   // Zoom the paper rows as one layer. The surrounding card lanes remain at UI scale.
-  const paperScale = !bookMode && renderWidth > 0 ? pageWidth / renderWidth : 1;
+  const paperScale = !bookMode && pageWidth > 0 && renderWidth > 0 ? pageWidth / renderWidth : 1;
+  // Cancel only the row's zoom for controls, preserving the app's accessibility scale.
+  const paperZoom = paperScale === 1 ? undefined : { zoom: paperScale, '--pdf-control-zoom': 1 / paperScale };
   const recordInset = bookMode ? 0 : pdfRecordInset(recordWidth);
   const continuousWidth = pageWidth * continuousSpreadLength + PDF_SPREAD_GAP * paperScale * (continuousSpreadLength - 1) + PDF_VIEWPORT_PADDING + recordInset * 2;
   const renderPageIndexes = bookMode ? book.render : continuous.renderPageIndexes;
@@ -289,19 +295,6 @@ export function PdfReaderDocumentPane({
     const viewport = pdfScrollRef.current;
     if (recordInset && viewport) viewport.scrollLeft = Math.max(0, (viewport.scrollWidth - viewport.clientWidth) / 2);
   }, [recordInset, cardReset, pdfScrollRef]);
-  const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (hasActiveTextSelection()) {
-      return;
-    }
-
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('[data-pdf-page-index], .app-floating-segment-panel')) {
-      return;
-    }
-
-    onCloseSegmentOverlay();
-  };
-
   return (
     <ReaderPinnedSegments entryId={entry.id} workspaceRoot={workspaceRoot} figures={figures}
       pdfDocument={pdfState.status === 'ready' ? pdfState.document : null} scrollRef={pdfScrollRef}
@@ -324,9 +317,8 @@ export function PdfReaderDocumentPane({
         const page = event.key === 'PageDown' ? book.nextPage : event.key === 'PageUp' ? book.previousPage : undefined;
         if (page !== undefined) { event.preventDefault(); scrollToPage(page, pdfScrollRef.current); }
       }}
-      onClick={handleClick}
     >
-      {pdfState.status === 'ready' ? (
+      {entryPlaceholder ?? (pdfState.status === 'ready' ? (
         <div
           data-pdf-document-stage
           data-cover-closed={modelEnabled && !coverOpen || undefined}
@@ -347,8 +339,8 @@ export function PdfReaderDocumentPane({
             <div
               key={row[0].pageIdx}
               data-book-spread={bookMode && rowIndex === book.rowIndex ? true : undefined}
-              className="flex w-max min-w-full justify-center"
-              style={{ zoom: paperScale === 1 ? undefined : paperScale,
+              className={`flex w-max min-w-full justify-center ${!bookMode && row.length === 1 ? 'pdf-single-page-row' : ''}`}
+              style={{ ...paperZoom,
                 gap: bookMode ? 2 : PDF_SPREAD_GAP, display: bookMode && rowIndex !== book.rowIndex ? 'none' : undefined }}
             >
               {row.map((page) => {
@@ -374,6 +366,7 @@ export function PdfReaderDocumentPane({
                     hoveredSegmentUid={hoveredSegmentUid && keys?.has(hoveredSegmentUid) ? hoveredSegmentUid : null}
                     hoverPreviewEnabled={hoverPreviewEnabled}
                     hoverRegionOnly={hoverRegionOnly}
+                    sideSentenceMode={sideSentenceMode}
                     hoverPreviewFontSize={hoverPreviewFontSize}
                     hoverPreviewSize={hoverPreviewSize}
                     hoverPreviewShowRegion={hoverPreviewShowRegion}
@@ -414,12 +407,12 @@ export function PdfReaderDocumentPane({
                     onOpenSegmentWorkspace={onOpenSegmentWorkspace}
                     onOpenSourceBacklink={onOpenSourceBacklink}
                     onAddAssistantContext={onAddAssistantContext}
-                    onCloseSegmentOverlay={onCloseSegmentOverlay}
+                    focusMode={focusMode}
                     onCreateTextSelectionAnnotation={onCreateTextSelectionAnnotation}
                     onExtractCard={onExtractCard}
                     parsedForCardExtraction={entry.status === 'Parsed'}
                     onTranslateTextSelection={onTranslateTextSelection}
-                    onPreviewRecord={onPreviewRecord}
+                    onLocateSegment={onLocateSegment}
                     onToggleSegment={onToggleSegment}
                     sentenceLinkEnabled={sentenceLinkEnabled}
                     sentenceHoverEnabled={sentenceHoverEnabled}
@@ -466,7 +459,7 @@ export function PdfReaderDocumentPane({
           title="PDF 路径不可用"
           description={pdfAvailable ? '本地 PDF 尚未完成读取。' : '当前条目没有可读取的 PDF 路径。'}
         />
-      )}
+      ))}
     </div>
     </PdfLayoutAnchor>
     </ReaderPinnedSegments>

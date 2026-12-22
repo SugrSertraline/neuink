@@ -11,12 +11,16 @@ vi.mock('pdfjs-dist', () => ({
   TextLayer: class TextLayerMock {
     private readonly container: HTMLElement;
 
-    constructor({ container }: { container: HTMLElement }) {
+    private readonly content: ReadableStream;
+    constructor({ container, textContentSource }: { container: HTMLElement; textContentSource: ReadableStream }) {
       this.container = container;
+      this.content = textContentSource;
       textLayerContainers.push(container);
     }
 
-    render() {
+    async render() {
+      const reader = this.content.getReader();
+      await reader.read();
       this.container.append(document.createElement('span'));
       return textLayerRender();
     }
@@ -426,10 +430,10 @@ describe('PdfCanvasPage', () => {
     expect(fixture.render).toHaveBeenCalledOnce();
   });
 
-  it('builds the text layer off-DOM and commits it only after completion', async () => {
+  it.each([null, 'zh-CN', 'en'])('commits the staged text layer with the PDF language (%s)', async language => {
     const pendingTextLayer = deferred<void>();
     textLayerRender.mockImplementationOnce(() => pendingTextLayer.promise);
-    const fixture = createPdfFixture(Promise.resolve());
+    const fixture = createPdfFixture(Promise.resolve(), language);
     mockCanvasContexts(fixture.drawImage);
     const view = renderPage(fixture.document);
 
@@ -441,6 +445,7 @@ describe('PdfCanvasPage', () => {
 
     await act(async () => pendingTextLayer.resolve());
     await waitFor(() => expect(visibleTextLayer?.childElementCount).toBe(1));
+    expect(visibleTextLayer?.getAttribute('lang')).toBe(language ?? 'und');
   });
 
   it('releases the canvas bitmap and text layer when rendering is disabled', async () => {
@@ -595,7 +600,7 @@ function renderPage(pdfDocument: PDFDocumentProxy) {
   );
 }
 
-function createPdfFixture(renderPromise: Promise<void>) {
+function createPdfFixture(renderPromise: Promise<void>, language: string | null = null) {
   const drawImage = vi.fn();
   const renderTask = {
     promise: renderPromise,
@@ -609,7 +614,9 @@ function createPdfFixture(renderPromise: Promise<void>) {
       width: 600 * scale
     }),
     render,
-    streamTextContent: vi.fn(() => ({}))
+    streamTextContent: vi.fn(() => new ReadableStream({
+      start(controller) { controller.enqueue({ lang: language }); controller.close(); }
+    }))
   } as unknown as PDFPageProxy;
   const document = {
     getPage: vi.fn(async () => page)

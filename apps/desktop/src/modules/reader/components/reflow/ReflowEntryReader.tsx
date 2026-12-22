@@ -497,7 +497,7 @@ function ReflowEntryReaderBody({
 
   const preview = reflowPreviewOf(readerPreferences);
   const displayOptions = { ...storedDisplayOptions, original: effectiveFoldOriginal(fold.level, storedDisplayOptions.original) };
-  const modifierOpensNote = readerPreferences.segmentNoteOpenGesture === 'modifier';
+  const modifierOpensNote = (readerPreferences.reflowNoteOpenGesture ?? readerPreferences.segmentNoteOpenGesture) === 'modifier';
   const activateSegmentFromClick = useGuardedSegmentAction((segment) => {
     if (modifierOpensNote && !suppressClickOverlay) {
       readingNavigation?.linkTarget(segmentTarget(segment));

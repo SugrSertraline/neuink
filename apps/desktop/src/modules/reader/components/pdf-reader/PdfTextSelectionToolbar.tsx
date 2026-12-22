@@ -53,6 +53,7 @@ export type PendingPdfTextSelection = {
 };
 
 export type PdfTextSelectionToolbarProps = {
+  compactActions?: boolean;
   onIdea?: (input: { segment: SourceSegment; text: string }) => void;
   onExpandSentence?: () => void;
   autoTranslate?: boolean;
@@ -68,12 +69,13 @@ export type PdfTextSelectionToolbarProps = {
 export function PdfTextSelectionToolbar(props: PdfTextSelectionToolbarProps) {
   const host = useContext(ReadingSelectionToolbarContext);
   const owner = useId();
-  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.pending, props.visible, props.autoTranslate, props.onExpandSentence, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea, props.onExtractCard]);
+  useEffect(() => { host?.publish(owner, props); }, [host, owner, props.compactActions, props.pending, props.visible, props.autoTranslate, props.onExpandSentence, props.onApply, props.onClose, props.onTranslate, props.onAsk, props.onIdea, props.onExtractCard]);
   useEffect(() => () => host?.release(owner), [host, owner]);
   return host ? null : <PdfTextSelectionToolbarContent {...props} />;
 }
 
 export function PdfTextSelectionToolbarContent({
+  compactActions,
   onIdea,
   onExpandSentence,
   autoTranslate = false,
@@ -318,7 +320,7 @@ export function PdfTextSelectionToolbarContent({
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-      <ReadingSelectionToolbarControls text={pending.selection.text} saving={saving} translating={translating}
+      <ReadingSelectionToolbarControls compactActions={compactActions} text={pending.selection.text} saving={saving} translating={translating}
         translationLabel={pending.original ? '查看原文' : undefined} translationFailed={Boolean(translationError)} panel={panel} onClose={close}
         pinned={position.pinned} onTogglePin={position.toggle} dragHandleProps={position.handleProps}
         selectionAvailable={Boolean(incomingPending)} cardOnly={pending.cardOnly}

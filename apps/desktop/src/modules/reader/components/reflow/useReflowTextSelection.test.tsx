@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRef, useRef } from 'react';
+import { ReflowSentenceAction } from './ReflowSentenceAction';
 import type { SourceSegment } from '@/shared/types/domain';
 import { readReflowSelection, useReflowTextSelection } from './useReflowTextSelection';
 import { reflowSentence } from './reflowSentence';
@@ -170,4 +171,55 @@ it('marks bilingual heading source and translation halves accurately for card se
   expect(readReflowSelection(root, [englishHeading, chineseHeading], select(zhTranslated), true)?.cardEligibility).toMatchObject({
     eligible: false, reason: 'derived',
   });
+});
+
+it('keeps the hovered sentence actionable across the margin and cancels stale actions', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  const root = createRef<HTMLDivElement>();
+  const translate = vi.fn();
+  const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+  const originalCaret = Object.getOwnPropertyDescriptor(document, 'caretRangeFromPoint');
+  try {
+    const ui = render(<div ref={root}>
+      <div className="reflow-segment" data-reflow-body="paragraph" data-reading-selection-source="s">
+        <div data-reflow-original><p>First sentence. Next sentence.</p></div>
+      </div>
+      <ReflowSentenceAction root={root} translate={translate} />
+    </div>);
+    const text = ui.getByText('First sentence. Next sentence.');
+    const caret = document.createRange();
+    caret.setStart(text.firstChild!, 2);
+    Object.defineProperty(document, 'caretRangeFromPoint', { configurable: true, value: () => caret });
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(0, 0, 200, 18)] });
+    vi.spyOn(text.closest('.reflow-segment')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 60));
+    const button = () => ui.queryByRole('button', { name: '翻译此句' });
+    const hover = () => {
+      fireEvent.pointerMove(text, { clientX: 8, clientY: 8 });
+      act(() => vi.advanceTimersByTime(200));
+    };
+    hover();
+    fireEvent.pointerMove(root.current!);
+    act(() => vi.advanceTimersByTime(450));
+    expect(button()).toBeTruthy();
+    fireEvent.pointerEnter(button()!);
+    act(() => vi.advanceTimersByTime(800));
+    fireEvent.click(button()!);
+    expect(translate.mock.calls[0][0].toString()).toBe('First sentence.');
+    expect(button()).toBeNull();
+    hover();
+    fireEvent.pointerLeave(root.current!);
+    act(() => vi.advanceTimersByTime(700));
+    expect(button()).toBeNull();
+    hover();
+    fireEvent.scroll(root.current!);
+    expect(button()).toBeNull();
+  } finally {
+    if (originalRects) Object.defineProperty(Range.prototype, 'getClientRects', originalRects);
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects');
+    if (originalCaret) Object.defineProperty(document, 'caretRangeFromPoint', originalCaret);
+    else Reflect.deleteProperty(document, 'caretRangeFromPoint');
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

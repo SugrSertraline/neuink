@@ -1,16 +1,18 @@
-import { ClipboardCopy, Highlighter, Info, Languages, Lightbulb, Loader2, MessageSquareText, Pin, TextSelect, X } from 'lucide-react';
+import { ClipboardCopy, Highlighter, Info, Languages, Lightbulb, Loader2, MessageSquareText, MoreHorizontal, Pin, TextSelect, X } from 'lucide-react';
 import { useEffect, useId, useState, type HTMLAttributes } from 'react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { SelectionCardEligibility } from '../selectionCardEligibility';
 
 /** Presentation only. The reader owns requests and edits; tutorials provide no action handlers. */
 export function ReadingSelectionToolbarControls({
-  text, translationLabel, demonstration = false, saving = false, translating = false, translationFailed = false,
+  text, translationLabel, compactActions = false, demonstration = false, saving = false, translating = false, translationFailed = false,
   panel = null, onClose, onExpandSentence, onTranslate, onAsk, onIdea, onHighlight, onAnnotate, onCopy,
   pinned = false, onTogglePin, dragHandleProps, selectionAvailable = true, cardOnly = false, cardEligibility, onExtractCard
 }: {
   text: string;
+  compactActions?: boolean;
   translationLabel?: string;
   demonstration?: boolean;
   saving?: boolean;
@@ -46,15 +48,18 @@ export function ReadingSelectionToolbarControls({
     setPinnedCardHint(false);
   }, [text, cardIneligibleMessage]);
   const showCardHint = Boolean(cardIneligibleMessage && (cardOnly || hoveredCardHint || pinnedCardHint));
-  const actions = [
-    ...(!cardOnly ? [{ label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
-      selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate }] : []),
+  const extraActions = [
     ...(!cardOnly && onExpandSentence ? [{ label: '扩至整句', icon: TextSelect, disabled: actionBusy, onClick: onExpandSentence }] : []),
     ...(demonstration || (!cardOnly && onAsk) ? [
       { label: '提问', icon: MessageSquareText, disabled: actionBusy, onClick: () => onAsk?.('ask') },
       { label: '解释', icon: Info, disabled: actionBusy, onClick: () => onAsk?.('explain') }
     ] : []),
     ...(!cardOnly && onIdea ? [{ label: '加入构思', icon: Lightbulb, disabled: actionBusy, onClick: onIdea }] : []),
+  ];
+  const actions = [
+    ...(!cardOnly ? [{ label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
+      selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate }] : []),
+    ...(!compactActions ? extraActions : []),
     ...(demonstration || onHighlight ? [
       { label: '仅高亮', icon: Highlighter, disabled: actionBusy, onClick: onHighlight }
     ] : []),
@@ -113,6 +118,20 @@ export function ReadingSelectionToolbarControls({
         onClick={demonstration ? undefined : onCopy}>
         <ClipboardCopy size={14} aria-hidden="true" />
       </button>}
+      {compactActions && extraActions.length > 0 && <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant="outline" aria-label="更多选区操作" title="更多选区操作" disabled={actionBusy}>
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent viewportAligned align="end" data-reading-selection-toolbar
+          onKeyDown={event => event.stopPropagation()}>
+          {extraActions.map(({ label, icon: Icon, disabled, onClick }) =>
+            <DropdownMenuItem key={label} disabled={disabled} onSelect={onClick}>
+              <Icon size={14} aria-hidden="true" />{label}
+            </DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu>}
     </div>
     {showCardHint && <p id={cardHintId} role="status" className="mt-2 flex items-start gap-1.5 rounded-md bg-muted/50 px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
       <Info size={13} aria-hidden="true" className="mt-0.5 shrink-0" />

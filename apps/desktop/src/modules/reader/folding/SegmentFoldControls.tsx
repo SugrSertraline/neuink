@@ -15,14 +15,14 @@ export function SegmentFoldControls({ value, globalLevel, eligible, available, g
   const hint = available ? FOLD_GESTURE_HINT : eligible
     ? '本段尚未生成阅读详略，当前显示原文。可使用旁边的“生成详略”。'
     : '此段不适合生成阅读详略，保留原文。';
-  const itemClassName = `h-full min-w-0 px-2 text-[11px] ${available
+  const itemClassName = `h-full min-w-0 px-2 text-xs ${available
     ? 'data-[state=on]:bg-accent data-[state=on]:text-accent-foreground'
     : 'text-muted-foreground/60 data-[state=on]:bg-muted data-[state=on]:text-muted-foreground'}`;
   // Keep unavailable results neutral even when an appearance preset colors selected controls.
   return <div className="reflow-segment-fold-tabs flex shrink-0 items-center gap-1"><Tooltip>
-    <TooltipTrigger asChild><div className="h-6 shrink-0">
+    <TooltipTrigger asChild><div className="h-7 shrink-0">
     <ToggleGroup type="single" size="sm" spacing={0} value={value} aria-label="本段阅读详略" aria-description={hint}
-    className="grid h-6 grid-cols-6 rounded-md border border-border bg-background text-foreground"
+    className="grid h-7 grid-cols-6 rounded-md border border-border bg-background text-foreground"
     onValueChange={next => { if (next) { onInteraction(); onChange(next as SegmentFoldValue); } }}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
     onMouseMove={event => { event.stopPropagation(); onInteraction(); }}
@@ -38,5 +38,5 @@ export function SegmentFoldControls({ value, globalLevel, eligible, available, g
     </ToggleGroup>
     </div></TooltipTrigger>
     <TooltipContent side="top">{hint}</TooltipContent>
-  </Tooltip>{!available && eligible && onGenerate && <Button type="button" size="xs" variant="outline" className="h-6 text-[11px]" disabled={disabled || generating} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onInteraction(); onGenerate(); }}>{generating ? '生成中…' : '生成详略'}</Button>}</div>;
+  </Tooltip>{!available && eligible && onGenerate && <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={disabled || generating} onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onInteraction(); onGenerate(); }}>{generating ? '生成中…' : '生成详略'}</Button>}</div>;
 }

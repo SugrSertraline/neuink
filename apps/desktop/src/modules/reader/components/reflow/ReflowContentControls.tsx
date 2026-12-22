@@ -49,16 +49,16 @@ export function ReflowSegmentViewControls({ value, onChange, onInteraction }: {
   onChange: (value: 'inherit' | 'paragraph' | 'sentences') => void;
   onInteraction: () => void;
 }) {
-  return <div className="reflow-segment-fold-tabs h-6 shrink-0">
+  return <div className="reflow-segment-fold-tabs h-7 shrink-0">
     <ToggleGroup type="single" value={value} size="sm" spacing={0} aria-label="本段对照方式"
-      className="h-6 rounded-md border border-border bg-background"
+      className="h-7 rounded-md border border-border bg-background"
       onValueChange={next => { if (next) { onInteraction(); onChange(next as typeof value); } }}
       onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
       onMouseMove={event => { event.stopPropagation(); onInteraction(); }}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.closest('section')?.focus(); } }}>
-      <ToggleGroupItem value="inherit" className="h-6 px-2 text-[11px]" aria-label="对照方式跟随全局">跟随</ToggleGroupItem>
-      <ToggleGroupItem value="paragraph" className="h-6 px-2 text-[11px]" aria-label="本段整段对照">整段</ToggleGroupItem>
-      <ToggleGroupItem value="sentences" className="h-6 px-2 text-[11px]" aria-label="本段逐句对照">逐句</ToggleGroupItem>
+      <ToggleGroupItem value="inherit" className="h-7 px-2 text-xs" aria-label="对照方式跟随全局">跟随</ToggleGroupItem>
+      <ToggleGroupItem value="paragraph" className="h-7 px-2 text-xs" aria-label="本段整段对照">整段</ToggleGroupItem>
+      <ToggleGroupItem value="sentences" className="h-7 px-2 text-xs" aria-label="本段逐句对照">逐句</ToggleGroupItem>
     </ToggleGroup>
   </div>;
 }

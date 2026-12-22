@@ -74,7 +74,7 @@ export function useParagraphTools(group: ReflowSegmentGroup, closePreview: () =>
     }
   };
   const buttons = <div className="reflow-segment-fold-tabs flex shrink-0 gap-0.5" onMouseMove={e => { e.stopPropagation(); closePreview(); }}>
-    {canPeek && <Button size="icon-xs" variant="ghost" type="button" aria-label="按住查看原文" aria-pressed={Boolean(hold)}
+    {canPeek && <Button size="icon-sm" variant="ghost" type="button" aria-label="按住查看原文" aria-pressed={Boolean(hold)}
       title="按住查看原文（段落聚焦后按住 O）" className="touch-none select-none"
       onPointerDown={e => {
         if (e.button !== 0) return;

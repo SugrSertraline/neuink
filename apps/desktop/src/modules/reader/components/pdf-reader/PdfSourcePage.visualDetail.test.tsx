@@ -23,8 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); window.getSelection()?.removeAllRanges(); vi.restoreAllMocks(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-function setup(segment = figure, options: { suppressRegions?: boolean; altClickOpensNote?: boolean; clickOpensRecord?: boolean; onPreviewRecord?: () => () => void } = {}) {
-  const toggle = vi.fn(), note = vi.fn();
+function setup(segment = figure, options: { suppressRegions?: boolean; altClickOpensNote?: boolean; clickOpensRecord?: boolean; focusMode?: boolean } = {}) {
+  const toggle = vi.fn(), note = vi.fn(), locate = vi.fn();
   const props = { activeAnnotationId: null, annotationsBySegmentUid: new Map(), flashSegmentUid: null,
     hoveredSegmentUid: null, hoverPreviewEnabled: false, hoverPreviewShowRegion: false, hoverPreviewShowOriginal: false,
     hoverPreviewShowNote: false, hoverPreviewShowAnnotation: false, hoverPreviewShowTranslation: false, inlineAnnotationHoverEnabled: false,
@@ -32,7 +32,7 @@ function setup(segment = figure, options: { suppressRegions?: boolean; altClickO
     pageWidth: 800, pdfDocument: pdf, renderEnabled: false, renderPriority: 'visible' as const, showRegions: false,
     sourceBacklinksBySegmentUid: {}, sourceEntryId: 'test', suppressRegions: false, translationBySegmentUid: new Map(),
     translationMode: 'hover' as const, translationStatus: null, translationVisible: false, workspaceRoot: null,
-    onCloseSegmentOverlay: vi.fn(), onOpenSegmentAnnotation: vi.fn(), onOpenSegmentNote: note,
+    onLocateSegment: locate, onOpenSegmentAnnotation: vi.fn(), onOpenSegmentNote: note,
     onOpenSourceBacklink: vi.fn(), onToggleSegment: toggle, ...options };
   const view = (extra = {}) => <ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
     <PdfSourcePage {...props} {...extra} />
@@ -40,7 +40,7 @@ function setup(segment = figure, options: { suppressRegions?: boolean; altClickO
   const ui = render(view());
   const hit = ui.getByTestId('pdf-page-hit-layer-0');
   vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
-  return { ...ui, hit, toggle, note, view };
+  return { ...ui, hit, toggle, note, locate, view };
 }
 function click(hit: HTMLElement, detail = 1, extra: MouseEventInit = {}) {
   fireEvent.pointerDown(hit, { button: 0, clientX: 300, clientY: 300, ...extra });
@@ -101,37 +101,29 @@ describe('PDF figure/table detail gesture', () => {
     await act(async () => vi.runOnlyPendingTimers());
     expect(document.activeElement).toBe(hit);
   });
-  it('keeps the single-click action and cancels stale clicks on scroll or document switch', () => {
-    const { hit, toggle, rerender, view } = setup();
+  it('locates a figure once without opening a card, even in card mode', () => {
+    const { hit, toggle, locate, note } = setup(figure, { clickOpensRecord: true });
     click(hit);
+    expect(locate).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(600));
     expect(toggle).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(510));
-    expect(toggle).toHaveBeenCalledOnce();
-    click(hit); fireEvent.scroll(window);
-    act(() => vi.advanceTimersByTime(510));
-    expect(toggle).toHaveBeenCalledOnce();
-    click(hit); rerender(view({ sourceEntryId: 'another-paper' }));
-    act(() => vi.advanceTimersByTime(510));
-    expect(toggle).toHaveBeenCalledOnce();
+    expect(note).not.toHaveBeenCalled();
   });
-  it('shows a figure card immediately and removes the preview on double-click without committing', () => {
-    const dismiss = vi.fn();
-    const preview = vi.fn(() => dismiss);
-    const { hit, toggle } = setup(figure, { clickOpensRecord: true, onPreviewRecord: preview });
-    click(hit);
-    expect(preview).toHaveBeenCalledOnce();
+  it('commits Alt only on a matching release, and ignores a moved pointer', () => {
+    const { hit, note, toggle, locate } = setup(figure, { clickOpensRecord: true, altClickOpensNote: true });
+    fireEvent.pointerDown(hit, { clientX: 300, clientY: 300, button: 0, altKey: true });
+    expect(note).not.toHaveBeenCalled();
+    fireEvent.click(hit, { clientX: 315, clientY: 300, button: 0, altKey: true });
+    expect(note).not.toHaveBeenCalled();
+    click(hit, 1, { altKey: true });
+    expect(note).toHaveBeenCalledWith(expect.objectContaining({ uid: figure.uid }), true);
     expect(toggle).not.toHaveBeenCalled();
-    click(hit, 2);
-    expect(dismiss).toHaveBeenCalledOnce();
-    act(() => vi.advanceTimersByTime(550));
-    expect(toggle).not.toHaveBeenCalled();
+    expect(locate).not.toHaveBeenCalled();
   });
 
   it('opens records from a single text click but leaves double-click, drag selection and scroll alone', () => {
     vi.useFakeTimers();
-    const dismiss = vi.fn();
-    const preview = vi.fn(() => dismiss);
-    const { hit, toggle } = setup({ ...figure, segment_type: 'paragraph' }, { clickOpensRecord: true, onPreviewRecord: preview });
+    const { hit, toggle, view, rerender } = setup({ ...figure, segment_type: 'paragraph' }, { clickOpensRecord: true });
     const layer = document.createElement('div');
     layer.className = 'pdf-text-layer';
     const text = document.createElement('span');
@@ -139,17 +131,10 @@ describe('PDF figure/table detail gesture', () => {
     layer.append(text);
     hit.append(layer);
     click(text);
-    expect(preview).toHaveBeenCalledOnce();
-    const viewport = document.createElement('div');
-    viewport.dataset.readerScroll = '';
-    viewport.innerHTML = '<div data-pdf-document-stage data-motion-until="500"></div>';
-    document.body.append(viewport);
-    fireEvent.scroll(viewport);
-    viewport.remove();
-    expect(dismiss).not.toHaveBeenCalled();
+    expect(hit.querySelector('.segment-navigation-highlight')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(toggle).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(260));
-    expect(dismiss).toHaveBeenCalledOnce();
     expect(toggle).toHaveBeenCalledOnce();
     doubleClick(text);
     act(() => vi.advanceTimersByTime(550));
@@ -159,6 +144,11 @@ describe('PDF figure/table detail gesture', () => {
     fireEvent.pointerUp(text, { button: 0, clientX: 330, clientY: 300 });
     fireEvent.click(text, { button: 0, detail: 1, clientX: 330, clientY: 300 });
     act(() => vi.advanceTimersByTime(550));
+    click(text);
+    rerender(view({ focusMode: true }));
+    act(() => vi.advanceTimersByTime(550));
+    expect(toggle).toHaveBeenCalledOnce();
+    rerender(view());
     click(text);
     fireEvent.scroll(window);
     act(() => vi.advanceTimersByTime(550));

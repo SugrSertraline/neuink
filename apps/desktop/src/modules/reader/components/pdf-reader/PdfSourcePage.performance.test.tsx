@@ -54,7 +54,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const page = createPage(1);
     const source = page.regions[0].sourceSegment;
     Object.assign(source, { segment_type: 'paragraph', text: sourceText, markdown: sourceText });
-    page.regions[0].bbox = [0, 0, 1000, 1000];
+    page.regions[0].bbox = [10, 20, 450, 100];
     const onToggleSegment = vi.fn();
     const ui = render(cloneElement(pdfSourcePage(page), { sentenceHoverEnabled: true, sentenceLinkEnabled: true, onToggleSegment }));
     const hit = ui.getByTestId('pdf-page-hit-layer-0');
@@ -137,7 +137,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const source = page.regions[0].sourceSegment;
     const sourceText = 'Earlier traffic patterns changed. Traffic flow changes rapidly. The model predicts future traffic.';
     Object.assign(source, { segment_type: 'paragraph', text: sourceText, markdown: sourceText });
-    page.regions[0].bbox = [0, 0, 1000, 1000];
+    page.regions[0].bbox = [10, 20, 450, 100];
     const translation: TranslatedSegment = { error: null, page_idx: 0, segment_type: 'paragraph',
       segment_uid: source.uid, source_hash: 'hash', source_text: sourceText, status: 'translated',
       translated_text: '早期交通模式发生变化。交通流量迅速变化。模型预测未来交通流量。', updated_at: '' };
@@ -239,6 +239,7 @@ describe('PdfSourcePage performance boundaries', () => {
     expect(pdfBlockDrag.getState()).toBeNull();
   });
   it.each(['paragraph', 'figure'] as const)('drags a PDF %s without Ctrl while preserving text selection', type => {
+    vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 3; isPrimary = true; });
     const page = createPage(1);
     page.regions[0].segment.segment_type = type;
@@ -257,6 +258,8 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.pointerUp(glyph, start);
     expect(hit.setPointerCapture).not.toHaveBeenCalled();
     fireEvent.pointerEnter(hit, { ...start, buttons: 0 });
+    expect(ui.queryByTitle('拖动此片段到聊天框')).toBeNull();
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     const target = type === 'paragraph' ? ui.getByTitle('拖动此片段到聊天框') : hit;
     expect(fireEvent.pointerDown(target, start)).toBe(false);
     fireEvent.pointerMove(hit, { ...start, clientX: 305 });
@@ -668,7 +671,6 @@ function pdfSourcePage(
       translationStatus={null}
       translationVisible={false}
       workspaceRoot={null}
-      onCloseSegmentOverlay={() => undefined}
       onOpenSegmentAnnotation={() => undefined}
       onOpenSegmentNote={() => undefined}
       onOpenSourceBacklink={() => undefined}

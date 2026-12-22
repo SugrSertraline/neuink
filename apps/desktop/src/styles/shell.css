@@ -770,7 +770,7 @@ button.app-sidebar-expander:focus-visible {
   }
   .app-floating-segment-panel[data-record-side], [data-block-note-connector] {
     --record-enter: 160ms cubic-bezier(.22,.75,.32,1);
-    --record-exit: 100ms cubic-bezier(.22,.75,.32,1);
+    --record-exit: var(--record-enter);
   }
   [data-block-note-connector] :is([data-record-curve], [data-record-head]) {
     stroke-dasharray: 1 1;

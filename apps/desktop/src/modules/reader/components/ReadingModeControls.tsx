@@ -16,10 +16,11 @@ export function ReadingModeControls({ preferences: stored, onChange, mode = 'pdf
   const current = readingMode(stored);
   const pdf = mode === 'pdf';
   const preferences = pdf ? stored : { ...stored, ...reflowPreviewOf(stored) };
+  const gesture = pdf ? preferences.segmentNoteOpenGesture : stored.reflowNoteOpenGesture ?? stored.segmentNoteOpenGesture;
   const enabled = pdf ? preferences.hoverPreviewEnabled : preferences.reflowHoverSourceEnabled;
   const update = (changes: Partial<ReaderPreferences>) => {
     if (pdf) onChange({ ...stored, pdfMode: current, ...changes });
-    else if ('reflowHoverSourceEnabled' in changes || 'segmentNoteOpenGesture' in changes) onChange({ ...stored, ...changes });
+    else if ('reflowHoverSourceEnabled' in changes || 'reflowNoteOpenGesture' in changes) onChange({ ...stored, ...changes });
     else onChange({ ...stored, reflowPreview: { ...reflowPreviewOf(stored), ...changes } });
   };
   const choose = (choice: typeof current) => {
@@ -43,9 +44,12 @@ export function ReadingModeControls({ preferences: stored, onChange, mode = 'pdf
       </>}
       {!pdf && <h3 className="shrink-0 border-b px-1 pb-2 text-sm font-medium">重排悬停设置</h3>}
       <div className={readerPlanBody} data-reader-config-scroll>
-        <HoverPreviewToggle label={pdf ? '单击打开侧卡' : '单击打开片段卡片'} checked={preferences.segmentNoteOpenGesture === 'single'}
-          onClick={() => update({ segmentNoteOpenGesture: preferences.segmentNoteOpenGesture === 'single' ? 'modifier' : 'single' })} />
-        <p className="px-2 text-xs text-muted-foreground">PDF 与重排版共用。关闭后，点击片段边缘的卡片按钮或按住 Alt 单击。</p>
+        <HoverPreviewToggle label={pdf ? '单击打开侧卡' : '单击打开片段卡片'} checked={gesture === 'single'}
+          onClick={() => update(pdf ? { segmentNoteOpenGesture: gesture === 'single' ? 'modifier' : 'single' }
+            : { reflowNoteOpenGesture: gesture === 'single' ? 'modifier' : 'single' })} />
+        <p className="px-2 text-xs leading-5 text-muted-foreground">{pdf
+          ? 'Alt + 单击可开关侧卡。图表单击定位，双击放大，表内文字可直接选择。'
+          : '关闭后，点击片段边缘的卡片按钮或按住 Alt 单击。'}</p>
         {pdf && <HoverPreviewToggle label="显示片段区域" checked={preferences.showRegions}
           onClick={() => update({ showRegions: !preferences.showRegions })} />}
       <section className="grid gap-2 border-t border-border pt-2">

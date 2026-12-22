@@ -88,7 +88,7 @@ function createMemory(identity: string) {
     exits.set(uid, setTimeout(() => {
       exits.delete(uid);
       publish(without(), false);
-    }, 100));
+    }, 160));
     publish();
   }
   function changeView(uid: string, view: RecordView) {

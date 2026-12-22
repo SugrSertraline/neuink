@@ -1,4 +1,4 @@
-import { Download, ListChecks, Pause, Play, X } from 'lucide-react';
+import { Download, Languages, Pause, Play, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
@@ -30,17 +30,16 @@ export function ReaderTaskActions({ translationBusy, translationPaused, translat
 
     {onExportPaper ? (
       <ToolbarTooltip content="导出解析全文、中文译稿或中英对照，支持 Word、TXT 和图片资料包">
-        <Button aria-label="导出论文内容" className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" type="button" variant="outline" onClick={onExportPaper}>
-          <Download size={14} aria-hidden="true" /><span className="pdf-reader-toolbar-label">导出</span>
+        <Button aria-label="导出论文内容" className="shrink-0" size="icon-sm" type="button" variant="outline" onClick={onExportPaper}>
+          <Download size={14} aria-hidden="true" />
         </Button>
       </ToolbarTooltip>
     ) : null}
     {!onExportPaper && !translationBusy && onExportTranslation ? (
       <ToolbarTooltip content="导出当前条目的译文笔记">
-      <Button aria-label="导出译文笔记" className="pdf-reader-toolbar-overflow-action shrink-0" size="sm" type="button" variant="outline" onClick={onExportTranslation}>
-        <Download size={14} aria-hidden="true" />
-        <span className="pdf-reader-toolbar-label">导出</span>
-      </Button>
+        <Button aria-label="导出译文笔记" className="shrink-0" size="icon-sm" type="button" variant="outline" onClick={onExportTranslation}>
+          <Download size={14} aria-hidden="true" />
+        </Button>
       </ToolbarTooltip>
     ) : null}
 
@@ -54,7 +53,7 @@ export function ReaderTaskActions({ translationBusy, translationPaused, translat
         variant={translationBusy ? 'secondary' : 'outline'}
         onClick={onOpenTranslationTask}
       >
-        <ListChecks size={14} aria-hidden="true" />
+        <Languages size={14} aria-hidden="true" />
         <span className="pdf-reader-toolbar-label">
           {translationBusy ? '翻译任务进行中' : '翻译任务'}
         </span>
