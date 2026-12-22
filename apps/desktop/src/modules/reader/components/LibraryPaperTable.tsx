@@ -1,4 +1,5 @@
 import { venueField } from '@/modules/library/components/venueRatings';
+import { LibraryTableRows } from './LibraryTableRows';
 import { RetainedPaperRows } from '@/modules/library/components/RetainedPaperRows';
 import type { FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { entryCloudLabels, useEntryCloudStatus } from './useEntryCloudStatus';
@@ -116,7 +117,8 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
       if (header && !header.dataset.pinned) event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }}
     className="entry-library-table-shell min-h-0 min-w-0 flex-1 [&>[data-slot=table-container]]:isolate [&>[data-slot=table-container]]:h-full [&>[data-slot=table-container]]:overflow-auto [&>[data-slot=table-container]]:overscroll-contain [&>[data-slot=table-container]]:[scroll-padding-left:var(--library-scroll-left)] [&>[data-slot=table-container]]:[scroll-padding-right:var(--library-scroll-right)]">
-    <Table aria-label="论文列表" className="table-fixed border-separate border-spacing-0 text-[13px]" data-layout-width={tableWidth}
+    <Table aria-label="论文列表" aria-rowcount={status === 'ready' && entries.length ? entries.length + 1 : undefined}
+      className="table-fixed border-separate border-spacing-0 text-[13px]" data-layout-width={tableWidth}
       style={{ width: `max(100%, ${tableWidth}px)`, minWidth: `${tableWidth}px`, maxWidth: 'none' }}>
       <colgroup>
         {selection?.enabled && <col style={{ width: selectionWidth }} />}
@@ -150,14 +152,15 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
           })}
         </TableRow>
       </TableHeader>
-      <TableBody>
-        <RetainedPaperRows active={active} key={workspaceRoot}>{() => status !== 'ready' || !entries.length ? <TableRow>
+      <RetainedPaperRows active={active} key={workspaceRoot}>{() => status !== 'ready' || !entries.length ? <TableBody><TableRow>
           <TableCell colSpan={shownColumns.length + (selection?.enabled ? 1 : 0)} role={status === 'error' ? 'alert' : undefined}
             className={cn('whitespace-normal px-3 py-8 text-center text-xs', status === 'error' ? 'text-destructive' : 'text-muted-foreground')}>
             {status === 'loading' ? '正在打开条目库...' : status === 'error' ? '无法加载标签和论文，请重新打开工作区后重试。' : emptyMessage}
           </TableCell>
-        </TableRow> : entries.map(item => <LibraryPaperContextMenu key={item.id} entry={item} {...actions}>
-            <TableRow {...getRowProps(item)} tabIndex={0} data-entry-id={item.id} data-allow-context-menu="true"
+        </TableRow></TableBody> : <LibraryTableRows entries={entries} columnCount={shownColumns.length + (selection?.enabled ? 1 : 0)}
+          draggingEntryId={draggingEntryId} shellRef={tableShellRef}>
+          {(item, attributes) => <LibraryPaperContextMenu key={item.id} entry={item} {...actions}>
+            <TableRow {...getRowProps(item)} {...attributes} tabIndex={0} data-entry-id={item.id} data-allow-context-menu="true"
               data-state={(selection?.enabled ? selection.ids.has(item.id) : item.id === selectedEntryId) ? 'selected' : undefined}
               aria-selected={selection?.enabled ? selection.ids.has(item.id) : item.id === selectedEntryId}
               className={cn('group cursor-pointer bg-card hover:bg-muted has-aria-expanded:bg-muted data-[state=selected]:bg-accent data-[state=selected]:hover:bg-accent data-[state=selected]:has-aria-expanded:bg-accent outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring', item.id === draggingEntryId && '[&>[data-slot=table-cell]>*]:opacity-55')}>
@@ -171,8 +174,9 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
                 </TableCell>
               )}
             </TableRow>
-        </LibraryPaperContextMenu>)}</RetainedPaperRows>
-      </TableBody>
+          </LibraryPaperContextMenu>}
+        </LibraryTableRows>}
+      </RetainedPaperRows>
     </Table>
   </div>;
 }

@@ -1072,7 +1072,7 @@ function MineruPdfReaderBody({
         zoom={zoom}
         readerPreferences={readerPreferences}
         searchActiveMatchNumber={pdfTextSearch.activeMatchIndex + 1}
-        searchMatchCount={pdfTextSearch.matches.length}
+        searchMatchCount={pdfTextSearch.matchCount}
         searchQuery={pdfTextSearch.query}
         searchStatus={pdfTextSearch.status}
         onCurrentPageChange={goToPageNumber}

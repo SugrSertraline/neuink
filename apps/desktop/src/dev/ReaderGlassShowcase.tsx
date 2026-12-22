@@ -159,7 +159,7 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
         recommendedTags={[]} selectedRecommendedTagPaths={[]} tagSuggestionBusy={false} tagSuggestionsOpen={false} translation={null} translationBusy={false}
         onCurrentPageChange={goToPage} onApplyRecommendedTags={noop} onDismissRecommendedTags={noop} onRecommendedTagToggle={noop} onTagSuggestionsOpenChange={noop}
         onExportTranslation={noop} onOpenTranslationTask={noop} onOpenPdf={noop}
-        searchQuery={search.query} searchStatus={search.status} searchMatchCount={search.matches.length} searchActiveMatchNumber={search.activeMatchIndex+1}
+        searchQuery={search.query} searchStatus={search.status} searchMatchCount={search.matchCount} searchActiveMatchNumber={search.activeMatchIndex+1}
         onSearchQueryChange={search.setQuery} onSearchNext={search.nextMatch} onSearchPrevious={search.previousMatch} />}>
         <div data-reader-body className="relative grid h-full min-h-0 min-w-0 overflow-hidden" style={{gridTemplateColumns:auxOpen?'minmax(0,1fr) 8px minmax(200px, 34%)':'minmax(0,1fr)',gridTemplateRows:'minmax(0,1fr)'}}>
           <SegmentRailLayout rail={<SegmentRail pages={pages} activeSegmentUid={null} flashSegmentUid={null} selectedSegmentUid={null} annotationsBySegmentUid={new Map()} notesBySegmentUid={new Map()} onJumpToSegment={noop}/>}>
