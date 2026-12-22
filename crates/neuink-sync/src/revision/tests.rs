@@ -44,6 +44,43 @@ fn serve_with_tokens(responses: Vec<(&'static str, u16, Value, &'static str)>) -
 }
 
 #[tokio::test]
+async fn loopback_proxy_502_recovers_only_on_public_ip_endpoint_discovery() {
+    let discovery = "/.well-known/neuink-sync";
+    let valid = json!({"protocol_version":1,"server_id":"1".repeat(64),"epoch":"2".repeat(64)});
+    let (endpoint, server) = serve(vec![
+        (discovery, 200, valid),
+        ("/v1/profile", 200, json!({"ok":true})),
+    ]);
+    let (proxy, proxy_server) = serve(vec![(discovery, 502, json!({}))]);
+    let mut client = SyncClient::new(&endpoint).unwrap();
+    client.client = reqwest::Client::builder().proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap();
+    let sibling = client.clone();
+    assert_eq!(client.discovery().await.unwrap()["protocol_version"], 1);
+    assert_eq!(sibling.request(Method::GET, "/v1/profile", Some("test-token"), None).await.unwrap()["ok"], true);
+    assert!(!client.retryable_failure());
+    proxy_server.join().unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn an_origin_502_or_a_failed_write_never_switches_routes() {
+    let discovery = "/.well-known/neuink-sync";
+    let (origin, server) = serve(vec![(discovery, 502, json!({}))]);
+    let mut client = SyncClient::new(&origin).unwrap();
+    client.client = reqwest::Client::builder().no_proxy().build().unwrap();
+    assert!(client.discovery().await.is_err());
+    assert!(client.direct.get().is_none());
+    server.join().unwrap();
+
+    let (proxy, server) = serve(vec![("/v1/uploads", 502, json!({}))]);
+    client.client = reqwest::Client::builder().proxy(reqwest::Proxy::http(proxy).unwrap()).build().unwrap();
+    let failure = client.request_detailed(Method::POST, "/v1/uploads", Some("test-token"), None).await.unwrap_err();
+    assert_eq!(failure.status, Some(502));
+    assert!(client.direct.get().is_none());
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn session_renewal_retries_only_a_confirmed_login_challenge_and_keeps_the_new_access() {
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
     let (endpoint, server) = serve_with_tokens(vec![

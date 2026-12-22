@@ -1,6 +1,7 @@
 //! HTTP transport for the private synchronization API. Credentials never enter URLs.
 pub mod attachments;
 pub mod failure;
+mod discovery;
 mod session;
 pub mod progress;
 pub mod revision;
@@ -18,6 +19,7 @@ use std::time::Duration;
 pub struct SyncClient {
     renewal: Option<std::sync::Arc<session::AccessRenewal>>,
     client: Client,
+    direct: std::sync::Arc<std::sync::OnceLock<Client>>,
     base: Url,
     progress: Option<progress::Reporter>,
     quota_exceeded: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -85,16 +87,23 @@ impl SyncClient {
         Self::build(endpoint, Some(certificate))
     }
 
-    fn build(endpoint: &str, certificate: Option<reqwest::Certificate>) -> Result<Self, String> {
-        let mut builder = Client::builder()
+    fn http(&self) -> &Client {
+        self.direct.get().unwrap_or(&self.client)
+    }
+    fn http_builder() -> reqwest::ClientBuilder {
+        Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60));
+            .timeout(Duration::from_secs(60))
+    }
+    fn build(endpoint: &str, certificate: Option<reqwest::Certificate>) -> Result<Self, String> {
+        let mut builder = Self::http_builder();
         if let Some(certificate) = certificate {
             builder = builder.add_root_certificate(certificate);
         }
         Ok(Self {
             renewal: None,
+            direct: Default::default(),
             base: normalize_endpoint(endpoint)?,
             retryable: Default::default(),
             quota_exceeded: Default::default(),
@@ -130,17 +139,14 @@ impl SyncClient {
         if url.origin() != self.base.origin() {
             return Err("拒绝向其他服务器发送凭据".into());
         }
-        let mut request = self.client.request(method, url);
+        let mut request = self.http().request(method, url);
         if let Some(body) = body {
             request = request.json(body);
         }
-        let mut response = self.send_with_access(request, token, |e| {
-            if e.is_timeout() {
-                "连接超时，本地资料已保留"
-            } else {
-                "无法安全连接服务器，请检查地址、网络和证书"
-            }
-        }).await?;
+        let response = self.send_with_access(request, token, network_message).await?;
+        self.decode_response(response).await
+    }
+    async fn decode_response(&self, mut response: reqwest::Response) -> Result<Value, SyncFailure> {
         let status = response.status();
         if !status.is_success() {
             let failure = SyncFailure::from_response(response).await;
@@ -168,22 +174,12 @@ impl SyncClient {
         }
         serde_json::from_slice(&body).map_err(|_| "服务器返回了无效响应".into())
     }
-    pub async fn discovery(&self) -> Result<Value, String> {
-        let result = self
-            .request(Method::GET, "/.well-known/neuink-sync", None, None)
-            .await?;
-        let valid_id = |field: &str| {
-            result[field].as_str().is_some_and(|id| {
-                id.len() == 64
-                    && id
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-            })
-        };
-        if result["protocol_version"] != 1 || !valid_id("server_id") || !valid_id("epoch") {
-            return Err("服务器协议不兼容".into());
-        }
-        Ok(result)
+}
+fn network_message(error: reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "连接超时，本地资料已保留"
+    } else {
+        "无法安全连接服务器，请检查地址、网络和证书"
     }
 }
 #[cfg(test)]
