@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { displayWorkspacePath } from '@/shared/lib/workspacePath';
 import { cloudSyncProgress } from '@/app/cloudSyncProgress';
 import { Progress } from '@/components/ui/progress';
-import { CloudRebaseline } from './CloudRebaseline';
+import { CloudRebaseline, type RebaselinePreview } from './CloudRebaseline';
 import { CloudStorageCleanup } from './CloudStorageCleanup';
 import { CloudSyncConflicts } from './CloudSyncConflicts';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,6 +14,7 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
   const [state, setState] = useState<CloudSyncState | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
+  const [recovery, setRecovery] = useState<RebaselinePreview | null>(null);
   const [selected, setSelected] = useState('');
   const [cloudPreview, setCloudPreview] = useState<CloudBindingPreview | null>(null);
   const [preview, setPreview] = useState<CloudSyncPreview | null>(null);
@@ -31,6 +32,7 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
       generation.current++;
       setConfirming(false);
       setMaintenance(false);
+      setRecovery(null);
       setPreview(null);
       setCloudPreview(null);
       setSelected('');
@@ -160,8 +162,27 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
         <div className="flex flex-wrap items-center gap-2">
           {!state.task.running && <Button size="sm" disabled={busy || controlBusy || !!readError || state.control?.paused} onClick={() => void run(async () => {
             try {
-              const task = await cloudAccount<CloudSyncState['task']>({ action: 'sync_run', root: state.root });
-              if (task.cancelled) throw new DOMException('已取消本次同步', 'AbortError');
+              const owner = generation.current;
+              const root = state.root;
+              const current = () => alive.current && owner === generation.current && currentRoot.current === root;
+              let task = await cloudAccount<CloudSyncState['task']>({ action: 'sync_run', root });
+              if (!current() || task.cancelled) return;
+              if (task.error === '设备离线较久，增量记录已过期，请重新核对云端内容') {
+                const baseline = await cloudAccount<RebaselinePreview>({ action: 'sync_rebaseline', root });
+                if (!current()) return;
+                if (!baseline.token) throw '核对结果缺失，请重新读取';
+                // A retry may advance an expired cursor only for identical snapshots.
+                if (baseline.epoch_changed !== false || baseline.conflicts !== 0 ||
+                    baseline.local_retained !== 0 || baseline.remote_applied !== 0 ||
+                    state.conflict_count !== 0 || state.conflict_error) {
+                  setRecovery(baseline);
+                  return;
+                }
+                await cloudAccount({ action: 'sync_rebaseline', root, token: baseline.token });
+                if (!current()) return;
+                task = await cloudAccount<CloudSyncState['task']>({ action: 'sync_run', root });
+                if (!current() || task.cancelled) return;
+              }
               // The status below owns persisted failures, conflicts and quota
               // messages. Copying them into action errors survives recovery.
               if (!task.error && !task.result) throw '同步结果缺失，请核对后重试';
@@ -180,6 +201,9 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
           }}>{cancelling ? '正在取消…' : '取消本次'}</Button>}
         </div>
       </>}
+      {recovery && <CloudRebaseline key={state.root} root={state.root} disabled={running || busy || !!readError}
+        recovery={{ preview: recovery, onClose: () => setRecovery(null) }}
+        onChanged={() => { void refresh().catch(() => setError('状态刷新失败，请重试')); }} />}
       <Dialog open={maintenance} onOpenChange={setMaintenance}>
         <DialogContent layout="bounded" className="h-auto max-h-[calc(100%-2rem)]">
           <DialogHeader><DialogTitle>同步维护</DialogTitle><DialogDescription>日常同步无需维护。以下操作会先预览，确认后才生效。</DialogDescription></DialogHeader>

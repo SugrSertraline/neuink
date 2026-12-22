@@ -1,7 +1,7 @@
 //! Account transport; long-lived credentials stay in the OS vault, never React.
 mod credentials;
 mod local_actions;
-use credentials::{authenticated, read, save, store, vault};
+use credentials::{read, save, store, vault};
 mod execution;
 mod scheduler;
 mod remote_watch;
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Runtime};
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct Account {
     endpoint: String,
     server_id: String,
@@ -164,8 +164,11 @@ pub async fn cloud_account<R: Runtime>(
         }
         let client = SyncClient::new(&endpoint)?;
         let info = client.discovery().await?;
-        a.endpoint = neuink_sync::normalize_endpoint(&endpoint)?.to_string();
-        a.server_id = info["server_id"].as_str().ok_or("服务器身份无效")?.into();
+        let endpoint = neuink_sync::normalize_endpoint(&endpoint)?.to_string();
+        let server_id = info["server_id"].as_str().ok_or("服务器身份无效")?;
+        if endpoint != a.endpoint || server_id != a.server_id { a.username = None; }
+        a.endpoint = endpoint;
+        a.server_id = server_id.into();
         save(&app, &a)?;
         return Ok(info);
     }
@@ -222,6 +225,7 @@ pub async fn cloud_account<R: Runtime>(
             )
             .await?;
         let session: Session = serde_json::from_value(v).map_err(|_| "服务器登录响应无效")?;
+        let _credentials = credentials::lock().await;
         a.account_id = Some(session.account_id.clone());
         a.username = Some(username);
         store(&a, session)?;
@@ -233,7 +237,7 @@ pub async fn cloud_account<R: Runtime>(
         tasks::cancel_all()?;
         // Offline logout must not trap the user behind a network timeout.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            if let Ok(session) = authenticated(&a, &c).await {
+            if let Ok(session) = credentials::session_for_logout(&app, &a, &c).await {
                 let _ = c
                     .request(
                         Method::POST,
@@ -245,6 +249,7 @@ pub async fn cloud_account<R: Runtime>(
             }
         })
         .await;
+        let _credentials = credentials::lock().await;
         match vault(&a)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(_) => return Err("无法清除本机登录态".into()),
@@ -267,7 +272,7 @@ pub async fn cloud_account<R: Runtime>(
         )
         .await;
     }
-    let session = authenticated(&a, &c).await?;
+    let (session, c) = credentials::session_client(&app, &a, &c).await?;
     if matches!(request, Request::ParseAvailability) {
         let info = c.discovery().await?;
         return Ok(json!({"available": info["capabilities"].as_array().is_some_and(|items| items.iter().any(|x| x.as_str() == Some("account_parse_v1")))}));

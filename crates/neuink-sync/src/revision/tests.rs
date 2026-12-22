@@ -6,11 +6,14 @@ fn binding() -> Binding {
     Binding { server_id: "1".repeat(64), account_id: "2".repeat(64), library_id: "3".repeat(64) }
 }
 fn serve(responses: Vec<(&'static str, u16, Value)>) -> (String, std::thread::JoinHandle<()>) {
+    serve_with_tokens(responses.into_iter().map(|(path, status, body)| (path, status, body, "test-token")).collect())
+}
+fn serve_with_tokens(responses: Vec<(&'static str, u16, Value, &'static str)>) -> (String, std::thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let thread = std::thread::spawn(move || {
-        for (path, status, body) in responses {
+        for (path, status, body, token) in responses {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             let mut stream = loop {
                 match listener.accept() {
@@ -29,13 +32,67 @@ fn serve(responses: Vec<(&'static str, u16, Value)>) -> (String, std::thread::Jo
             while !request.ends_with(b"\r\n\r\n") { stream.read_exact(&mut byte).unwrap(); request.push(byte[0]); }
             let request = String::from_utf8(request).unwrap();
             assert!(request.lines().next().unwrap().contains(path));
-            if path != "/.well-known/neuink-sync" { assert!(request.to_ascii_lowercase().contains("authorization: bearer test-token")); }
+            if path != "/.well-known/neuink-sync" {
+                assert!(request.lines().any(|line| line.eq_ignore_ascii_case(&format!("Authorization: Bearer {token}"))));
+            }
             assert!(!request.lines().next().unwrap().contains("test-token"));
             let body = body.to_string();
             write!(stream, "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
     (endpoint, thread)
+}
+
+#[tokio::test]
+async fn session_renewal_retries_only_a_confirmed_login_challenge_and_keeps_the_new_access() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let (endpoint, server) = serve_with_tokens(vec![
+        ("/v1/profile", 401, json!({"error":"login_required"}), "test-token"),
+        ("/v1/profile", 200, json!({"ok":true}), "new-access"),
+        ("/v1/profile", 200, json!({"ok":true}), "new-access"),
+        ("/v1/auth/password", 401, json!({"error":"invalid_credentials"}), "new-access"),
+        ("/v1/profile", 503, json!({}), "new-access"),
+    ]);
+    let rotations = Arc::new(AtomicUsize::new(0));
+    let count = rotations.clone();
+    let client = SyncClient::new(&endpoint).unwrap().with_access_renewal("test-token", move |old| {
+        count.fetch_add(1, Ordering::SeqCst);
+        async move { assert_eq!(old, "test-token"); Ok("new-access".into()) }
+    });
+    for _ in 0..2 {
+        assert_eq!(client.request(Method::GET, "/v1/profile", Some("test-token"), None).await.unwrap()["ok"], true);
+    }
+    let wrong_password = client.request_detailed(Method::POST, "/v1/auth/password", Some("test-token"), None).await.unwrap_err();
+    assert!(!wrong_password.login_required());
+    assert_eq!(wrong_password.message, "账号或密码不正确");
+    assert_eq!(client.request_detailed(Method::GET, "/v1/profile", Some("test-token"), None).await.unwrap_err().status, Some(503));
+    assert_eq!(rotations.load(Ordering::SeqCst), 1);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn parse_result_uses_the_session_renewed_by_a_previous_request() {
+    let (endpoint, server) = serve_with_tokens(vec![
+        ("/v1/profile", 401, json!({"error":"login_required"}), "test-token"),
+        ("/v1/profile", 200, json!({}), "new-access"),
+        ("/result", 200, json!({"ok":true}), "new-access"),
+    ]);
+    let client = SyncClient::new(&endpoint).unwrap().with_access_renewal("test-token", |_| async { Ok("new-access".into()) });
+    client.request(Method::GET, "/v1/profile", Some("test-token"), None).await.unwrap();
+    let bytes = client.parse_task_result("test-token", &"a".repeat(64)).await.unwrap();
+    assert_eq!(bytes, br#"{"ok":true}"#);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_second_rejected_access_is_reported_without_another_renewal() {
+    let (endpoint, server) = serve_with_tokens(vec![
+        ("/v1/profile", 401, json!({"error":"login_required"}), "test-token"),
+        ("/v1/profile", 401, json!({"error":"login_required"}), "new-access"),
+    ]);
+    let client = SyncClient::new(&endpoint).unwrap().with_access_renewal("test-token", |_| async { Ok("new-access".into()) });
+    assert!(client.request_detailed(Method::GET, "/v1/profile", Some("test-token"), None).await.unwrap_err().login_required());
+    server.join().unwrap();
 }
 
 #[tokio::test]

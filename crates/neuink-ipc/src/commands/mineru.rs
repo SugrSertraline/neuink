@@ -12,14 +12,15 @@ use std::{
 };
 
 use neuink_config::MineruSettings;
-use neuink_workspace::Workspace;
+use neuink_domain::EntryMeta;
+use neuink_workspace::{mineru_source::MineruSource, Workspace, WorkspaceError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use super::entry::{
     create_from_mineru_source_bytes,
-    mineru_source::{read_mineru_source, source_pdf, source_pdf_hash, validate_single_result},
+    mineru_source::read_mineru_source,
     CreateFromMineruClientResultRequest,
 };
 use crate::storage::{read_settings, write_settings};
@@ -263,45 +264,49 @@ fn execute<R: Runtime>(app: &AppHandle<R>, request: MineruRequest) -> Result<Val
             if !item.has_pdf {
                 return Err("此解析结果缺少原 PDF，不能新建条目；可导入到已有 PDF 条目。".into());
             }
-            let source = PathBuf::from(&item.path);
-            let zip_bytes = read_mineru_source(&source)?;
-            validate_single_result(&zip_bytes)?;
-            let pdf_name = source_pdf(&zip_bytes)?.ok_or("结果中的原 PDF 已丢失，请刷新列表。")?;
-            let pdf_hash = source_pdf_hash(&zip_bytes, &pdf_name)?;
-            let workspace = Workspace::open_existing(&root).map_err(|_| "NeuInk 资料库不可用。")?;
-            if let Some(duplicate) = workspace.find_pdf_duplicate(&pdf_hash)
-                .map_err(|error| error.to_string())? {
-                if confirmed_duplicate_hash.as_deref() != Some(pdf_hash.as_str()) {
-                    if duplicate.in_trash {
-                        return Err(format!("相同内容的 PDF 已在回收站：“{}”。请先恢复已有条目。", duplicate.title));
-                    }
-                    workspace.record_mineru_source(
-                        &neuink_domain::EntryId::from_string(&duplicate.entry_id),
-                        item.id.clone(),
-                        blake3::hash(&zip_bytes).to_hex().to_string(),
-                    ).map_err(|error| error.to_string())?;
-                    return Ok(json!({"status": "skipped", "entry_id": duplicate.entry_id, "title": duplicate.title}));
-                }
-            }
-            let imported = create_from_mineru_source_bytes(
-                CreateFromMineruClientResultRequest {
-                    root: root.clone(),
-                    title: item.title.clone(),
-                    fields: Default::default(),
-                    tags: Vec::new(),
-                    zip_path: source,
-                    confirmed_duplicate_hash,
-                    pdf_path: None,
-                    pdf_verification: None,
-                },
-                zip_bytes,
+            let (entry, created) = index_mineru_item(
+                &root, &item.id, &item.title, Path::new(&item.path), confirmed_duplicate_hash.as_deref(),
             )?;
-            let _ = app.emit("mineru-library-changed", json!({"root": root}));
-            Ok(
-                json!({"status": "imported", "entry_id": imported.entry.id, "title": imported.entry.title}),
-            )
+            if created {
+                let _ = app.emit("mineru-library-changed", json!({"root": root}));
+            }
+            Ok(json!({"status": if created { "imported" } else { "skipped" }, "entry_id": entry.id, "title": entry.title}))
         }
     }
+}
+
+pub(super) fn index_mineru_item(
+    root: &Path,
+    item_id: &str,
+    title: &str,
+    path: &Path,
+    confirmed_duplicate_hash: Option<&str>,
+) -> Result<(EntryMeta, bool), String> {
+    let workspace = Workspace::open_existing(root).map_err(|_| "NeuInk 资料库不可用。")?;
+    let zip_bytes = read_mineru_source(path)?;
+    let source = MineruSource {
+        item_id: item_id.to_owned(),
+        content_hash: blake3::hash(&zip_bytes).to_hex().to_string(),
+    };
+    let (entry, created) = workspace.index_mineru_source(source, confirmed_duplicate_hash, |staged| {
+        let request = CreateFromMineruClientResultRequest {
+            root: staged.layout().root().to_path_buf(),
+            title: title.to_owned(),
+            fields: Default::default(),
+            tags: Vec::new(),
+            zip_path: path.to_path_buf(),
+            confirmed_duplicate_hash: None,
+            pdf_path: None,
+            pdf_verification: None,
+        };
+        create_from_mineru_source_bytes(request, zip_bytes)
+            .map(|imported| imported.entry)
+            .map_err(WorkspaceError::MineruImport)
+    }).map_err(|error| error.to_string())?;
+    if confirmed_duplicate_hash.is_some_and(|hash| entry.pdf.as_ref().map(|pdf| pdf.content_hash.as_str()) != Some(hash)) {
+        return Err("所选 PDF 在确认后发生变化，请刷新后重新导入。".into());
+    }
+    Ok((entry, created))
 }
 
 fn default_roots<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {

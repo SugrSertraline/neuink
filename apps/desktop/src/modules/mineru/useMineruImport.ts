@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { cancelMineruSearch, importMineruItem, scanMineru, type MineruImportResult, type MineruSnapshot } from '@/shared/ipc/mineruApi';
-import { checkPdfDuplicate } from '@/shared/ipc/workspaceApi';
+import { checkPdfDuplicate, copySourceToLocal } from '@/shared/ipc/workspaceApi';
 import { useConfirmPdfDuplicate } from '@/shared/lib/pdfDuplicate';
 import { runLocalBackgroundJob } from '@/shared/lib/localBackgroundJobs';
 
@@ -61,7 +61,7 @@ export function useMineruImport(root: string, onImported?: () => Promise<void> |
       if (mounted.current && generation.current === id) {
         setSnapshot(next);
         const ids = new Set(next.items.map(item => item.id));
-        setSelected(previous => new Set([...previous].filter(itemId => ids.has(itemId) && !next.existing?.[itemId])));
+        setSelected(previous => new Set([...previous].filter(itemId => ids.has(itemId))));
       }
     } catch (caught) {
       if (mounted.current && generation.current === id) setError(typeof caught === 'string' ? caught : '读取 MinerU 结果失败，请重试。');
@@ -72,7 +72,7 @@ export function useMineruImport(root: string, onImported?: () => Promise<void> |
   }, [root, cancelScan]);
   const start = async () => {
     if (pending.current || !snapshot || !selected.size) return;
-    const items = snapshot.items.filter(item => selected.has(item.id) && item.has_pdf && !snapshot.existing?.[item.id] && !outcomes[item.id]?.result);
+    const items = snapshot.items.filter(item => selected.has(item.id) && item.has_pdf && !outcomes[item.id]?.result);
     if (!items.length) return;
     pending.current = true; canceled.current = false; setBusy(true); setError('');
     setProgress({ completed: 0, total: items.length, current: '', stopped: false });
@@ -85,8 +85,9 @@ export function useMineruImport(root: string, onImported?: () => Promise<void> |
           setProgress(previous => ({ ...previous, current: item.title }));
           let outcome: ImportOutcome;
           try {
+            let sourceId = snapshot.existing?.[item.id];
             let confirmedHash: string | undefined;
-            const duplicate = confirmPdfDuplicate ? await checkPdfDuplicate(root, item.path, 'mineru') : null;
+            const duplicate = !sourceId && confirmPdfDuplicate ? await checkPdfDuplicate(root, item.path, 'mineru') : null;
             if (duplicate && confirmPdfDuplicate) {
               const confirmed = await confirmPdfDuplicate({ candidateTitle: item.title, sourcePath: item.path, duplicate });
               if (!confirmed || canceled.current || !mounted.current) {
@@ -100,11 +101,15 @@ export function useMineruImport(root: string, onImported?: () => Promise<void> |
               }
               confirmedHash = duplicate.contentHash;
             }
-            const result = confirmedHash
-              ? await importMineruItem(root, snapshot.snapshot_id, item.id, confirmedHash)
-              : await importMineruItem(root, snapshot.snapshot_id, item.id);
-            outcome = { result };
-            if (result.status === 'imported') {
+            if (!sourceId) {
+              const indexed = confirmedHash
+                ? await importMineruItem(root, snapshot.snapshot_id, item.id, confirmedHash)
+                : await importMineruItem(root, snapshot.snapshot_id, item.id);
+              sourceId = indexed.entry_id;
+            }
+            const local = await copySourceToLocal(root, sourceId, Boolean(confirmedHash));
+            outcome = { result: { entry_id: local.entry_id, title: item.title, status: local.created ? 'imported' : 'skipped' } };
+            if (local.created) {
               try { await imported.current?.(); }
               catch { setError('已导入论文，但列表刷新失败；关闭并重新打开条目库即可查看。'); }
             }

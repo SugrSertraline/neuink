@@ -18,6 +18,55 @@ it('routes a missing old snapshot to reviewed recovery without automatically rep
 });
 beforeEach(() => { call.mockReset(); call.mockResolvedValue(empty()); });
 
+const identical = { token: 'verified', remote_objects: 1, epoch_changed: false, conflicts: 0, remote_applied: 0, local_retained: 0 };
+const expired = { ...empty().task, error: '设备离线较久，增量记录已过期，请重新核对云端内容' };
+function simulateExpiredCursor(preview: unknown, conflictCount = 0) {
+  call.mockImplementation(async ({ action, token }) => {
+    if (action === 'sync_status') return { ...empty(), conflict_count: conflictCount, binding: { library_id: 'library' }, task: expired };
+    if (action === 'sync_rebaseline') return token ? {} : preview;
+    if (action === 'sync_run') return expired;
+  });
+}
+
+it('reconciles identical snapshots once on manual retry, even if the cursor expires again', async () => {
+  simulateExpiredCursor(identical);
+  render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '重试同步' }));
+  await screen.findByRole('button', { name: '重试同步' });
+  expect(call.mock.calls.filter(([r]) => r.action !== 'sync_status').map(([r]) => r)).toEqual([
+    { action: 'sync_run', root: 'test-root' },
+    { action: 'sync_rebaseline', root: 'test-root' },
+    { action: 'sync_rebaseline', root: 'test-root', token: 'verified' },
+    { action: 'sync_run', root: 'test-root' },
+  ]);
+});
+
+it.each([
+  [{ epoch_changed: true }, 0], [{ remote_applied: 1 }, 0], [{ local_retained: 1 }, 0],
+  [{ conflicts: 1 }, 0], [{}, 1],
+] as const)('requires review for snapshot changes %j or existing conflicts %i', async (diff, conflicts) => {
+  simulateExpiredCursor({ ...identical, ...diff }, conflicts);
+  render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '重试同步' }));
+  await screen.findByRole('button', { name: '确认这次核对' });
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(call.mock.calls.filter(([r]) => r.action === 'sync_rebaseline').map(([r]) => r)).toEqual([
+    { action: 'sync_rebaseline', root: 'test-root' },
+  ]);
+});
+
+it('drops a late identical preview after leaving the workspace', async () => {
+  let finish!: (value: typeof identical) => void;
+  simulateExpiredCursor(new Promise(resolve => { finish = resolve; }));
+  const view = render(<CloudSyncControls active />);
+  fireEvent.click(await screen.findByRole('button', { name: '重试同步' }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith({ action: 'sync_rebaseline', root: 'test-root' }));
+  view.unmount();
+  finish(identical);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(call.mock.calls.some(([r]) => r.token)).toBe(false);
+});
+
 it('groups cleanup with sync recovery without loading the inventory or starting cleanup', async () => {
   call.mockResolvedValue({ ...empty(), binding: { library_id: 'library' } });
   render(<CloudSyncControls active />);

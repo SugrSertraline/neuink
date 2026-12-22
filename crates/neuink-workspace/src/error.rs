@@ -17,6 +17,8 @@ pub enum WorkspaceError {
     #[error("{0}")]
     Zotero(String),
     #[error("{0}")]
+    MineruImport(String),
+    #[error("{0}")]
     Daily(String),
     #[error("invalid reading session: {0}")]
     InvalidReadingSession(String),

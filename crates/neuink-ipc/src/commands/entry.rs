@@ -1238,9 +1238,6 @@ fn create_from_mineru_source_bytes_with(
     zip_bytes: Vec<u8>,
     verifier: Option<&dyn ReadingPdfVerifier>,
 ) -> Result<ImportAndParsePdfResponse, String> {
-    let source_id = request.zip_path.canonicalize().ok()
-        .map(|path| blake3::hash(path.to_string_lossy().as_bytes()).to_hex().to_string());
-    let source_hash = blake3::hash(&zip_bytes).to_hex().to_string();
     let workspace =
         neuink_workspace::Workspace::open_existing(&request.root).map_err(|error| error.to_string())?;
     validate_single_result(&zip_bytes)?;
@@ -1286,11 +1283,7 @@ fn create_from_mineru_source_bytes_with(
         workspace
             .write_segments(&entry.id, &document.segments)
             .map_err(|error| error.to_string())?;
-        let complete = mark_mineru_client_import_succeeded(&workspace, &entry.id, document.segments.len())?;
-        if let Some(item_id) = source_id.clone() {
-            workspace.record_mineru_source(&entry.id, item_id, source_hash.clone()).map_err(|error| error.to_string())?;
-        }
-        Ok(complete)
+        mark_mineru_client_import_succeeded(&workspace, &entry.id, document.segments.len())
     })();
     let entry = match imported {
         Ok(entry) => entry,

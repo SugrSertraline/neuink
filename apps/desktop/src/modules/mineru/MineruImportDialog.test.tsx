@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MineruSnapshot } from '@/shared/ipc/mineruApi';
 import { PdfDuplicateReviewContext } from '@/shared/lib/pdfDuplicate';
-import { checkPdfDuplicate } from '@/shared/ipc/workspaceApi';
+import { checkPdfDuplicate, copySourceToLocal } from '@/shared/ipc/workspaceApi';
 import { MineruImportDialog } from './MineruImportDialog';
 
 const api = vi.hoisted(() => ({
@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
 const pick = vi.hoisted(() => vi.fn());
 const fileManager = vi.hoisted(() => ({ openPathInFileManager: vi.fn() }));
 vi.mock('@/shared/ipc/mineruApi', () => api);
-vi.mock('@/shared/ipc/workspaceApi', async importOriginal => ({ ...(await importOriginal<typeof import('@/shared/ipc/workspaceApi')>()), checkPdfDuplicate: vi.fn() }));
+vi.mock('@/shared/ipc/workspaceApi', async importOriginal => ({ ...(await importOriginal<typeof import('@/shared/ipc/workspaceApi')>()), checkPdfDuplicate: vi.fn(), copySourceToLocal: vi.fn() }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: pick }));
 vi.mock('@/shared/ipc/assistantApi', () => fileManager);
 
@@ -34,10 +34,26 @@ beforeEach(() => {
   api.cancelMineruSearch.mockResolvedValue(undefined);
   fileManager.openPathInFileManager.mockResolvedValue(undefined);
   vi.mocked(checkPdfDuplicate).mockResolvedValue(null);
+  vi.mocked(copySourceToLocal).mockImplementation(async (_root, source) => ({ created: true, entry_id: `local-${source}` }));
 });
 afterEach(cleanup);
 
 describe('MinerU local import', () => {
+  it('makes a cached source selectable and opens the independent paper after explicit import', async () => {
+    api.scanMineru.mockResolvedValue({ ...snapshot, existing: { first: 'cached-first' } });
+    const open = vi.fn();
+    render(<MineruImportDialog root="workspace" onClose={vi.fn()} onOpenEntry={open} />);
+    const select = await screen.findByRole('checkbox', { name: '选择 First paper' });
+    expect((select as HTMLButtonElement).disabled).toBe(false);
+    expect(copySourceToLocal).not.toHaveBeenCalled();
+    fireEvent.click(select);
+    fireEvent.click(screen.getByRole('button', { name: '导入所选' }));
+    await waitFor(() => expect(copySourceToLocal).toHaveBeenCalledWith('workspace', 'cached-first', false));
+    expect(api.importMineruItem).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '打开' }));
+    expect(open).toHaveBeenCalledWith('local-cached-first');
+  });
+
   it('keeps a cancelled duplicate selectable and accepts the confirmed hash on retry', async () => {
     const duplicate = { entryId: 'existing', title: 'Original paper', fileName: 'original.pdf', contentHash: 'same-hash', inTrash: false };
     vi.mocked(checkPdfDuplicate).mockResolvedValue(duplicate);
@@ -50,6 +66,7 @@ describe('MinerU local import', () => {
     expect(api.importMineruItem).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '导入所选' }));
     await waitFor(() => expect(api.importMineruItem).toHaveBeenCalledWith('workspace', 'snapshot', 'first', 'same-hash'));
+    await waitFor(() => expect(copySourceToLocal).toHaveBeenCalledWith('workspace', 'entry-first', true));
   });
   it('reads the configured directory automatically and imports only selected results with PDFs', async () => {
     const refreshed = vi.fn();
@@ -62,6 +79,7 @@ describe('MinerU local import', () => {
     fireEvent.click(screen.getByRole('button', { name: '导入所选' }));
     await screen.findByText('本批导入已结束。');
     expect(api.importMineruItem.mock.calls).toEqual([['workspace', 'snapshot', 'first']]);
+    expect(copySourceToLocal).toHaveBeenCalledWith('workspace', 'entry-first', false);
     expect(refreshed).toHaveBeenCalledTimes(1);
   });
 

@@ -167,17 +167,9 @@ impl SyncClient {
             .base
             .join(&format!("/v1/uploads/{id}?offset={offset}"))
             .map_err(|_| "上传地址无效")?;
-        let mut response = self
-            .client
-            .put(url)
-            .bearer_auth(token)
-            .body(bytes)
-            .send()
-            .await
-            .map_err(|_| {
-                self.network_failure();
-                "附件上传中断，可重试继续"
-            })?;
+        let request = self.client.put(url).body(bytes);
+        let mut response = self.send_with_access(request, Some(token), |_| "附件上传中断，可重试继续")
+            .await.map_err(|e| e.message)?;
         let status = response.status();
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| {
@@ -308,17 +300,9 @@ impl SyncClient {
                 .base
                 .join(&format!("/v1/blobs/{hash}"))
                 .map_err(|_| "下载地址无效")?;
-            let mut response = self
-                .client
-                .get(url)
-                .bearer_auth(token)
-                .header("x-neuink-offset", offset)
-                .send()
-                .await
-                .map_err(|_| {
-                    self.network_failure();
-                    "附件下载中断，可重试继续"
-                })?;
+            let request = self.client.get(url).header("x-neuink-offset", offset);
+            let mut response = self.send_with_access(request, Some(token), |_| "附件下载中断，可重试继续")
+                .await.map_err(|e| e.message)?;
             if !response.status().is_success() {
                 self.http_failure(response.status().as_u16());
                 return Err("附件下载失败，本地资料未修改".into());

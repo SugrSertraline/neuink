@@ -1,6 +1,7 @@
 //! HTTP transport for the private synchronization API. Credentials never enter URLs.
 pub mod attachments;
 pub mod failure;
+mod session;
 pub mod progress;
 pub mod revision;
 pub mod parse_tasks;
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct SyncClient {
+    renewal: Option<std::sync::Arc<session::AccessRenewal>>,
     client: Client,
     base: Url,
     progress: Option<progress::Reporter>,
@@ -92,6 +94,7 @@ impl SyncClient {
             builder = builder.add_root_certificate(certificate);
         }
         Ok(Self {
+            renewal: None,
             base: normalize_endpoint(endpoint)?,
             retryable: Default::default(),
             quota_exceeded: Default::default(),
@@ -128,31 +131,19 @@ impl SyncClient {
             return Err("拒绝向其他服务器发送凭据".into());
         }
         let mut request = self.client.request(method, url);
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
         if let Some(body) = body {
             request = request.json(body);
         }
-        let mut response = request.send().await.map_err(|e| {
-            self.network_failure();
+        let mut response = self.send_with_access(request, token, |e| {
             if e.is_timeout() {
-                "连接超时，本地资料已保留".to_string()
+                "连接超时，本地资料已保留"
             } else {
-                "无法安全连接服务器，请检查地址、网络和证书".to_string()
+                "无法安全连接服务器，请检查地址、网络和证书"
             }
-        })?;
+        }).await?;
         let status = response.status();
         if !status.is_success() {
-            let mut error_body = Vec::new();
-            while let Ok(Some(chunk)) = response.chunk().await {
-                if chunk.len() > 8192usize.saturating_sub(error_body.len()) {
-                    error_body.clear();
-                    break;
-                }
-                error_body.extend_from_slice(&chunk);
-            }
-            let failure = SyncFailure::http(status.as_u16(), &error_body);
+            let failure = SyncFailure::from_response(response).await;
             if !failure.is_revision_conflict() {
                 self.http_failure(status.as_u16());
             }

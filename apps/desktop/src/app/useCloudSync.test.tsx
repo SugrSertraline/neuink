@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useCloudSync } from './useCloudSync';
-import type { ReactNode } from 'react';
+import { createElement, type PropsWithChildren, type ReactNode } from 'react';
 import { ToastContext } from '@/shared/hooks/useToast';
 import { getLocalBackgroundJobs } from '@/shared/lib/localBackgroundJobs';
 const mocks = vi.hoisted(() => ({ call: vi.fn(), listener: vi.fn(), stop: vi.fn() }));
@@ -28,7 +28,11 @@ it('keeps local checks running while waiting for a remote change and stops both 
 it('keeps task progress independent of the settings window and publishes confirmed completion', async () => {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
   let notify!: (event: unknown) => void;
-  mocks.listener.mockImplementation(async (_name, listener) => { notify = listener; return mocks.stop; });
+  const stopExpiry = vi.fn();
+  mocks.listener.mockImplementation(async (name, listener) => {
+    if (name === 'cloud-account-session-expired') return stopExpiry;
+    notify = listener; return mocks.stop;
+  });
   const view = renderHook(() => useCloudSync(null, false));
   await waitFor(() => expect(mocks.listener).toHaveBeenCalled());
   const task = { id: 7812, running: true, cancelled: false, result: null, error: null,
@@ -61,6 +65,28 @@ it('keeps task progress independent of the settings window and publishes confirm
   act(() => notify({ payload: { root: 'test-library', automatic: true, task: { ...task, id: 7815, running: false } } }));
   expect(getLocalBackgroundJobs().find(j => j.id === 'cloud-task:7815')?.status).toBe('failed');
   view.unmount(); expect(mocks.stop).toHaveBeenCalledOnce();
+  await waitFor(() => expect(stopExpiry).toHaveBeenCalledOnce());
+});
+
+it('shows one actionable sign-in notice when the failed sync reports the same expiry', async () => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  const notify = vi.fn().mockReturnValue('notice');
+  const handlers = new Map<string, (event: {payload: unknown}) => void>();
+  mocks.listener.mockImplementation(async (name, handler) => { handlers.set(name, handler); return mocks.stop; });
+  const value = { notify, dismiss: vi.fn() };
+  const wrapper = ({ children }: PropsWithChildren) => createElement(ToastContext.Provider, { value }, children);
+  renderHook(() => useCloudSync('current-library', false, vi.fn()), { wrapper });
+  await waitFor(() => expect(handlers.size).toBe(2));
+  const message = '登录已失效，请重新登录以继续云同步。';
+  act(() => {
+    handlers.get('cloud-account-session-expired')!({ payload: message });
+    handlers.get('cloud-sync-task')!({ payload: { root:'current-library', automatic:true, task:{
+      id:7815, running:false, cancelled:false, result:null, error:message,
+      progress:{phase:'idle',confirmed_bytes:0,total_bytes:0,published:0,received:0,applied:0},
+    } } });
+  });
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ navigation:{kind:'cloud-sync',root:'current-library'}, description:message }));
 });
 
 it('dismisses an outstanding sync error only when the same library recovers', () => {

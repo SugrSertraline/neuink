@@ -1,4 +1,4 @@
-use super::{authenticated, scheduler, tasks, Account};
+use super::{credentials, scheduler, tasks, Account};
 use neuink_sync::SyncClient;
 use neuink_workspace::Workspace;
 use serde_json::{json, Value};
@@ -55,7 +55,7 @@ pub(super) async fn run<R: Runtime>(
         biased;
         _ = running.cancellation.changed() => (Err("已取消本次同步".into()), true),
         result = async {
-            let session = authenticated(account, &client).await?;
+            let (session, client) = credentials::session_client(app, account, &client).await?;
             drop(guard);
             if !automatic || neuink_sync::workspace_sync::local_audit_due(&workspace) {
                 neuink_sync::workspace_sync::invalidate_local_observation(&workspace)?;
