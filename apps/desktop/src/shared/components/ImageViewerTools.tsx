@@ -1,16 +1,17 @@
-import { createContext, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { createContext, useState, type PointerEvent, type ReactNode } from 'react';
 import { ChevronUp, Columns2, GalleryHorizontalEnd, GripVertical, Image, Layers, LocateFixed, Maximize, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { useImageViewport } from './useImageViewport';
 import type { useImageGuides } from './useImageGuides';
 
+export type ComparisonFrame = { width: number; height: number; transform: string };
 export type GalleryItem = {
   id: string;
   label: string;
   caption: string;
   preview: () => ReactNode;
-  detail: (style: CSSProperties) => ReactNode;
+  detail: (style: ComparisonFrame) => ReactNode;
   locate: () => boolean;
 };
 export const ImageGalleryContext = createContext<GalleryItem[]>([]);

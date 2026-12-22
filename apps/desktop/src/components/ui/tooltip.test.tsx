@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooltipIconButton } from '@/shared/components/TooltipIconButton';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip';
 
 class TestPointerEvent extends MouseEvent {
@@ -18,6 +19,23 @@ function Demo() {
     <TooltipContent>调整阅读显示</TooltipContent></Tooltip></TooltipProvider>;
 }
 describe('Tooltip', () => {
+  it('replaces the previous icon hint immediately, even if there was no pointerleave', () => {
+    render(<TooltipProvider>
+      {['打开片段卡片', '翻译此句', '选中此句'].map(label =>
+        <TooltipIconButton key={label} label={label} tooltipSide="right" />)}
+    </TooltipProvider>);
+    const [card, translate, select] = screen.getAllByRole('button');
+    act(() => select.focus());
+    for (const target of [translate, card, select, translate]) {
+      fireEvent.pointerMove(target);
+      expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(target.getAttribute('aria-label'));
+      const bubble = document.querySelector('[data-slot="tooltip-content"]')!;
+      expect(bubble.classList.contains('pointer-events-none')).toBe(true);
+    }
+    fireEvent.pointerLeave(translate);
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull();
+  });
+
   it('recovers on movement after a click without requiring the pointer to leave', async () => {
     render(<Demo />);
     const trigger = screen.getByRole('button');
@@ -37,6 +55,7 @@ describe('Tooltip', () => {
     fireEvent.pointerMove(trigger);
     expect(screen.getByRole('tooltip', { hidden: true })).toBeTruthy();
     const bubble = document.querySelector('[data-slot="tooltip-content"]')!;
+    expect(bubble.classList.contains('pointer-events-auto')).toBe(true);
     expect(bubble.classList.contains('bg-popover')).toBe(true);
     expect(bubble.classList.contains('text-popover-foreground')).toBe(true);
     expect(bubble.querySelector('svg')?.classList.contains('fill-popover')).toBe(true);

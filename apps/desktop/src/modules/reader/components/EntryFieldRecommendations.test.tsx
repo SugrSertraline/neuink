@@ -57,6 +57,7 @@ it('allows manual ratings without a model and protects existing, hidden and inva
   await waitFor(() => expect(api.refresh).toHaveBeenCalledOnce());
   expect(api.save.mock.calls.map(args => args[4])).toEqual(['["SCI"]', '2025']);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByRole('button', { name: '推荐属性' })).toBeNull();
   expect(api.research).not.toHaveBeenCalled();
 });
 
@@ -204,25 +205,33 @@ it('shares the review, applies both selections and skips confirmed papers after 
   await waitFor(() => expect(api.refresh).toHaveBeenCalledOnce());
   expect(onApply).toHaveBeenCalledOnce();
   ui.unmount();
+  // A different reader can still have unprocessed tags even when the fields are confirmed.
   const again = render(paper('first'));
+  expect(screen.getByRole('button', { name: '标签与属性' })).toBeTruthy();
+  again.rerender(<EntryFieldRecommendations root="merged" entry={{ ...entry, pdfContentHash: 'first' }} refresh={api.refresh} />);
+  expect(screen.queryByRole('button')).toBeNull();
   await new Promise(resolve => setTimeout(resolve, 460));
   expect(api.settings).toHaveBeenCalledOnce();
   again.rerender(paper('replacement'));
+  expect(screen.getByRole('button', { name: '标签与属性' })).toBeTruthy();
   await waitFor(() => expect(api.run).toHaveBeenCalledTimes(2));
 });
 
-it('only surfaces pending suggestions in the overview, then hides them after review', async () => {
+it('keeps the overview entry available for manual regeneration after review', async () => {
   api.settings.mockResolvedValue({ profiles: [local], assistant_profile_id: local.id });
   api.run.mockResolvedValue({ suggestions: [{ name: '发表年份', value: '2025', quote: 'Published in 2025', source_id: 'paper' }] });
   const paper = <EntryFieldRecommendations overview root="overview" entry={entry} refresh={api.refresh} />;
   const first = render(paper);
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('button', { name: '查看推荐' })).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: '核对 1 项建议' }, { timeout: 3000 }));
   fireEvent.click(await screen.findByRole('button', { name: '保留现状，不再推荐' }));
-  await waitFor(() => expect(screen.queryByRole('button')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   first.unmount();
   render(paper);
-  expect(screen.queryByRole('button')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '查看推荐' }));
+  await screen.findByText(/已确认/);
+  fireEvent.click(await screen.findByRole('button', { name: '重新生成属性' }));
+  await waitFor(() => expect(api.run).toHaveBeenCalledTimes(2));
   expect(api.save).not.toHaveBeenCalled();
 });
 
@@ -237,12 +246,41 @@ it('restores pending fields and records a decision without writing to the paper'
   fireEvent.click(screen.getByRole('button', { name: '推荐属性' }));
   await screen.findByText('Published in 2025');
   fireEvent.click(screen.getByRole('button', { name: '保留现状，不再推荐' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '推荐属性' })).toBeNull());
   second.unmount();
   render(paper);
-  fireEvent.click(screen.getByRole('button', { name: '推荐属性' }));
-  await screen.findByText(/已确认/);
+  expect(screen.queryByRole('button', { name: '推荐属性' })).toBeNull();
   expect(api.run).toHaveBeenCalledOnce();
   expect(api.save).not.toHaveBeenCalled();
+});
+
+it('keeps the reader entry on cancel and retires it after a tag-only review', async () => {
+  api.settings.mockResolvedValue({ profiles: [local], assistant_profile_id: local.id });
+  api.run.mockResolvedValue({ suggestions: [] });
+  const onApply = vi.fn().mockResolvedValue(true);
+  const tags = { busy: false, open: false, appliedPaths: [], selectedRecommendedTagPaths: ['topic'],
+    recommendedTags: [{ path: 'topic', source: 'new' as const, reason: 'paper', dimension: 'subject', confidence: 1 }],
+    onApply, onDismiss: vi.fn(), onToggleTag: vi.fn(), onOpenChange: vi.fn(), onGenerate: vi.fn() };
+  const props = { root: 'tags-only', entry, refresh: api.refresh };
+  const view = render(<EntryFieldRecommendations {...props} tags={tags} />);
+  fireEvent.click(screen.getByRole('button', { name: '标签与属性' }));
+  await screen.findByText(/暂未找到有原文依据的属性/);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(tags.onDismiss).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '标签与属性' }));
+  fireEvent.click(screen.getByRole('button', { name: '一键填写（1）' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(onApply).toHaveBeenCalledOnce();
+  view.rerender(<EntryFieldRecommendations {...props} />);
+  expect(screen.queryByRole('button')).toBeNull();
+  view.unmount();
+  render(<EntryFieldRecommendations {...props} overview tags={{ ...tags, recommendedTags: [], generatedAt: 'saved' }} />);
+  fireEvent.click(screen.getByRole('button', { name: '查看推荐' }));
+  await screen.findByRole('button', { name: '重新生成属性' });
+  fireEvent.click(screen.getByRole('button', { name: '重新生成标签' }));
+  expect(tags.onGenerate).toHaveBeenCalledOnce();
+  expect(api.run).toHaveBeenCalledOnce();
 });
 
 it('keeps fields untouched on tag save failure and retries the same selection', async () => {

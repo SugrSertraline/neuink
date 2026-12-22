@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export const HOVER_TIMING = { open: 0, close: 150, reader: 0, tooltip: 0, skip: 0 } as const;
-export const READER_BLOCK_PREVIEW_DELAY_MS = 220;
+export const READER_BLOCK_PREVIEW_DELAY_MS = 180;
 export const HOVER_SURFACE_CLASS = 'rounded-lg border border-border bg-popover text-popover-foreground shadow-md';
 
 type DismissEvent = { type: string; target?: EventTarget | null };

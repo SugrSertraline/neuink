@@ -1,4 +1,5 @@
 import { useActionNotice } from '@/shared/hooks/useActionNotice';
+import { pendingTagRecommendations } from './pdf-reader/entryTagSuggestionStore';
 import { RecommendedTagControls } from './pdf-reader/RecommendedTagControls';
 import { useTabVisible } from './RetainedReaderTab';
 import { fieldReviewKey, readFieldReview, saveFieldReview, subscribeFieldReview, type FieldReview } from './fieldReviewStore';
@@ -25,6 +26,9 @@ import type { FieldSuggestion } from '@/modules/library/components/aiFieldComple
 
 type Props = {
   overview?: boolean;
+  enabled?: boolean;
+  menuTrigger?: React.RefObject<HTMLButtonElement>;
+  renderMenu?: (label?: string, open?: () => void) => React.ReactNode;
   tags?: React.ComponentProps<typeof RecommendedTagControls>;
   root: string;
   entry: Pick<LibraryEntry, 'id' | 'title' | 'fields' | 'sourceInfo' | 'pdfContentHash'>;
@@ -49,12 +53,12 @@ export function EntryFieldRecommendations(props: Props) {
 // Share in-flight work across split readers.
 const automatic = new Map<string, { promise: Promise<FieldSuggestion[]>; request: AbortController }>();
 
-function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) {
+function FieldDialog({ root, entry, refresh, segments, tags, overview, renderMenu, menuTrigger, enabled = true }: Props) {
   const reviewKey = fieldReviewKey(root, entry.id, entry.pdfContentHash);
   const [review, setReview] = useState(() => readFieldReview(reviewKey));
   const view = useReadingViewSession();
   const session = useReadingSession();
-  const active = useTabVisible() && (view?.active ?? session?.active ?? true);
+  const active = useTabVisible() && enabled && (view?.active ?? session?.active ?? true);
   const [started, setStarted] = useState(false);
   const cancelled = useRef(false);
   const [auto, setAuto] = useState(false);
@@ -82,12 +86,14 @@ function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) 
   const generating = phase === 'generating';
   const available = definitions.filter(d => !entry.fields[d.name]?.trim() && !written[d.name]);
   const pending = rows.filter(row => available.some(d => d.name === row.name));
-  const tagCount = tags?.recommendedTags.filter(tag =>
-    !tags.appliedPaths.includes(tag.path) && tags.selectedRecommendedTagPaths.includes(tag.path)).length ?? 0;
+  const pendingTags = tags ? pendingTagRecommendations(tags.recommendedTags, tags.appliedPaths) : [];
+  const tagCount = pendingTags.filter(tag => tags?.selectedRecommendedTagPaths.includes(tag.path)).length;
+  const reviewed = review?.state === 'confirmed' && (review.dismissed || (!pendingTags.length && !tags?.busy && !tags?.error));
+  const hideInReader = !overview && !open && reviewed;
   const ratingValues = { ...written, ...entry.fields };
   const option = (name: string) => pending.find(row => row.name === name && selected.has(name));
   const field = (name: string) => (ratingValues[name] || option(name)?.value || '').trim();
-  const venue = (review?.dismissed && !open) || !definitions.some(d => d.name === venueField) ? '' : field(venueField);
+  const venue = hideInReader || (review?.dismissed && !open) || !definitions.some(d => d.name === venueField) ? '' : field(venueField);
   const requested = useMemo(() => ratingDefs.filter(d => !entry.fields[d.name]?.trim() && !written[d.name]),
     [ratingDefs, entry.fields, written]);
   const targets = useMemo(() => ratingDefs.filter(d => d.name === 'CCF 等级' || d.name === 'JCR 分区' ||
@@ -121,7 +127,7 @@ function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) 
   const busy = saving || generating || tags?.busy;
   const badge = (review?.rows.filter(row => !entry.fields[row.name]?.trim()).length ?? 0)
     + (verified?.rows.filter(row => ratings[row.name]?.value).length ?? 0) + changes.length
-    + (tags?.recommendedTags.filter(tag => !tags.appliedPaths.includes(tag.path)).length ?? 0);
+    + pendingTags.length;
   const label = overview ? (badge ? `核对 ${badge} 项建议` : '查看推荐') : tags ? '标签与属性' : '推荐属性';
   const cache = (next: FieldReview) => {
     if (!saveFieldReview(reviewKey, next)) setError('本机存储不可用，本次确认仅在当前会话有效。');
@@ -135,11 +141,11 @@ function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) 
 
   useEffect(() => {
     if (open) { setStarted(true); return; }
-    if (!active || started || cancelled.current || review?.dismissed) return;
+    if (!active || started || cancelled.current || hideInReader || review?.dismissed) return;
     if (review && !entry.fields[venueField] && !review.rows.some(row => row.name === venueField)) return;
     const timer = setTimeout(() => setStarted(true), 400);
     return () => clearTimeout(timer);
-  }, [active, open, started, review, entry.fields[venueField]]);
+  }, [active, open, started, review, hideInReader, entry.fields[venueField]]);
 
   useEffect(() => {
     if (!started) return;
@@ -252,7 +258,9 @@ function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) 
       const retry = ratingChanges.filter(row => !row.source && failed.includes(row.name));
       setRatings(previous => ({ ...previous, ...Object.fromEntries(retry.map(row => [row.name, row])) }));
     }
-    if (checked.some(row => saved.has(row.name)) || (saved.size && !pending.length)) {
+    // A tag-only confirmation finishes the combined review if no fields are waiting.
+    const tagsOnly = tagCount > 0 && !failed.length && !checking && !changes.length && phase === 'ready' && !error;
+    if (checked.some(row => saved.has(row.name)) || ((saved.size || tagsOnly) && !pending.length)) {
       const remaining = failed.length ? pending.filter(row => !saved.has(row.name)) : [];
       cache({ state: failed.length ? 'pending' : 'confirmed', rows: remaining });
     }
@@ -272,17 +280,22 @@ function FieldDialog({ root, entry, refresh, segments, tags, overview }: Props) 
       refreshFailed ? '刷新条目失败，请重新打开条目查看已保存的属性。' : ''].filter(Boolean).join(' '));
   };
 
-  if (overview && !open && !badge && !error && !tags?.error) return null;
   return <Dialog open={open} onOpenChange={next => {
     if (saving) return;
     if (!next && (phase === 'error' || !profiles.length)) { cancelled.current = true; setStarted(false); }
     if (!next) setUpdates({});
     setOpen(next);
   }}>
+    {hideInReader ? renderMenu?.() : renderMenu ? renderMenu(badge ? `${label} · ${badge}` : label, () => setOpen(true)) :
     <DialogTrigger asChild><Button size={overview ? 'xs' : 'sm'} variant={overview ? 'link' : 'outline'} className="shrink-0" title={label} aria-label={label}>
       {generating || checking || tags?.phase === 'generating' ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <ListPlus size={14} aria-hidden />}<span className={overview ? undefined : 'pdf-reader-toolbar-label'}>{label}{!overview && badge ? ` · ${badge}` : ''}</span>
-    </Button></DialogTrigger>
-    <DialogContent layout="bounded" closeDisabled={saving} className="gap-3 sm:max-w-[42rem]">
+    </Button></DialogTrigger>}
+    <DialogContent onCloseAutoFocus={event => {
+      if (menuTrigger?.current) {
+        event.preventDefault();
+        menuTrigger.current.focus({ preventScroll: true });
+      }
+    }} layout="bounded" closeDisabled={saving} className="gap-3 sm:max-w-[42rem]">
       <DialogHeader><DialogTitle>{label}</DialogTitle>
         <DialogDescription className="line-clamp-2">{entry.title}</DialogDescription></DialogHeader>
       <DialogBody className="space-y-3 text-sm">

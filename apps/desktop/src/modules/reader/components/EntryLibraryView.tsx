@@ -14,6 +14,7 @@ import {
 } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useInlineVenueRatings } from '@/modules/library/components/useVenueDraft';
 import { readFieldDefinitions, updateEntryField, type FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
@@ -241,6 +242,7 @@ export function EntryLibraryView({
     [libraryView, readingStates, recentReadingEntryIds, visibleEntries, entrySources, enabledSources.zotero, enabledSources.mineru]
   );
   const externalEntryIds = useMemo(() => new Set(Object.entries(entrySources).filter(([, source]) => source.kinds.length > 0).map(([id]) => id)), [entrySources]);
+  const fillVenueRatings = useInlineVenueRatings(workspaceRoot, entries, definitions, externalEntryIds, onRefreshEntries);
   const hiddenEntryCount = entries.filter(item => isEntrySourceHidden(entrySources[item.id]) && isSourceEntryVisible(entrySources[item.id], enabledSources)).length;
   const sourceKindsByEntry = useMemo(() => Object.fromEntries(Object.entries(entrySources).map(([id, source]) => [id, source.kinds.filter(kind => enabledSources[kind])])), [entrySources, enabledSources.zotero, enabledSources.mineru]);
   const sourceHiddenByEntry = useMemo(() => Object.fromEntries(Object.entries(entrySources).map(([id, source]) => [id, isEntrySourceHidden(source)])), [entrySources]);
@@ -494,7 +496,10 @@ export function EntryLibraryView({
               onEditField={workspaceRoot && onRefreshEntries ? async (entry, definition, expected, value) => {
                 try { await updateEntryField(workspaceRoot, entry.id, definition, expected, value); }
                 catch (error) { await onRefreshEntries().catch(() => undefined); throw error; }
-                try { await onRefreshEntries(); }
+                try {
+                  await onRefreshEntries();
+                  fillVenueRatings(entry, definition.name, value);
+                }
                 catch { notify({ tone: 'danger', title: '属性已保存，但列表刷新失败', description: '请重新打开条目库以查看最新结果。' }); }
               } : undefined}
               getRowProps={item => ({

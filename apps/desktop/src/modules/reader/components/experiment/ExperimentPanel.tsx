@@ -23,6 +23,7 @@ export function ExperimentPanelProvider({ children }: { children: ReactNode }) {
 }
 
 function FloatingChart({ source, close }: { source: ExperimentSource; close: () => void }) {
+  const grouping = source.metrics[0]?.grouping;
   const [left] = useState(() => {
     const rect = source.trigger?.closest('[id^="reflow-segment-"]')?.getBoundingClientRect();
     return rect && rect.left >= 536 && window.innerWidth - rect.right < 536;
@@ -30,7 +31,8 @@ function FloatingChart({ source, close }: { source: ExperimentSource; close: () 
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent layout="bounded" closeLabel="关闭数据可视化"
       overlayClassName="bg-foreground/5 supports-backdrop-filter:backdrop-blur-none"
-      className={'top-[max(0.75rem,calc(50%-19rem))] translate-y-0 h-auto max-h-[min(38rem,calc(100%-1.5rem))] w-[calc(100%-1.5rem)] max-w-[32rem] translate-x-0 gap-0 p-0 shadow-xl sm:max-w-[32rem] ' +
+      className={'top-[max(0.75rem,calc(50%-19rem))] translate-y-0 h-auto max-h-[min(38rem,calc(100%-1.5rem))] w-[calc(100%-1.5rem)] translate-x-0 gap-0 p-0 shadow-xl ' +
+        (grouping ? 'max-w-[55rem] sm:max-w-[55rem] ' : 'max-w-[32rem] sm:max-w-[32rem] ') +
         (left ? 'left-3' : 'right-3 left-auto')}
       onCloseAutoFocus={event => {
         if (source.trigger?.isConnected) {
@@ -40,7 +42,7 @@ function FloatingChart({ source, close }: { source: ExperimentSource; close: () 
       }}>
       <DialogHeader className="flex-row flex-wrap items-center gap-x-3 border-b px-4 py-3.5 pr-12">
         <DialogTitle className="text-sm font-semibold">数据可视化</DialogTitle>
-        <DialogDescription className="text-xs">第 {source.page} 页 · {source.metrics.length} 项指标</DialogDescription>
+        <DialogDescription className="text-xs">第 {source.page} 页 · {grouping ? grouping.rows.length + ' 项 · ' : ''}{source.metrics.length + ' 项指标'}</DialogDescription>
       </DialogHeader>
       <DialogBody className="flex-auto px-4 py-3 [scrollbar-gutter:auto]">
         <ExperimentView metrics={source.metrics} detail />

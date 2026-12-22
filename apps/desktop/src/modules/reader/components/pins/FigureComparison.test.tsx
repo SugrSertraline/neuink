@@ -95,6 +95,29 @@ it('compares original PDF figures with linked zoom, guides, keyboard wipe and so
   expect(locate).toHaveBeenCalledWith(b);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+it('leaves the shared shade visible and clickable outside the fitted bitmaps in both comparison modes', async () => {
+  render(<Host reflow />);
+  const original = await openViewer();
+  await chooseSecond();
+  const second = await screen.findByAltText('图表 B');
+  Object.defineProperties(second, { naturalWidth: { value: 400 }, naturalHeight: { value: 800 } });
+  fireEvent.load(second);
+  const viewport = screen.getByLabelText('图表同步视口');
+  expect(viewport.className).not.toMatch(/bg-border/);
+  expect(second.style.width).toBe('250px');
+  for (const img of [original, second]) {
+    expect(img.parentElement?.className).not.toMatch(/bg-background/);
+    expect(img.parentElement?.className).toContain('pointer-events-none');
+  }
+  fireEvent.click(screen.getByText('叠加'));
+  expect(original.parentElement?.style.clipPath).toContain('50%');
+  expect(second.parentElement?.style.clipPath).toContain('50%');
+  fireEvent.click(screen.getByText('并排'));
+  fireEvent.pointerDown(viewport, { button: 0 });
+  fireEvent.click(viewport);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('moves a pin across another without opening a comparison dialog', async () => {
   render(<Host />);
   fireEvent.click(screen.getByText('双固定'));

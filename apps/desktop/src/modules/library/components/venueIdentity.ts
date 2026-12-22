@@ -31,6 +31,7 @@ function conferenceName(raw: string) {
   return stripDate(stripDate(name).replace(ordinal,'').replace(/^annual\s+/i, ''));
 }
 const aliases: Record<string,string[]> = {
+  SIGKDD: ['KDD'],
   NeurIPS: ['NIPS','Advances in Neural Information Processing Systems'],
   CVPR: ['IEEE/CVF Conference on Computer Vision and Pattern Recognition','IEEE Conference on Computer Vision and Pattern Recognition'],
   TEC: ['TEVC'],

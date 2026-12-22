@@ -49,6 +49,7 @@ import {
 } from '../../library/utils/tagSelection';
 
 type CreateEntryPanelProps = {
+  workspaceRoot?: string | null;
   parserEndpoint: string;
   tags: TagMeta[];
   onCreateEntry: (request: CreateEntryRequest) => Promise<CreateEntryResult | undefined>;
@@ -59,6 +60,7 @@ type CreateEntryPanelProps = {
 };
 
 export function CreateEntryPanel({
+  workspaceRoot,
   parserEndpoint,
   tags,
   onCreateEntry,
@@ -612,6 +614,7 @@ export function CreateEntryPanel({
 
                 <div className="border-t pt-5">
                   <EntryFieldsEditor
+                    workspaceRoot={workspaceRoot}
                     disabled={createState === 'creating'}
                     fields={fields}
                     onFieldsChange={setFields}

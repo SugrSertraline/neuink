@@ -41,6 +41,11 @@ describe('catalogue identity', () => {
     expect(matchVenue(directory,'ASE',{type:'会议'})?.kind).toBe('会议');
     expect(matchVenue(directory,'ASE',{type:'期刊'})?.kind).toBe('期刊');
   });
+  it('maps a dated KDD acronym to the actual SIGKDD directory entry', () => {
+    const kdd = record('SIGKDD', 'ACM SIGKDD Conference on Knowledge Discovery and Data Mining');
+    expect(matchVenue({ year: 2026, rows: [kdd] }, 'KDD 2025')).toBe(kdd);
+    expect(matchVenue({ year: 2026, rows: [kdd] }, 'KDD 2025 Workshop')).toBeUndefined();
+  });
   it('uses only valid ISSNs and never picks the best of conflicting JIF categories', () => {
     expect(formatIssn('10414347')).toBe('1041-4347');
     expect(formatIssn('1041-4348')).toBe('');
@@ -82,5 +87,10 @@ describe('catalogue identity', () => {
     const skipped = await lookupOfficial('ICML Workshop',{},true,true,true,true);
     expect(skipped.suggestions).toEqual([]);
     expect(fetchJcrReport).toHaveBeenCalledTimes(3);
+    vi.mocked(fetchJcrReport).mockResolvedValueOnce({ id:'first', year:2025, ranks:[{category:'CS',quartile:'Q2',edition:'ESCI'}] })
+      .mockResolvedValueOnce({ id:'second', year:2025, ranks:[{category:'CS',quartile:'Q2',edition:'SCIE'}] });
+    const lookup = (venue: string) => lookupOfficial(venue, { type:'期刊' }, false, true, true, true, true);
+    expect((await lookup('ESCI Journal')).suggestions.map(s => s.name)).toEqual(['JCR 分区']);
+    expect((await lookup('SCIE Journal')).suggestions.map(s => s.value)).toEqual(['Q2', 'SCI']);
   });
 });

@@ -17,7 +17,7 @@ function Comparison({ metrics, compact }: { metrics: ExperimentMetric[]; compact
   const id = useId();
   return <section aria-label="实验图表" data-experiment-chart=""
     className={compact
-      ? '@container w-full max-w-3xl rounded-md bg-popover px-3 py-1 text-xs text-popover-foreground shadow-sm'
+      ? '@container w-full max-w-4xl rounded-md bg-popover px-3 py-1 text-xs text-popover-foreground shadow-sm'
       : '@container min-w-0 rounded-lg border bg-background px-3 py-2 text-xs text-foreground'}
     onClick={event => event.stopPropagation()} onMouseMove={event => event.stopPropagation()}>
     <div className="flex min-w-0 flex-wrap items-center gap-1">

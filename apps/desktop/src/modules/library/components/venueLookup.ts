@@ -57,13 +57,17 @@ function latestJournal(name: string, issn: string) {
   return task;
 }
 
+function reportSource({ id, year }: JournalReport) {
+  return 'https://api.clarivate.com/apis/wos-journals/v1/journals/' + encodeURIComponent(id) + '/reports/year/' + year;
+}
+
 export function journalSuggestion(report: JournalReport | null) {
   if (!report?.ranks.length) return { notice: '未找到可核实的 JCR 分区。' };
-  const { year, id, ranks } = report;
+  const { year, ranks } = report;
   const values = new Set(ranks.map(r => r.quartile));
   const quote = ranks.map(r => `${r.category}${r.edition ? ' ('+r.edition+')' : ''} · ${r.quartile}`).join('，');
   if (values.size !== 1) return { notice: `JCR ${year} 各学科分区不同，请按学科选择。${quote}` };
-  const source = `https://api.clarivate.com/apis/wos-journals/v1/journals/${encodeURIComponent(id)}/reports/year/${year}`;
+  const source = reportSource(report);
   return { row: { name: 'JCR 分区', value: ranks[0].quartile, year: String(year), quote, source } };
 }
 
@@ -76,7 +80,7 @@ export interface LookupResult {
 }
 
 export async function lookupOfficial(venue: string, evidence: VenueEvidence, ccf: boolean, jcr: boolean,
-  online: boolean, authorized: boolean): Promise<LookupResult> {
+  online: boolean, authorized: boolean, indexing = false): Promise<LookupResult> {
   const result: LookupResult = { suggestions: [], notices: [] };
   if (excludedVenue(venue, evidence)) {
     result.notices.push('预印本、附属会议及非正式长文不套用主会评级。');
@@ -86,7 +90,7 @@ export async function lookupOfficial(venue: string, evidence: VenueEvidence, ccf
   const issn = formatIssn(evidence.issn);
   if (evidence.type === '期刊' || issn) result.journal = true;
   if (evidence.type === '会议' || /\b(?:conference|symposium|proceedings)\b/i.test(venue)) result.journal = false;
-  if (ccf || jcr) {
+  if (ccf || jcr || indexing) {
     const directory = await currentDirectory(online).catch(() => undefined);
     const row = directory && matchVenue(directory, venue, evidence);
     if (row && directory) {
@@ -106,14 +110,21 @@ export async function lookupOfficial(venue: string, evidence: VenueEvidence, ccf
     }
   }
   if (mentionsWorkshop(venue,evidence)) result.journal = false;
-  if (jcr && result.journal !== false && online) {
-    if (!authorized) result.notices.push('如需 JCR 分区，请在检索设置中配置 Clarivate Journals API 密钥。');
+  if ((jcr || indexing) && result.journal !== false && online) {
+    if (!authorized) result.notices.push('如需 JCR 分区，请在设置中搜索「刊会评级」并配置 Clarivate Journals API 密钥。');
     else if (evidence.issn && !issn) result.notices.push('ISSN 格式或校验位有误，已跳过 JCR 查询。');
     else {
       try {
-        const { row, notice } = journalSuggestion(await latestJournal(journalName, issn));
-        if (row) result.suggestions.push(row);
-        if (notice) result.notices.push(notice);
+        const report = await latestJournal(journalName, issn);
+        const { row, notice } = journalSuggestion(report);
+        if (jcr && row) result.suggestions.push(row);
+        if (jcr && notice) result.notices.push(notice);
+        // A quartile is not proof of indexing. Require explicit edition evidence.
+        const sci = report?.ranks.find(rank => /^SCIE?$/i.test(rank.edition?.trim() ?? ''));
+        if (indexing && report && sci) result.suggestions.push({
+          name: '收录情况', value: 'SCI', year: String(report.year),
+          source: reportSource(report), quote: journalName + ' · ' + sci.category + ' · ' + sci.edition,
+        });
       } catch (e) {
         result.incomplete = true;
         result.notices.push(typeof e === 'string' ? e : 'JCR 查询暂不可用。');

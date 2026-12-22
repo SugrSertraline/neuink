@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils"
 import { HOVER_SURFACE_CLASS, HOVER_TIMING, useHoverOpenState } from './hover-interactions'
 import { ViewportOverlay } from './viewport-overlay'
 
-const TooltipOpenContext = React.createContext(() => {})
+const TooltipOpenContext = React.createContext({ show: () => {}, interactive: true })
+let dismissActiveTooltip: (() => void) | undefined
 
 function TooltipProvider({
   delayDuration = HOVER_TIMING.tooltip,
@@ -29,7 +30,18 @@ function Tooltip({
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   const state = useHoverOpenState({ open: controlledOpen, defaultOpen, onOpenChange })
-  return <TooltipOpenContext.Provider value={state.show}>
+  // Immediate pointer opens bypass Radix's delayed-open path. Keep one owner
+  // even when a keyboard tooltip is active or the pointer skips a leave event.
+  const change = React.useRef(state.onOpenChange)
+  change.current = state.onOpenChange
+  React.useLayoutEffect(() => {
+    if (!state.open) return
+    const dismiss = () => change.current(false)
+    dismissActiveTooltip?.()
+    dismissActiveTooltip = dismiss
+    return () => { if (dismissActiveTooltip === dismiss) dismissActiveTooltip = undefined }
+  }, [state.open])
+  return <TooltipOpenContext.Provider value={{ show: state.show, interactive: !props.disableHoverableContent }}>
     <TooltipPrimitive.Root data-slot="tooltip" {...props} open={state.open} onOpenChange={state.onOpenChange} />
   </TooltipOpenContext.Provider>
 }
@@ -38,7 +50,7 @@ const TooltipTrigger = React.forwardRef<React.ElementRef<typeof TooltipPrimitive
   onPointerMove,
   ...props
 }, ref) {
-  const show = React.useContext(TooltipOpenContext)
+  const { show } = React.useContext(TooltipOpenContext)
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} ref={ref}
     onPointerMove={(event) => {
       onPointerMove?.(event)
@@ -57,9 +69,10 @@ function TooltipContent({
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  const { interactive } = React.useContext(TooltipOpenContext)
   return (
     <TooltipPrimitive.Portal>
-      <ViewportOverlay enabled layer="tooltip">
+      <ViewportOverlay enabled layer="tooltip" interactive={interactive}>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}

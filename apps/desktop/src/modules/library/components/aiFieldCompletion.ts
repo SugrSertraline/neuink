@@ -118,11 +118,16 @@ export async function verifyVenueRatings(root: string, profile: LlmProfile | und
   const settings = await getResearchSettings();
   signal.throwIfAborted();
   const verified = await lookupOfficial(venue, evidence, requested.some(d => d.name === 'CCF 等级'),
-    requested.some(d => d.name === 'JCR 分区'), settings.web_enabled, !!settings.has_jcr_key);
+    requested.some(d => d.name === 'JCR 分区'), settings.web_enabled, !!settings.has_jcr_key,
+    requested.some(d => d.name === '收录情况'));
   signal.throwIfAborted();
-  const suggestions = verified.suggestions.filter(item => requested.some(d => d.name === item.name &&
-    (d.kind !== 'select' || d.options.includes(item.value))));
-  const other = requested.filter(d => d.name === '中科院分区' || d.name === '收录情况');
+  const suggestions = verified.suggestions.flatMap(item => {
+    const definition = requested.find(d => d.name === item.name);
+    if (!definition || (['select', 'multi_select'].includes(definition.kind) && !definition.options.includes(item.value))) return [];
+    return [definition.kind === 'multi_select' ? { ...item, value: JSON.stringify([item.value]) } : item];
+  });
+  const other = requested.filter(d => (d.name === '中科院分区' || d.name === '收录情况') &&
+    !suggestions.some(row => row.name === d.name));
   const notices = verified.notices;
   if (!settings.web_enabled) notices.push('网页检索未配置，联网更新已关闭。');
   else if (profile && other.length && verified.journal !== false && !excludedVenue(venue, evidence) &&

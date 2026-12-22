@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { ChartBar, ChartLine, ChartScatter } from 'lucide-react';
+import { ChartBar, ChartLine, ChartScatter, TableProperties } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { experimentScale, type ExperimentMetric } from './experimentData';
-import { lineRows, pairRows, suggestedPlot, type PlotKind } from './plotModel';
+import { lineRows, pairRows, suggestedPlot, type PlotKind, type ChartChoice } from './plotModel';
+import { ChartAssistant } from './ChartAssistant';
+import { GroupComparison } from './GroupComparison';
+import { columnTitle, type GroupOrder } from './tableGrouping';
 import { ExperimentPlot } from './ExperimentPlot';
 
 function caption(metric: ExperimentMetric) {
@@ -25,41 +28,63 @@ function MetricPicker({ label, options, value, change }: {
 const toggleStyle = 'h-6 gap-1 px-2 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm';
 
 export function ExperimentView({ metrics, detail = false, open = true }: { metrics: ExperimentMetric[]; detail?: boolean; open?: boolean }) {
-  const [choice, setChoice] = useState<{ kind: PlotKind; x?: string; y: string }>();
+  const [choice, setChoice] = useState<ChartChoice>();
   const [all, setAll] = useState(false);
-  if (!open) return null;
+
+  if (!open || !metrics.length) return null;
   const initial = suggestedPlot(metrics);
   const y = metrics.find(m => m.name === choice?.y) ?? initial.y;
+  const grouping = y.grouping;
+  const by = grouping?.groups.find(i => i === choice?.by) ?? grouping?.groups[0];
+  const order = choice?.order ?? 'desc';
   const x = metrics.find(m => m !== y && m.name === choice?.x) ?? (initial.x !== y ? initial.x : undefined) ?? metrics.find(m => m !== y);
   const line = lineRows(y);
   const selected = choice?.kind ?? initial.kind;
-  const kind = (selected === 'line' && !line) || (selected === 'scatter' && !x) ? 'bars' : selected;
+  const kind = (selected === 'groups' && !grouping) || (selected === 'line' && !line) || (selected === 'scatter' && !x) ? 'bars' : selected;
   const rows = kind === 'line' ? line : kind === 'scatter' && x ? pairRows(x, y) : null;
   const count = rows?.length ?? y.points.length;
   const missing = y.points.length + y.missing - count;
   const changeY = (next: ExperimentMetric) => setChoice({
-    x: x === next ? y.name : x?.name, y: next.name, kind: kind === 'line' && !lineRows(next) ? 'bars' : kind,
+    ...choice, x: x === next ? y.name : x?.name, y: next.name, kind: kind === 'line' && !lineRows(next) ? 'bars' : kind,
   });
   const info = <span className="ml-auto shrink-0 text-xs text-muted-foreground" aria-live="polite">
     {count} 组数据{missing > 0 && ' · ' + missing + ' 组缺失'}
   </span>;
-  return <div className="min-w-0 select-text text-xs">
-    {detail && <div className="my-2 flex flex-wrap items-center gap-2">
-      {(line || x) ? <ToggleGroup size="sm" type="single" spacing={0} aria-label="图表类型" value={kind}
-        onValueChange={value => { if (value) setChoice({ x: x?.name, y: y.name, kind: value as PlotKind }); }}
-        className="max-w-full flex-wrap rounded-md bg-muted p-0.5">
-        <ToggleGroupItem className={toggleStyle} value="bars"><ChartBar />条形图</ToggleGroupItem>
-        {line && <ToggleGroupItem className={toggleStyle} value="line"><ChartLine />折线图</ToggleGroupItem>}
-        {x && <ToggleGroupItem className={toggleStyle} value="scatter"><ChartScatter />散点图</ToggleGroupItem>}
-      </ToggleGroup> : <span className="font-medium">对比条形图</span>}
-      {info}
+  return <div className="@container min-w-0 select-text text-xs">
+    {(detail || kind === 'groups') && <div className="my-2 flex flex-wrap items-center gap-2">
+      {detail && (line || x || grouping) ? <ToggleGroup size="sm" type="single" spacing={0} aria-label="图表类型" value={kind}
+        onValueChange={value => { if (value) setChoice({ ...choice, x: x?.name, y: y.name, kind: value as PlotKind }); }}
+        className="max-w-full flex-wrap rounded-md bg-muted p-0.5 @max-[250px]:[&_svg]:hidden">
+        {grouping && <ToggleGroupItem className={toggleStyle} value="groups"><TableProperties aria-hidden />分组对比</ToggleGroupItem>}
+        <ToggleGroupItem className={toggleStyle} value="bars"><ChartBar aria-hidden />条形图</ToggleGroupItem>
+        {line && <ToggleGroupItem className={toggleStyle} value="line"><ChartLine aria-hidden />折线图</ToggleGroupItem>}
+        {x && <ToggleGroupItem className={toggleStyle} value="scatter"><ChartScatter aria-hidden />散点图</ToggleGroupItem>}
+      </ToggleGroup> : <span className="font-medium">{grouping ? '分组对比' : '对比条形图'}</span>}
+      {kind !== 'groups' && info}
+      {detail && (line || x || grouping) && <ChartAssistant metrics={metrics} choice={choice} change={setChoice} />}
     </div>}
-    {metrics.length > 1 && detail && <div className="mb-3 flex flex-wrap gap-2 [&>button]:basis-36">
+    {(kind === 'groups' || (metrics.length > 1 && detail)) && <div className="mb-2 flex flex-wrap items-center gap-2 [&>button]:basis-36">
+      {kind === 'groups' && grouping && by !== undefined && grouping.groups.length > 1 &&
+        <Select value={String(by)} onValueChange={value => setChoice({ ...choice, kind, y: y.name, by: Number(value) })}>
+          <SelectTrigger aria-label="分组依据" size="sm" className="min-w-0 flex-1 gap-1 px-2">
+            <span className="shrink-0 text-xs text-muted-foreground">分组</span><SelectValue />
+          </SelectTrigger>
+          <SelectContent>{grouping.groups.map(i => <SelectItem key={i} value={String(i)}>{columnTitle(grouping.headers[i])}</SelectItem>)}</SelectContent>
+        </Select>}
       {x && kind === 'scatter' && <MetricPicker label="横轴" options={metrics} value={x}
         change={next => setChoice({ kind, x: next.name, y: next === y ? x.name : y.name })} />}
-      <MetricPicker label={kind === 'bars' ? '对比指标' : '纵轴'} options={metrics} value={y} change={changeY} />
+      {metrics.length > 1 && <MetricPicker label={kind === 'scatter' || kind === 'line' ? '纵轴' : '对比指标'} options={metrics} value={y} change={changeY} />}
+      {kind === 'groups' && <ToggleGroup type="single" aria-label="组内排序" size="sm" spacing={0}
+        className="ml-auto max-w-full flex-wrap rounded-md bg-muted p-0.5" value={order}
+        onValueChange={value => { if (value) setChoice({ ...choice, kind, y: y.name, order: value as GroupOrder }); }}>
+        <ToggleGroupItem value="desc" className={toggleStyle}>降序</ToggleGroupItem>
+        <ToggleGroupItem value="asc" className={toggleStyle}>升序</ToggleGroupItem>
+        <ToggleGroupItem value="source" className={toggleStyle}>原表顺序</ToggleGroupItem>
+      </ToggleGroup>}
     </div>}
-    {kind === 'bars' ? <>
+    {kind === 'groups' && grouping && by !== undefined
+      ? <GroupComparison source={grouping} metric={y} by={by} order={order} />
+      : kind === 'bars' ? <>
       {(!detail || metrics.length === 1) && <div className="mt-1.5 flex flex-wrap items-center gap-2">
         {metrics.length === 1 ? <span className="font-medium [overflow-wrap:anywhere]">{caption(y)}</span>
           : metrics.length <= 3 && metrics.every(m => m.name.length <= 16)

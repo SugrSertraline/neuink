@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
+// Both panes use the same zoom frame, with hit targets confined to the painted pixels.
+export function fitImageFrame(frame: Size, ratio: number | undefined): Size {
+  if (!ratio || !Number.isFinite(ratio)) return frame;
+  return { width: Math.min(frame.width, frame.height * ratio), height: Math.min(frame.height, frame.width / ratio) };
+}
+
 type View = { zoom: number | null; offset: Point };
 type Drag = { id: number; start: Point; origin: Point; element: HTMLImageElement; moved: boolean };
 const centered = (): View => ({ zoom: null, offset: { x: 0, y: 0 } });

@@ -18,12 +18,40 @@ describe('PointerPreview', () => {
     const placement = placeBlockPreview(anchor, { width: 500, height: 540 }, { width: 1024, height: 768 })!;
     expect(placement).not.toBeNull();
     const height = Math.min(540, placement.maxHeight);
-    expect(placement.left + placement.width <= anchor.x - 8 || placement.left >= anchor.right + 8 ||
+    expect(placement.left + placement.width <= anchor.x - 36 || placement.left >= anchor.right + 36 ||
       placement.top + height <= anchor.top - 8 || placement.top >= anchor.bottom + 8).toBe(true);
     expect(placement.left).toBeGreaterThanOrEqual(12);
     expect(placement.top).toBeGreaterThanOrEqual(12);
     expect(placement.left + placement.width).toBeLessThanOrEqual(1012);
     expect(placement.top + height).toBeLessThanOrEqual(756);
+  });
+
+  it('stays inside the reading pane and avoids a short table action stack and an open note', () => {
+    const bounds = { left: 240, top: 150, right: 960, bottom: 720 };
+    const avoid = [
+      { left: 650, right: 685, top: 200, bottom: 270 },
+      { left: 700, right: 955, top: 220, bottom: 580 },
+      { left: 300, right: 375, top: 480, bottom: 510 },
+    ];
+    const result = placeBlockPreview({ x: 370, right: 650, top: 200, bottom: 220 },
+      { width: 500, height: 250 }, { width: 1200, height: 900 }, { bounds, avoid })!;
+    expect(result).toBeTruthy();
+    const bottom = result.top + Math.min(result.maxHeight, 250);
+    expect(result.left).toBeGreaterThanOrEqual(bounds.left + 12);
+    expect(result.left + result.width).toBeLessThanOrEqual(bounds.right - 12);
+    expect(result.top).toBeGreaterThanOrEqual(bounds.top + 12);
+    expect(bottom).toBeLessThanOrEqual(bounds.bottom - 12);
+    for (const box of avoid) {
+      expect(bottom <= box.top - 8 || result.top >= box.bottom + 8 ||
+        result.left + result.width <= box.left - 8 || result.left >= box.right + 8).toBe(true);
+    }
+  });
+
+  it('does not cover toolbar buttons if only space outside the pane is available', () => {
+    const bounds = { left: 250, right: 570, top: 220, bottom: 690 };
+    expect(placeBlockPreview({ x: 266, right: 510, top: 225, bottom: 550 },
+      { width: 480, height: 200 }, { width: 1300, height: 900 },
+      { bounds, avoid: [{ left: 270, top: 587, right: 465, bottom: 633 }] })).toBeNull();
   });
 
   it('does not create a hover hit target when the source occupies every usable area', () => {

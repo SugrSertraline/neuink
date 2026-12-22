@@ -3,7 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { useImageViewport } from './useImageViewport';
+import { fitImageFrame, useImageViewport } from './useImageViewport';
 import { useImageGuides } from './useImageGuides';
 import { ImageGalleryContext, ImageViewerTools, WipeHandle, type GalleryItem } from './ImageViewerTools';
 
@@ -46,8 +46,11 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
   }, [src]);
   const failed = loadError || status === 'error';
   const ready = Boolean(src) && !failed && status === 'ready';
+  const size = second ? fitImageFrame(image.frame, natural.width / natural.height)
+    : { width: natural.width * image.scale, height: natural.height * image.scale };
   const transform = `translate(-50%, -50%) translate(${image.offset.x}px, ${image.offset.y}px)`;
-  const placement = wipe ? 'absolute inset-0 overflow-hidden bg-background' : 'relative min-w-0 flex-1 overflow-hidden bg-background';
+  // Transparent panes let the same dialog shade show through in all three modes.
+  const placement = 'pointer-events-none absolute inset-y-0 overflow-hidden [&>*]:pointer-events-auto';
   return <DialogContent closeLabel="关闭大图" overlayClassName="reader-image-shade" className="reader-image-viewer"
     onClick={event => event.stopPropagation()}
     onDoubleClick={event => event.stopPropagation()}
@@ -78,9 +81,9 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
         onClick={event => {
           if (event.target === event.currentTarget && !pressedContent.current) onClose();
         }}
-        className={cn('relative flex min-h-0 flex-1 touch-none select-none overflow-hidden overscroll-contain outline-none',
-          second ? 'bg-border' : 'px-[min(2%,1rem)] py-3')}>
-        <div className={second ? placement : 'contents'}>
+        className="relative flex min-h-0 flex-1 touch-none select-none overflow-hidden overscroll-contain px-[min(2%,1rem)] py-3 outline-none">
+        <div className={second ? cn(placement, wipe ? 'inset-x-0' : 'left-0 w-1/2') : 'contents'}
+          style={wipe ? { clipPath: 'inset(0 ' + (100 - divider) + '% 0 0)' } : undefined}>
           {src && <img key={`${src}:${attempt}`} alt={alt} src={src} draggable={false} decoding="async"
             onLoad={event => {
               setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
@@ -88,7 +91,7 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
             }}
             onError={() => { setNatural({ width: 0, height: 0 }); setStatus('error'); onImageError?.(); }}
             className={cn('absolute top-1/2 left-1/2 block max-w-none select-none object-contain', image.dragging ? 'cursor-grabbing' : 'cursor-grab')}
-            style={{ ...(second ? image.frame : { width: natural.width * image.scale, height: natural.height * image.scale }),
+            style={{ ...size,
               visibility: ready ? 'visible' : 'hidden', transform }} />}
           {!ready && <div role="status" className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
             {!failed ? <><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />正在加载图片…</> : <>
@@ -97,7 +100,7 @@ export function SourceSnapshotImageDetail({ alt, src, title = '图片详情', lo
             </>}
           </div>}
         </div>
-        {second && <div key={second.id} className={cn(placement, !wipe && 'border-l')}
+        {second && <div key={second.id} className={cn(placement, wipe ? 'inset-x-0' : 'right-0 w-1/2')}
           style={wipe ? { clipPath: 'inset(0 0 0 ' + divider + '%)' } : undefined}>
           {second.detail({ ...image.frame, transform })}
         </div>}

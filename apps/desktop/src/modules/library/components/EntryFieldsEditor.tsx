@@ -1,3 +1,4 @@
+import { useVenueDraft } from './useVenueDraft';
 import { Plus, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -22,7 +23,7 @@ export function EntryFieldsEditor({
   emptyText = '暂无额外属性。',
   fields,
   label = '属性',
-  onFieldsChange, workspaceRoot, scopeKey, ownerId
+  onFieldsChange: commit, workspaceRoot, scopeKey, ownerId
 }: {
   workspaceRoot?: string | null;
   scopeKey?: string;
@@ -35,8 +36,10 @@ export function EntryFieldsEditor({
   onFieldsChange: (fields: EntryFieldDraft[]) => void;
 }) {
   const { definitions, error, loading, retry } = useFieldDefinitions(workspaceRoot);
-  const defaultNames = new Set(['出版类型', '期刊／会议名称', '发表年份', 'DOI', '收录情况', '中科院分区', '中科院分区年份', 'JCR 分区', 'CCF 等级', '评价年份', '评价来源']);
-  const emptyDefaults = definitions.filter(d => !d.hidden && defaultNames.has(d.name) && !fields.some(f => f.key === d.name));
+  const { change: onFieldsChange, status } = useVenueDraft(workspaceRoot, definitions, fields, commit, !!disabled || loading || !!error);
+  const defaultNames = new Set(['出版类型', '期刊／会议名称', '发表年份', 'DOI', 'ISSN', '收录情况', '中科院分区', '中科院分区年份', 'JCR 分区', 'CCF 等级', '评价年份', '评价来源']);
+  const defaults = definitions.filter(d => !d.hidden && defaultNames.has(d.name));
+  const extra = fields.filter(field => !defaults.some(d => d.name === field.key));
   const available = definitions.filter(d => !d.hidden && !defaultNames.has(d.name) && !fields.some(f => f.key === d.name));
   const updateField = (id: string, patch: Partial<EntryFieldDraft>) => {
     onFieldsChange(
@@ -70,14 +73,21 @@ export function EntryFieldsEditor({
       {error && <p role="alert" className="text-xs text-destructive">{error} <Button size="xs" variant="outline" onClick={retry}>重试读取</Button></p>}
 
       <div className="grid gap-2">
-        {emptyDefaults.map(definition => <div key={definition.name} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] items-center gap-2">
-          <span className="px-3 text-sm">{definition.name}</span>
-          <FieldValue field={{ id: definition.name, key: definition.name, value: '' }} definition={definition} disabled={disabled} onChange={value => {
-            if (value) onFieldsChange([...fields, { id: `${Date.now()}-${fields.length}`, key: definition.name, value }]);
-          }} />
-          <span aria-hidden="true" className="size-8" />
-        </div>)}
-        {fields.map((field) => (
+        {status}
+        {defaults.map(definition => {
+          const field = fields.find(f => f.key === definition.name);
+          return <div key={definition.name} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] items-center gap-2">
+            <span className="px-3 text-sm">{definition.name}</span>
+            <FieldValue field={field ?? { id: definition.name, key: definition.name, value: '' }} definition={definition} disabled={disabled}
+              onChange={value => {
+                if (field) updateField(field.id, { value });
+                else if (value) onFieldsChange([...fields, { id: 'default-' + definition.name, key: definition.name, value }]);
+              }} />
+            {field?.value ? <Button type="button" size="icon-sm" variant="outline" disabled={disabled} aria-label={'清空' + definition.name}
+              onClick={() => onFieldsChange(fields.filter(f => f !== field))}><X size={13} aria-hidden /></Button> : <span aria-hidden className="size-8" />}
+          </div>;
+        })}
+        {extra.map((field) => (
           <div
             className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] gap-2"
             key={field.id}
@@ -101,7 +111,7 @@ export function EntryFieldsEditor({
             </Button>
           </div>
         ))}
-        {fields.length === 0 && emptyDefaults.length === 0 ? (
+        {fields.length === 0 && defaults.length === 0 ? (
           <div className="rounded-lg border border-dashed bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
             {emptyText}
           </div>
@@ -112,7 +122,7 @@ export function EntryFieldsEditor({
 }
 
 /** Library-wide definitions determine which values can be edited on an entry. */
-export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFieldsChange, renderActions }: {
+export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFieldsChange: commit, renderActions }: {
   workspaceRoot: string | null;
   fields: EntryFieldDraft[];
   disabled?: boolean;
@@ -120,6 +130,7 @@ export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFie
   renderActions?: (definitions: FieldDefinition[], disabled: boolean) => ReactNode;
 }) {
   const { definitions, error, loading, retry } = useFieldDefinitions(workspaceRoot);
+  const { change: onFieldsChange, status } = useVenueDraft(workspaceRoot, definitions, fields, commit, !!disabled || loading || !!error);
   const visible = definitions.filter(item => !item.hidden);
   const legacy = fields.filter(field => !definitions.some(item => item.name === field.key));
   const change = (name: string, value: string) => {
@@ -144,6 +155,7 @@ export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFie
     {error && <p role="alert" className="text-xs text-destructive">{error} <Button size="xs" variant="outline" onClick={retry}>重试读取</Button></p>}
     {!loading && !error && groups.map((group, index) => group.items.length > 0 && <div key={group.title} className="grid min-w-0 gap-3">
       {index > 0 && <h3 className="mt-1 border-t pt-4 text-sm font-medium">{group.title}</h3>}
+      {index > 0 && status}
       <div className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-3 @min-[38rem]:grid-cols-2">
         {group.items.map(definition => {
           const field = fields.find(item => item.key === definition.name) ?? { id: definition.name, key: definition.name, value: '' };

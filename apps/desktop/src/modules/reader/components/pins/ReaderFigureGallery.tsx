@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Image } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ImageGalleryContext, type GalleryItem } from '@/shared/components/ImageViewerTools';
+import { fitImageFrame } from '@/shared/components/useImageViewport';
+import { ImageGalleryContext, type ComparisonFrame, type GalleryItem } from '@/shared/components/ImageViewerTools';
 import { resolveSourceSnapshotAssetUrl } from '@/shared/components/sourceSnapshotAssets';
 import type { SourceSegment } from '@/shared/types/domain';
 import { usePdfVisualSource } from '../pdf-reader/PdfVisualDetail';
@@ -54,9 +55,10 @@ function FigureThumbnail({ segment, source }: { segment: SourceSegment; source: 
   </span>;
 }
 
-function CompanionImage({ segment, source, style }: { segment: SourceSegment; source: Source; style: CSSProperties }) {
+function CompanionImage({ segment, source, style }: { segment: SourceSegment; source: Source; style: ComparisonFrame }) {
   const image = usePdfVisualSource(segment, source.pdfDocument, source.workspaceRoot, source.entryId);
-  const [loaded, setLoaded] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ src: string; ratio: number }>();
+  const bounds = fitImageFrame(style, loaded?.src === image.src ? loaded?.ratio : undefined);
   const [failed, setFailed] = useState<string | null>(null);
   const needsPdf = !source.pdfDocument && !image.src;
   useEffect(() => {
@@ -66,11 +68,12 @@ function CompanionImage({ segment, source, style }: { segment: SourceSegment; so
     (needsPdf && (source.pdfError || !segment.bbox || !source.onRequirePdfDocument));
   return <>
     {image.src && !error && <img draggable={false} decoding="async" src={image.src} alt="图表 B"
-      onLoad={() => setLoaded(image.src)} onError={() => { setFailed(image.src); image.onImageError(); }}
-      className="absolute left-1/2 top-1/2 max-w-none cursor-grab select-none object-contain active:cursor-grabbing" style={style} />}
-    {(error || !image.src || loaded !== image.src) && <div role="status" className="absolute inset-0 grid place-content-center gap-2 text-center text-xs text-muted-foreground">
+      onLoad={({ currentTarget }) => setLoaded({ src: image.src!, ratio: currentTarget.naturalWidth / currentTarget.naturalHeight })}
+      onError={() => { setFailed(image.src); image.onImageError(); }}
+      className="absolute left-1/2 top-1/2 max-w-none cursor-grab select-none object-contain active:cursor-grabbing" style={{ ...style, ...bounds }} />}
+    {(error || !image.src || loaded?.src !== image.src) && <div role="status" className="absolute top-1/2 left-1/2 grid -translate-x-1/2 -translate-y-1/2 gap-2 rounded-lg bg-popover px-3 py-2 text-center text-xs text-popover-foreground shadow-sm">
       {error ? <>配图暂时不可用<Button size="xs" variant="outline" onClick={() => {
-        setFailed(null); setLoaded(null); image.onRetry();
+        setFailed(null); setLoaded(undefined); image.onRetry();
         if (needsPdf) source.onRetryPdf?.();
       }}>重新加载</Button></> : '正在加载配图…'}
     </div>}
