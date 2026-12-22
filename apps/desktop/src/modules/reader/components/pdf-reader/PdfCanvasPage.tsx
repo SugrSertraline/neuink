@@ -24,6 +24,8 @@ import type { SegmentRegionItem } from './types';
 const DEFAULT_PAGE_ASPECT_RATIO = 1.414;
 const TEXT_LAYER_RENDER_DELAY_MS = 240;
 const RESIZE_RASTER_DELAY_MS = 140;
+// A render holds both a scratch canvas and the visible bitmap.
+const MAX_PAGE_BITMAP_PIXELS = 8_000_000;
 
 export type PdfTextSelectionHighlight = {
   active?: boolean;
@@ -37,6 +39,7 @@ function PdfCanvasPageImpl({
   pageWidth,
   pdfDocument,
   renderPriority,
+  pixelLimit = MAX_PAGE_BITMAP_PIXELS,
   renderEnabled,
   originalContentWindows = null,
   searchActive = false,
@@ -46,6 +49,7 @@ function PdfCanvasPageImpl({
   pageWidth: number;
   pdfDocument: PDFDocumentProxy;
   renderPriority: 'preload' | 'visible';
+  pixelLimit?: number;
   renderEnabled: boolean;
   originalContentWindows?: readonly SegmentRegionItem['bbox'][] | null;
   searchActive?: boolean;
@@ -57,11 +61,15 @@ function PdfCanvasPageImpl({
   const rasterJobRef = useRef<PdfRenderJobHandle | null>(null);
   const renderPriorityRef = useRef(renderPriority);
   const hasRenderedPageRef = useRef(false);
+  const renderedPixelLimit = useRef(0);
+  // Retain the existing, sharper bitmap through typical one/two-card fits.
+  // Large reductions still release excess pixels, as do tighter memory budgets.
   const renderedPageWidthRef = useRef<number | null>(null);
   const pageAspectRatioRef = useRef(DEFAULT_PAGE_ASPECT_RATIO);
   const searchActiveRef = useRef(searchActive);
   const searchQueryRef = useRef(searchQuery);
   const [pageSize, setPageSize] = useState<{ height: number; width: number } | null>(null);
+  const textForBitmap = useRef<typeof pageSize>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [renderAttempt, setRenderAttempt] = useState(0);
 
@@ -127,7 +135,14 @@ function PdfCanvasPageImpl({
     const canvas = canvasRef.current;
     const textLayerElement = textLayerRef.current;
     if (!canvas || !textLayerElement) return undefined;
-    if (hasRenderedPageRef.current && renderedPageWidthRef.current === pageWidth) {
+    const painted = renderedPageWidthRef.current;
+    // More visible pages change the allowance, even if both limits exceed
+    // the device-resolution bitmap. In that case PDF.js would paint identical pixels.
+    const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    const fullPixels = painted ? Math.ceil(painted * painted * pageAspectRatioRef.current * deviceScale ** 2) : 0;
+    const effectiveLimit = (limit: number) => Math.min(fullPixels, MAX_PAGE_BITMAP_PIXELS, limit);
+    if (hasRenderedPageRef.current && painted && pageWidth <= painted && pageWidth >= painted * 0.45 &&
+        effectiveLimit(renderedPixelLimit.current) === effectiveLimit(pixelLimit) && !renderError) {
       return undefined;
     }
 
@@ -170,7 +185,8 @@ function PdfCanvasPageImpl({
           throw new Error('PDF 页面尺寸无效，无法绘制。');
         }
         const nextSize = { width: viewport.width, height: viewport.height };
-        const outputScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const deviceScale = isPositiveSize(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        const outputScale = Math.min(deviceScale, Math.sqrt(Math.min(MAX_PAGE_BITMAP_PIXELS, pixelLimit) / (viewport.width * viewport.height)));
         renderCanvas = document.createElement('canvas');
         const renderContext = renderCanvas.getContext('2d');
         const visibleContext = canvas.getContext('2d');
@@ -217,6 +233,7 @@ function PdfCanvasPageImpl({
         canvas.dataset.pdfRendered = 'true';
         pageAspectRatioRef.current = baseViewport.height / baseViewport.width;
         hasRenderedPageRef.current = true;
+        renderedPixelLimit.current = pixelLimit;
         renderedPageWidthRef.current = pageWidth;
         setPageSize(nextSize);
       } catch (caught) {
@@ -259,7 +276,7 @@ function PdfCanvasPageImpl({
       if (rasterJobRef.current === job) rasterJobRef.current = null;
       cancelActiveRender?.();
     };
-  }, [pageIdx, pageWidth, pdfDocument, renderAttempt, renderEnabled]);
+  }, [pageIdx, pageWidth, pdfDocument, pixelLimit, renderAttempt, renderEnabled]);
 
   useEffect(() => {
     const textLayerElement = textLayerRef.current;
@@ -268,7 +285,8 @@ function PdfCanvasPageImpl({
       !renderEnabled ||
       renderPriority !== 'visible' ||
       !hasRenderedPageRef.current ||
-      renderedPageWidthRef.current !== pageWidth ||
+      !renderedPageWidthRef.current || renderedPageWidthRef.current < pageWidth ||
+      textForBitmap.current === pageSize ||
       !pageRef.current ||
       !pageSize
     ) {
@@ -288,12 +306,20 @@ function PdfCanvasPageImpl({
         run: async (signal) => {
           if (cancelled) return;
           const stagingLayer = document.createElement('div');
+          // Use the same language as PDF.js for font metrics. Inheriting the app's
+          // Chinese locale can widen Latin text ranges beyond the painted glyphs.
+          let language: string | null = null;
           const textLayer = new TextLayer({
             container: stagingLayer,
             textContentSource: page.streamTextContent({
               includeMarkedContent: true,
               disableNormalization: true
-            }),
+            }).pipeThrough(new TransformStream({
+              transform(chunk, controller) {
+                language ??= chunk.lang;
+                controller.enqueue(chunk);
+              }
+            })),
             viewport
           });
           const abortTextLayer = () => textLayer.cancel();
@@ -305,7 +331,9 @@ function PdfCanvasPageImpl({
             if (minFontSize) {
               textLayerElement.style.setProperty('--min-font-size', minFontSize);
             }
+            textLayerElement.lang = language || 'und';
             textLayerElement.replaceChildren(...stagingLayer.childNodes);
+            textForBitmap.current = pageSize;
             applyPdfTextSearchHighlights(
               textLayerElement,
               searchQueryRef.current,
@@ -362,7 +390,7 @@ function PdfCanvasPageImpl({
       />
       {!pageSize && !renderError ? (
         <div className="absolute inset-0 z-[3] grid place-items-center text-xs text-muted-foreground">
-          <Loader2 className="animate-spin" size={16} aria-hidden="true" />
+          <Loader2 className="animate-spin text-primary motion-reduce:animate-none" size={20} aria-hidden="true" />
         </div>
       ) : null}
       {renderError ? (

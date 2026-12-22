@@ -1,5 +1,6 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { getLlmSettings } from '@/shared/ipc/assistantApi';
-import { readEntryFolds, upsertEntryFolds, type FoldRecord } from '@/shared/ipc/foldingApi';
+import { readEntryFolds, upsertEntryFolds } from '@/shared/ipc/foldingApi';
 import type { SourceSegment } from '@/shared/types/domain';
 
 import { buildFoldInputs, type FoldSkipped } from './foldInput';
@@ -90,7 +91,7 @@ export async function generateEntryFolds({
     progress();
     return { failedSegmentUids: [], skipped: prepared.skipped };
   }
-  const profile = settings?.assistant_profile;
+  const profile = settings ? taskProfile(settings, 'folds') : null;
   if (needsSource && !profile) throw new FoldGenerationError('configuration');
   const contexts = buildFoldContexts(title, documentSegments);
   const controller = new AbortController();

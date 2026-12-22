@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { resolvePdfPageWidth } from './usePdfReaderZoom';
 
 describe('resolvePdfPageWidth', () => {
+  it('leaves room for both page edges at 100%', () => {
+    expect(resolvePdfPageWidth({ pageDisplayMode: 'single', viewportWidth: 1000, zoom: 1 }))
+      .toBe(904);
+  });
   it('fits a single page to a narrow viewport at 100% zoom', () => {
     expect(resolvePdfPageWidth({
       pageDisplayMode: 'single',

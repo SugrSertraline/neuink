@@ -1,4 +1,6 @@
 pub mod commands;
+pub mod services;
+mod performance;
 pub mod storage;
 pub mod translation_log;
 
@@ -9,6 +11,7 @@ pub fn initialize_arxiv_gate<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     let handler: Box<dyn Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
+            performance::record_performance,
             commands::cloud_account::cloud_account,
             commands::agent_images::ingest_agent_image_bytes,
             commands::agent_images::ingest_agent_image_path,
@@ -36,11 +39,12 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
             commands::browser::browser_command,
             commands::browser::read_browser_tab,
             commands::browser::cancel_browser_read,
-            commands::onboarding::import_onboarding_paper,
             commands::pdf_text::inspect_pdf_text,
             commands::pdf_text::read_assistant_pdf_bytes,
             commands::pdf_text::cache_pdf_text,
             commands::research::get_research_settings,
+            commands::research::venue_api::fetch_ccf_catalog,
+            commands::research::venue_api::fetch_jcr_report,
             commands::selection_translation::get_selection_translation_settings,
             commands::selection_translation::registry::get_translation_services,
             commands::selection_translation::registry::save_translation_service,
@@ -144,6 +148,7 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
             commands::pdf_reader::set_segment_note_bookmark,
             commands::pdf_reader::delete_segment_note,
             commands::settings::get_llm_settings,
+            commands::service_key::reveal_service_api_key,
             commands::settings::save_llm_settings,
             commands::settings::clear_llm_settings,
             commands::settings::delete_llm_profile,
@@ -249,6 +254,7 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
             commands::translation::lifecycle::resume_entry_translation,
             commands::translation::lifecycle::cancel_translation_task,
             commands::translation::read_entry_translation,
+            commands::translation::acquire_reader_model_slot,
             commands::translation::run_entry_translation,
             commands::translation::translate_entry_segment,
             commands::translation::diagnostics::prepare_translation_model_test,

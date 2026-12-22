@@ -1,4 +1,51 @@
 use super::*;
+
+#[test]
+fn remote_return_to_confirmed_content_preserves_pending_edit_without_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut replica = Replica::open(&dir.path().join("s"), &binding(), "e").unwrap();
+    let change = |text: &str, revision| RemoteChange {
+        object_id: "n".into(),
+        kind: ObjectKind::Note,
+        content: Some(json!(text)),
+        deleted: false,
+        revision,
+    };
+    replica.receive(&change("base", 1)).unwrap();
+    replica.edit("n", ObjectKind::Note, Some(&json!("first edit"))).unwrap();
+    let frozen = replica.pending().unwrap().remove(0);
+    replica.edit("n", ObjectKind::Note, Some(&json!("latest edit"))).unwrap();
+    replica.receive(&change("other device", 2)).unwrap();
+    assert_eq!(replica.conflict_count().unwrap(), 1);
+    replica.receive(&change("base", 3)).unwrap();
+    assert_eq!(replica.conflict_count().unwrap(), 0);
+    let pending = replica.pending().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].base_revision, Some(3));
+    assert_ne!(pending[0].operation_id, frozen.operation_id);
+    assert_eq!(pending[0].mutation, Mutation::Put { content: json!("latest edit") });
+    assert_eq!(replica.cursor().unwrap(), 3);
+}
+
+#[test]
+fn local_edit_matching_latest_conflict_converges_without_another_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut replica = Replica::open(&dir.path().join("s"), &binding(), "e").unwrap();
+    replica.observe_workspace("n", ObjectKind::Note, Some(&json!("local"))).unwrap();
+    let frozen = replica.pending().unwrap().remove(0);
+    replica.receive(&RemoteChange {
+        object_id: "n".into(), kind: ObjectKind::Note,
+        content: Some(json!("remote")), deleted: false, revision: 2,
+    }).unwrap();
+    replica.observe_workspace("n", ObjectKind::Note, Some(&json!("remote"))).unwrap();
+    assert_eq!(replica.conflict_count().unwrap(), 0);
+    assert!(replica.pending().unwrap().is_empty());
+    replica.acknowledge(&frozen.operation_id, 1).unwrap();
+    assert_eq!(replica.confirmed_content("n").unwrap(), Some(json!("remote")));
+    replica.observe_workspace("n", ObjectKind::Note, Some(&json!("later"))).unwrap();
+    assert_eq!(replica.pending().unwrap()[0].base_revision, Some(2));
+}
+
 #[test]
 fn dispatch_requires_the_exact_bound_identity_and_recovery_epoch() {
     let dir = tempfile::tempdir().unwrap();

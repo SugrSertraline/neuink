@@ -11,33 +11,27 @@ const record = (minutes: number, reading_sessions?: ReadingSession[]): EntryRead
   daily_active_ms: { '2026-10-23': minutes * 60_000 }, reading_sessions,
 });
 
-it('uses the first, last, longest and shortest period of each day across papers in chronological order', () => {
+it('counts each paper once and ignores papers outside the library', () => {
   const a = record(65, [segment('middle', 13, 40), segment('first', 10, 15), segment('short', 15, 10)]);
   const b = record(25, [segment('last', 18, 25)]);
   const result = buildReadingTrend(['b', 'a', 'a'], { a, b, ignored: record(999) }, '2026-10-23', 28);
   const day = result.days[result.days.length - 1];
   expect(day.activeMs).toBe(90 * 60_000);
-  expect(day.candle).toEqual({ open: 15 * 60_000, close: 25 * 60_000, high: 40 * 60_000, low: 10 * 60_000 });
-  expect(day.sessions.map(item => item.id)).toEqual(['first', 'middle', 'short', 'last']);
-  expect(result.days.slice(0, -1).every(item => item.candle === null)).toBe(true);
 });
 
-it('does not invent daily candles from legacy totals or partial records', () => {
+it('preserves daily totals from legacy totals or partial records', () => {
   for (const state of [record(90), record(90, [segment('known', 10, 15)])]) {
     const day = buildReadingTrend(['a'], { a: state }, '2026-10-23', 28).days.slice(-1)[0];
-    expect(day.candle).toBeNull();
-    expect(day.missingSessionMs).toBeGreaterThan(0);
     expect(day.activeMs).toBe(90 * 60_000);
   }
 });
 
-it('renders one period as equal OHLC and recomputes a growing checkpoint without double counting', () => {
+it('recomputes a growing checkpoint without double counting', () => {
   const first = segment('one', 10, 15);
   const before = buildReadingTrend(['a'], { a: record(15, [first]) }, '2026-10-23', 28).days.slice(-1)[0];
-  expect(before.candle).toEqual({ open: 900_000, close: 900_000, high: 900_000, low: 900_000 });
+  expect(before.activeMs).toBe(900_000);
   const after = buildReadingTrend(['a'], { a: record(25, [{ ...first, active_ms: 1_500_000 }]) }, '2026-10-23', 28).days.slice(-1)[0];
-  expect(after.candle?.close).toBe(1_500_000);
-  expect(after.sessions).toHaveLength(1);
+  expect(after.activeMs).toBe(1_500_000);
 });
 
 it('builds an exact rolling range across year boundaries without future dates', () => {
@@ -49,18 +43,18 @@ it('builds an exact rolling range across year boundaries without future dates', 
   expect(buildReadingTrend([], {}, '2026-01-04', 0).days).toHaveLength(7);
 });
 
-const sharedRange = (days: number) => ({ daysByMode: { bar: days, line: days, heatmap: days, candle: days } });
+const sharedRange = (days: number) => ({ daysByMode: { bar: days, line: days, heatmap: days } });
 
 it('migrates old chart preferences into independent ranges and bounds each range', () => {
   for (const [stored, days] of [[{ mode: 'candle', weeks: 12 }, 84], [{ mode: 'bar', weeks: 1 }, 28], [{ days: 900 }, 90], [{ days: 1 }, 7]]) {
     window.localStorage.setItem(READING_CHART_STORAGE_KEY, JSON.stringify(stored));
     expect(readReadingChartPreferences()).toEqual(sharedRange(days as number));
   }
-  const independent = { daysByMode: { bar: 14, line: 28, heatmap: 56, candle: 90 } };
+  const independent = { daysByMode: { bar: 14, line: 28, heatmap: 56 } };
   persistReadingChartPreferences(independent);
   expect(readReadingChartPreferences()).toEqual(independent);
   window.localStorage.setItem(READING_CHART_STORAGE_KEY, JSON.stringify({ daysByMode: { bar: 900, line: 1, heatmap: 'oops' } }));
-  expect(readReadingChartPreferences()).toEqual({ daysByMode: { bar: 90, line: 7, heatmap: 28, candle: 28 } });
+  expect(readReadingChartPreferences()).toEqual({ daysByMode: { bar: 90, line: 7, heatmap: 28 } });
 });
 
 it('recovers from corrupt or unavailable preference storage', () => {

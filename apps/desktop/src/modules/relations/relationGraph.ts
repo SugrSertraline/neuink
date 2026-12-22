@@ -11,7 +11,7 @@ export const RELATION_LABELS: Record<RelationKind, string> = {
 export const RELATION_KINDS = Object.keys(RELATION_LABELS) as RelationKind[];
 export type RelationNode = {
   id: string; kind: 'tag' | 'entry' | 'note'; title: string; subtitle: string;
-  available: boolean; tag?: TagMeta; entry?: LibraryEntry; target?: NoteTarget; note?: CatalogNote;
+  available: boolean; tag?: TagMeta; branch?: number; entry?: LibraryEntry; target?: NoteTarget; note?: CatalogNote;
 };
 export type RelationEvidence = { source: SegmentRef; message: string; canLocate: boolean; anchorId: string };
 export type RelationEdge = { id: string; from: string; to: string; kind: RelationKind; evidence: RelationEvidence[] };
@@ -24,6 +24,9 @@ export const noteNodeId = (target: NoteTarget) => `note:${noteTargetKey(target)}
 export function buildRelationGraph(tags: TagMeta[], entries: LibraryEntry[], notes: CatalogNote[], trashedEntries: LibraryEntry[] = []): RelationGraph {
   const nodes = new Map<string, RelationNode>(), edges = new Map<string, RelationEdge>();
   const paths = buildTagPathById(tags);
+  // Assign branches before filtering so searching and focusing retain their colors.
+  const roots = [...new Set(Array.from(paths.values(), path => path.split('/', 1)[0]))].sort();
+  const branches = new Map(roots.map((name, index) => [name, index]));
   const activeEntries = new Map(entries.map(entry => [entry.id, entry]));
   const trash = new Map(trashedEntries.map(entry => [entry.id, entry]));
   const addEdge = (from: string, to: string, kind: RelationKind, evidence?: RelationEvidence) => {
@@ -52,10 +55,14 @@ export function buildRelationGraph(tags: TagMeta[], entries: LibraryEntry[], not
   };
   for (const tag of tags) nodes.set(tagNodeId(tag.id), {
     id: tagNodeId(tag.id), kind: 'tag', title: tag.name, subtitle: paths.get(tag.id) ?? tag.name, tag, available: true,
+    branch: branches.get((paths.get(tag.id) ?? tag.name).split('/', 1)[0]),
   });
   for (const tag of tags) if (tag.parent_id) addEdge(ensureTag(tag.parent_id), tagNodeId(tag.id), 'hierarchy');
   for (const entry of entries) {
+    // A paper spanning multiple branches has no single representative color.
+    const assigned = new Set(entry.tagIds.map(id => nodes.get(tagNodeId(id))?.branch));
     nodes.set(entryNodeId(entry.id), { id: entryNodeId(entry.id), kind: 'entry', title: entry.title,
+      branch: assigned.size === 1 ? assigned.values().next().value : undefined,
       subtitle: entry.pdfFileName ?? '无 PDF', entry, available: true });
     // Only stored assignments are edges. Inherited ancestor counts aren't extra assignments.
     for (const id of new Set(entry.tagIds)) addEdge(ensureTag(id), entryNodeId(entry.id), 'membership');

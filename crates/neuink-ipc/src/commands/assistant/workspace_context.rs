@@ -2,7 +2,7 @@ use super::{
     clamp_context_budget, read_entry_assistant_context_from_workspace,
     read_segment_content_from_workspace, trim_to_char_budget, EntryAssistantSource,
 };
-use crate::commands::segment_visual::resolve_segment_visual;
+use crate::services::segment_visual::resolve_segment_visual;
 use neuink_domain::{ContentItem, EntryId, NoteId, SegmentType, SegmentUid};
 use neuink_workspace::{Workspace, WorkspaceLayout};
 use serde::{Deserialize, Serialize};

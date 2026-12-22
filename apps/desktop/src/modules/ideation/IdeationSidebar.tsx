@@ -70,7 +70,7 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
     return () => { unregister(); setSegmentEditorDirty('ideation', owner, false); };
   }, [root, title, body, generation]);
   if (!context) return <aside className="app-sidebar p-3 text-xs">请先打开资料库。</aside>;
-  const { state, update, entryId, setEntryId, selectedCardId, setSelectedCardId, selectedSlot, selectSlot, background } = context;
+  const { state, update, entryId, setEntryId, setSelectedCardId, selectedSlot, selectSlot, background } = context;
   const accepted = new Set(state?.cards.map(card => card.id) ?? []);
   const search = query.trim().toLowerCase();
   const matches = (text: string) => !search || text.toLowerCase().includes(search);
@@ -88,7 +88,7 @@ export function IdeationSidebar({ root, entries, onOpenEntry, onOpenSource, onOp
   const addLabel = context.worksheetSection ? `加入${sectionLabel}` : context.branchTarget ? '填入空位' : branchNode ? '接入分支' : '加入方案';
   const dragProps = (data: string, card: { title: string; kind: CardKind }) => {
     const item = { workspaceRoot: root, boardId: context.activeBoard?.id ?? '', data, title: card.title, kind: card.kind, x: 0, y: 0 };
-    return { ...drag.handlers(item), onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+    return { ...drag.handlers(item), onPointerDown: (_event: React.PointerEvent<HTMLElement>) => {
       if (!context.activeBoard || ('origin' in card && card.origin === 'ai_draft') || (data.startsWith('draft:') && (!('origin' in card) || card.origin !== 'ai_reviewed'))) return;
       // Worksheet uses explicit Add buttons; dragging must not capture text selection.
     }, onClickCapture: (event: React.MouseEvent<HTMLElement>) => { if (drag.consumeDragClick()) { event.preventDefault(); event.stopPropagation(); } },

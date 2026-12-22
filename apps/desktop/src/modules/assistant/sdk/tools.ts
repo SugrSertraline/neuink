@@ -7,10 +7,11 @@ import { createBrowserTabTool } from './browserTabTool';
 import { createContextReferenceTool } from './contextReferenceTool';
 import { buildDiagramArtifact } from './diagramArtifact';
 import {
+  extractAllowedSegmentEntryIds,
   extractConversationImageIds,
   type DynamicImageRuntimeState
 } from './dynamicImageBlocks';
-import { createImageReadTool } from './imageTools';
+import { createImageReadTool, modelExplicitlyDisallowsImageInput } from './imageTools';
 import { PDF_TOOL_NAMES } from './pdfTools';
 import { assertResearchRetry } from './researchRecovery';
 import { bindPaperSelections, resolvePaperSelections } from '../research/researchPaperSelection';
@@ -275,17 +276,6 @@ export type ToolRuntimeState = {
 
 type JsonObject = Record<string, unknown>;
 
-type ToolEvidence = {
-  entry_id: string;
-  entry_title: string;
-  marker: string;
-  page: number;
-  score?: number;
-  segment_uid: string;
-  snippet?: string;
-  text?: string;
-};
-
 export async function createAssistantTools({
   historicalSourceMarkers,
   execution,
@@ -411,17 +401,27 @@ export async function createAssistantTools({
     });
   }
 
-  const allowedImageIds = extractConversationImageIds(conversationHistory, images, contextSnapshot);
+  const allowedConversationImageIds = extractConversationImageIds(conversationHistory, images);
+  const allowedSegmentEntryIds = extractAllowedSegmentEntryIds({
+    scope,
+    retrievalScope,
+    history: conversationHistory,
+    contextSnapshot
+  });
+  const canReadConversationImages = allowedConversationImageIds.size > 0;
+  const canReadPaperSegmentImages =
+    allowedSegmentEntryIds.size > 0 && !modelExplicitlyDisallowsImageInput(defaultProfile);
   if (
     enabledToolIds.has('read_image') &&
     (!activeExecution || activeExecution.agent.kind === 'main_assistant') &&
     executionDepth === 0 &&
-    allowedImageIds.size > 0
+    (canReadConversationImages || canReadPaperSegmentImages)
   ) {
     tools.read_image = createImageReadTool({
       root,
       conversationId,
-      allowedImageIds,
+      allowedConversationImageIds,
+      allowedSegmentEntryIds: canReadPaperSegmentImages ? allowedSegmentEntryIds : new Set(),
       dynamicImages,
       signal: abortSignal,
       addSource,

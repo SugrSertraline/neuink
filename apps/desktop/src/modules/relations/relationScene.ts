@@ -1,16 +1,17 @@
 import ForceGraph3D, { type ForceGraph3DInstance } from '3d-force-graph';
 import { Box3, BoxGeometry, BufferAttribute, BufferGeometry, Color, DirectionalLight, HemisphereLight, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, MeshPhongMaterial, MOUSE, OctahedronGeometry, RingGeometry, SphereGeometry, Vector3, type PerspectiveCamera } from 'three';
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { sceneData, type SceneNode, type SceneLink, type NodeProjection } from './relationSceneData';
+import { branchToken, branchTokens, sceneData, type SceneNode, type SceneLink, type NodeProjection } from './relationSceneData';
 import type { RelationGraph } from './relationGraph';
 import { createRelationPresentation, type RelationViewState } from './relationPresentation';
+import { relationLinkForces } from './relationSpacing';
 
 export type RelationScene = {
   update: (graph: RelationGraph) => void; highlight: (selected: string | null, hovered: string | null) => void;
   fit: () => void; zoom: (factor: number) => void; rotate: (horizontal: number, vertical: number) => void;
   resize: () => void; setActive: (active: boolean) => void; refreshColors: () => void; dispose: () => void;
 };
-type Callbacks = { project: (points: NodeProjection[]) => void; hover: (id: string | null) => void; select: (id: string | null) => void; lost: () => void; view?: (state: RelationViewState) => void };
+type Callbacks = { project: (points: NodeProjection[], zoom?: number) => void; hover: (id: string | null) => void; select: (id: string | null) => void; lost: () => void; view?: (state: RelationViewState) => void };
 
 /** All WebGL/camera state stays in this adapter. Rendering sleeps when the scene is idle. */
 export function createRelationScene(host: HTMLElement, viewport: HTMLElement, callbacks: Callbacks): RelationScene {
@@ -19,6 +20,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
   const meshes = new Map<string, Mesh<SphereGeometry | BoxGeometry | OctahedronGeometry, MeshPhongMaterial>>();
   const lines = new Map<string, Line<BufferGeometry, LineBasicMaterial>>();
   const pickable = new Set<string>();
+  let fittedDistance = 0;
   const neighbors = new Set<string>();
   const ring = new Mesh(new RingGeometry(1.22, 1.34, 64), new MeshBasicMaterial({ transparent: true, depthWrite: false, depthTest: false }));
   ring.visible = false; ring.raycast = () => {}; ring.renderOrder = 2;
@@ -26,14 +28,27 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
   let disposed = false, active = true, selected: string | null = null, hovered: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined, frame = 0, wakeFrame = 0, fitFrame = 0, fitPending = true;
   let width = 1, height = 1, scale = 1, signature = '', layoutReady = false;
-  const palette = { tag: '', entry: '', note: '', muted: '', line: '', accent: '', surface: '' };
+  const palette = { tag: '', entry: '', note: '', muted: '', source: '', accent: '', surface: '' };
+  const branchColors = new Map<string, string>();
+  const nodeColor = ({ data }: SceneNode) => !data.available ? palette.muted
+    : data.branch === undefined ? palette[data.kind] : branchColors.get(branchToken(data.branch)) ?? palette.tag;
+  const linkColor = (link: SceneLink) => ({
+    hierarchy: palette.tag, membership: palette.entry, ownership: palette.note, source: palette.source,
+  })[link.data.kind];
   const project = () => {
     frame = 0;
     if (disposed || !active) return;
     const view = presentation.sample(); pickable.clear(); ring.visible = false;
     const transitioning = presentation.mode === 'entering' || presentation.mode === 'leaving';
+    const spatial = presentation.mode === 'spatial';
+    const count = graph.graphData().nodes.length;
+    const small = count <= 45;
+    const densityScale = count <= 100 ? 1 : Math.max(.62, Math.min(1, Math.sqrt(width * height / count) / (44 * scale)));
     const points = graph.graphData().nodes.map(node => {
-      const position = view.positions.get(node.id) ?? new Vector3(), opacity = view.opacity.get(node.id) ?? 0;
+      const position = view.positions.get(node.id) ?? new Vector3(), depth = view.opacity.get(node.id) ?? 0;
+      const nearby = spatial && Boolean(hovered) && neighbors.has(node.id);
+      const showName = spatial && (small || node.data.kind === 'tag');
+      const opacity = nearby ? 1 : spatial && hovered ? depth * .23 : depth;
       const mesh = meshes.get(node.id);
       if (mesh) {
         mesh.position.copy(position); mesh.visible = opacity > .01;
@@ -43,8 +58,8 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
         const size = node.data.kind === 'tag' ? 1 + Math.min(node.degree, 10) * .025 : 1;
         const unitsPerPixel = 2 * camera.position.distanceTo(position) * Math.tan(camera.fov * Math.PI / 360) / height * scale;
         // Gentle zoom scaling keeps large graphs pickable and close-up nodes from filling the view.
-        const radius = Math.max(node.data.kind === 'tag' ? 4 : 1.8, Math.min(12, Math.sqrt(8 * size / unitsPerPixel * 6)));
-        const spatialSize = radius * unitsPerPixel / 8;
+        const radius = Math.max(node.data.kind === 'tag' ? 6 : 1.8, Math.min(12, Math.sqrt(8 * size / unitsPerPixel * 6)));
+        const spatialSize = radius * unitsPerPixel / 8 * (node.data.kind === 'entry' ? densityScale : 1);
         const pixelScale = (node.id === selected ? 9 : 6) * unitsPerPixel / 8;
         const visualSize = spatialSize * (1 - view.flatness) + pixelScale * view.flatness;
         mesh.scale.set(visualSize, visualSize, visualSize * (1 - view.flatness * .94));
@@ -53,21 +68,26 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
           ring.scale.setScalar(8 * visualSize); ring.material.opacity = .7;
         }
       }
-      if (opacity > .7 && !transitioning) pickable.add(node.id);
+      // Fading unrelated nodes must not interrupt pointer movement across the graph.
+      if (depth > .7 && !transitioning) pickable.add(node.id);
       const vector = position.clone().project(camera);
       return { id: node.id, x: (vector.x + 1) * width / (2 * scale), y: (1 - vector.y) * height / (2 * scale),
-        visible: opacity > .7 && vector.z > -1 && vector.z < 1 && Math.abs(vector.x) < .98 && Math.abs(vector.y) < .96,
-        depth: opacity };
+        visible: (depth > .7 || nearby || showName) && vector.z > -1 && vector.z < 1 && Math.abs(vector.x) < .98 && Math.abs(vector.y) < .96,
+        depth: showName && !hovered ? Math.max(.76, depth) : opacity };
     });
     for (const link of graph.graphData().links) {
       const line = lines.get(link.data.id), from = view.positions.get(String(endpoint(link.source))), to = view.positions.get(String(endpoint(link.target)));
       if (!line || !from || !to) continue;
       const opacity = Math.min(view.opacity.get(String(endpoint(link.source))) ?? 0, view.opacity.get(String(endpoint(link.target))) ?? 0);
-      line.visible = opacity > .01; line.material.opacity = opacity * (connected(link) ? .72 : hovered || selected ? .12 : .32);
+      line.visible = opacity > .01;
+      line.material.opacity = spatial
+        ? hovered ? connected(link) ? .95 : .055
+          : small ? .44 + opacity * .32 : (.09 + opacity * .34) * densityScale * densityScale
+        : opacity * (connected(link) ? .68 : .09);
       const attribute = line.geometry.getAttribute('position'); attribute.setXYZ(0, from.x, from.y, from.z); attribute.setXYZ(1, to.x, to.y, to.z);
       attribute.needsUpdate = true; line.geometry.computeBoundingSphere();
     }
-    callbacks.project(points);
+    callbacks.project(points, spatial && fittedDistance ? fittedDistance / Math.max(1, camera.position.distanceTo(controls.target)) : undefined);
     viewport.dataset.camera = [camera.position.x, camera.position.y, camera.position.z].map(v => v.toFixed(1)).join(',');
     viewport.dataset.frontNodes = String(pickable.size);
   };
@@ -82,7 +102,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
   const endpoint = (node: SceneLink['source']) => typeof node === 'object' ? node.id : node;
   const connected = (link: SceneLink) => [selected, hovered].some(id => id && (endpoint(link.source) === id || endpoint(link.target) === id));
   const refreshLines = () => {
-    for (const link of graph.graphData().links) lines.get(link.data.id)?.material.color.set(connected(link) ? palette.accent : palette.muted);
+    for (const link of graph.graphData().links) lines.get(link.data.id)?.material.color.set(linkColor(link));
   };
   const refreshMeshes = () => {
     neighbors.clear();
@@ -97,7 +117,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
     for (const node of graph.graphData().nodes) {
       const mesh = meshes.get(node.id); if (!mesh) continue;
       const emphasized = node.id === selected || node.id === hovered;
-      mesh.material.color.set(node.data.available ? palette[node.data.kind] : palette.muted);
+      mesh.material.color.set(nodeColor(node));
       mesh.material.color.lerp(new Color(palette.surface), focus && !neighbors.has(node.id) ? .6 : .1);
       mesh.material.emissive.copy(mesh.material.color).multiplyScalar(emphasized ? .12 : .025);
     }
@@ -106,9 +126,12 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
   };
   const refreshColors = () => {
     const style = getComputedStyle(viewport), token = (name: string) => style.getPropertyValue(name).trim();
-    Object.assign(palette, { tag: token('--chart-1'), entry: token('--chart-3'), note: token('--warning'), muted: token('--muted-foreground'), line: token('--border'), accent: token('--primary'), surface: token('--card') });
+    for (const name of branchTokens) branchColors.set(name, token(name));
+    Object.assign(palette, { tag: token('--chart-1'), entry: token('--chart-3'), note: token('--warning'), muted: token('--muted-foreground'), source: token('--relation-violet'), accent: token('--primary'), surface: token('--card') });
     refreshMeshes();
   };
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  let resized = false;
   const presentation = createRelationPresentation({ camera, target: controls.target, nodes: () => graph.graphData().nodes,
     links: () => graph.graphData().links, size: () => ({ width, height, scale }), changed: wake,
     stateChanged: state => {
@@ -116,6 +139,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
       controls.enableRotate = state.mode === 'spatial';
       controls.mouseButtons.LEFT = state.mode === 'planar' ? MOUSE.PAN : MOUSE.ROTATE;
       controls.enabled = active && (state.mode === 'spatial' || state.mode === 'planar');
+      if (state.mode === 'spatial' && resized) scheduleResize();
       callbacks.view?.(state);
     },
   });
@@ -123,26 +147,43 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
     if (disposed) return;
     const nodes = graph.graphData().nodes;
     if (!nodes.length || nodes.some(node => !Number.isFinite(node.x))) return;
+    resized = false;
     const points = nodes.map(node => new Vector3(node.x, node.y, node.z));
     const center = new Box3().setFromPoints(points).getCenter(new Vector3());
     const direction = camera.position.clone().sub(controls.target).normalize();
     const right = new Vector3(1, 0, 0).applyQuaternion(camera.quaternion), up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-    const tanY = Math.tan(camera.fov * Math.PI / 360) * Math.max(.3, (height - 130) / height);
-    const tanX = Math.tan(camera.fov * Math.PI / 360) * camera.aspect * Math.max(.3, (width - 220) / width);
+    // The floating controls reach into the middle of a narrow canvas.
+    const verticalPadding = (width / scale < 880 ? 120 : 90) * scale;
+    const tanY = Math.tan(camera.fov * Math.PI / 360) * Math.max(.3, (height - verticalPadding) / height);
+    const tanX = Math.tan(camera.fov * Math.PI / 360) * camera.aspect * Math.max(.3, (width - 148 * scale) / width);
     const distance = Math.max(90, ...points.map(point => { const offset = point.clone().sub(center); return offset.dot(direction) + Math.max((Math.abs(offset.dot(right)) + 10) / tanX, (Math.abs(offset.dot(up)) + 10) / tanY); }));
+    fittedDistance = distance;
     camera.position.copy(center).addScaledVector(direction, distance); controls.target.copy(center); controls.update(); wake();
   };
+  function scheduleResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (resized && active && !disposed && !fitPending && presentation.mode === 'spatial') fit();
+    }, 110);
+  }
   const resize = () => {
     const rect = viewport.getBoundingClientRect();
     if (!rect.width || !rect.height || disposed) return;
-    const changedSize = width !== rect.width || height !== rect.height;
-    scale = viewport.offsetWidth ? rect.width / viewport.offsetWidth : 1;
+    const nextScale = viewport.offsetWidth ? rect.width / viewport.offsetWidth : 1;
+    const changedSize = width !== rect.width || height !== rect.height || scale !== nextScale;
+    scale = nextScale;
     width = rect.width; height = rect.height;
     // The library picks objects in client pixels. Cancel inherited CSS zoom locally.
     host.style.zoom = String(1 / scale); host.style.width = `${width}px`; host.style.height = `${height}px`;
-    graph.width(width).height(height); if (changedSize && layoutReady) presentation.resize(); wake();
+    graph.width(width).height(height);
+    if (changedSize && layoutReady) {
+      resized = true;
+      presentation.resize();
+      if (presentation.mode === 'spatial') scheduleResize();
+    }
+    wake();
   };
-  const start = () => { callbacks.hover(null); wake(); };
+  const start = () => { if (presentation.mode === 'spatial') resized = false; callbacks.hover(null); wake(); };
   const lost = (event: Event) => { event.preventDefault(); callbacks.lost(); };
   const cancelInteraction = () => {
     // OrbitControls has no public cancel method. Release captured pointers and reset its event state.
@@ -155,6 +196,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
   const dispose = () => {
     if (disposed) return; disposed = true;
     presentation.dispose();
+    clearTimeout(resizeTimer);
     clearTimeout(timer); cancelAnimationFrame(frame); cancelAnimationFrame(wakeFrame); cancelAnimationFrame(fitFrame);
     controls.removeEventListener('start', start); controls.removeEventListener('change', wake);
     renderer.domElement.removeEventListener('webglcontextlost', lost);
@@ -174,12 +216,11 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
       .onNodeClick(node => { if (!disposed && pickable.has(node.id)) callbacks.select(node.id); })
       .onBackgroundClick(() => { if (!disposed && presentation.mode === 'spatial') callbacks.select(null); });
     graph.d3Force('charge')?.strength(-380);
-    graph.d3Force('link')?.distance(115);
     // A gentle centering force keeps unclassified papers from pushing the whole map far away.
     let forceNodes: SceneNode[] = [];
     const gravity = Object.assign((alpha: number) => {
       for (const node of forceNodes) {
-        const pull = node.degree ? .012 : .035;
+        const pull = node.degree ? .012 : .075;
         node.vx = (node.vx ?? 0) - (node.x ?? 0) * pull * alpha;
         node.vy = (node.vy ?? 0) - (node.y ?? 0) * pull * alpha;
         node.vz = (node.vz ?? 0) - (node.z ?? 0) * pull * alpha;
@@ -203,17 +244,24 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
     update(data) {
       const nextSignature = JSON.stringify([data.nodes.map(node => node.id).sort(), data.edges.map(edge => edge.id).sort()]);
       if (signature === nextSignature) {
-        const byId = new Map(data.nodes.map(node => [node.id, node])); graph.graphData().nodes.forEach(node => { node.data = byId.get(node.id)!; }); refreshMeshes(); return;
+        const byId = new Map(data.nodes.map(node => [node.id, node]));
+        for (const node of graph.graphData().nodes) node.data = byId.get(node.id)!;
+        refreshMeshes(); return;
       }
       signature = nextSignature; fitPending = true; layoutReady = false;
+      resized = false;
       presentation.reset();
       const next = sceneData(data, graph.graphData().nodes);
+      const forces = relationLinkForces(next.nodes);
+      const linkForce = graph.d3Force('link');
+      linkForce?.distance(forces.distance);
+      linkForce?.strength(forces.strength);
       graph.graphData({ nodes: [], links: [] });
       meshes.forEach(mesh => { mesh.geometry.dispose(); mesh.material.dispose(); }); meshes.clear();
       lines.forEach(line => { line.geometry.dispose(); line.material.dispose(); }); lines.clear(); pickable.clear();
       graph.nodeThreeObject(node => {
         const geometry = node.data.kind === 'tag' ? new SphereGeometry(8, 20, 16) : node.data.kind === 'entry' ? new BoxGeometry(10, 13, 4) : new OctahedronGeometry(8);
-        const material = new MeshPhongMaterial({ color: new Color(node.data.available ? palette[node.data.kind] : palette.muted).lerp(new Color(palette.surface), .1), shininess: 12, specular: new Color('#333333'), transparent: true, opacity: node.data.available ? 1 : .55 });
+        const material = new MeshPhongMaterial({ color: new Color(nodeColor(node)).lerp(new Color(palette.surface), .1), shininess: 12, specular: new Color('#333333'), transparent: true, opacity: node.data.available ? 1 : .55 });
         const mesh = new Mesh(geometry, material); if (node.data.kind === 'entry') mesh.rotation.set(.12, .24, -.08);
         mesh.userData.baseRotation = mesh.quaternion.clone();
         const raycast = mesh.raycast; mesh.raycast = (ray, hits) => { if (pickable.has(node.id)) raycast.call(mesh, ray, hits); };
@@ -221,7 +269,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
         meshes.set(node.id, mesh); return mesh;
       }).linkThreeObject(link => {
         const geometry = new BufferGeometry(); geometry.setAttribute('position', new BufferAttribute(new Float32Array(6), 3));
-        const line = new Line(geometry, new LineBasicMaterial({ color: connected(link) ? palette.accent : palette.muted, transparent: true, opacity: .25, depthWrite: false }));
+        const line = new Line(geometry, new LineBasicMaterial({ color: linkColor(link), transparent: true, opacity: .25, depthWrite: false }));
         line.raycast = () => {}; lines.set(link.data.id, line); return line;
       }).warmupTicks(next.nodes.length > 300 ? 60 : 90).graphData(next);
       wake();
@@ -243,7 +291,7 @@ export function createRelationScene(host: HTMLElement, viewport: HTMLElement, ca
       if (disposed) return;
       active = value;
       presentation.setActive(value);
-      if (value) { controls.enabled = presentation.mode === 'spatial' || presentation.mode === 'planar'; resize(); scheduleFit(); wake(); }
+      if (value) { controls.enabled = presentation.mode === 'spatial' || presentation.mode === 'planar'; resize(); scheduleFit(); if (resized) scheduleResize(); wake(); }
       else { cancelInteraction(); controls.enabled = false; graph.pauseAnimation(); clearTimeout(timer); cancelAnimationFrame(frame); cancelAnimationFrame(wakeFrame); cancelAnimationFrame(fitFrame); frame = 0; wakeFrame = 0; fitFrame = 0; viewport.dataset.rendering = 'paused'; }
     },
     dispose,

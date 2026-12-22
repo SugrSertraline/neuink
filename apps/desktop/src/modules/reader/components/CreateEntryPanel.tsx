@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { RecoveryEditorContext } from '@/shared/lib/recoveryEditorContext';
 import { open } from '@tauri-apps/plugin-dialog';
-import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import {
   Archive,
   ChevronDown,
@@ -49,6 +49,7 @@ import {
 } from '../../library/utils/tagSelection';
 
 type CreateEntryPanelProps = {
+  workspaceRoot?: string | null;
   parserEndpoint: string;
   tags: TagMeta[];
   onCreateEntry: (request: CreateEntryRequest) => Promise<CreateEntryResult | undefined>;
@@ -59,6 +60,7 @@ type CreateEntryPanelProps = {
 };
 
 export function CreateEntryPanel({
+  workspaceRoot,
   parserEndpoint,
   tags,
   onCreateEntry,
@@ -612,6 +614,7 @@ export function CreateEntryPanel({
 
                 <div className="border-t pt-5">
                   <EntryFieldsEditor
+                    workspaceRoot={workspaceRoot}
                     disabled={createState === 'creating'}
                     fields={fields}
                     onFieldsChange={setFields}
@@ -655,7 +658,7 @@ function CreationStateBadge({
   state: 'idle' | 'ready' | 'creating' | 'failed';
 }) {
   if (state === 'creating') {
-    return <Badge className="bg-blue-100 text-blue-700 ring-1 ring-blue-200">创建中</Badge>;
+    return <Badge variant="info">创建中</Badge>;
   }
   if (state === 'failed') {
     return <Badge variant="destructive">失败</Badge>;

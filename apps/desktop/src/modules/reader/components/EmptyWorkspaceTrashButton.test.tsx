@@ -3,8 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { TrashItem } from '@/shared/types/domain';
 import { listTrashItems } from '@/shared/ipc/workspaceApi';
-import { readNoteCatalog } from '@/shared/ipc/noteCatalogApi';
-import { listTagArchives, purgeTagArchive } from '@/shared/ipc/tagReadingApi';
+import { readNoteCatalog, notifyNotesChanged } from '@/shared/ipc/noteCatalogApi';
+import { listTagArchives, purgeTagArchive, notifyTagArchivesChanged } from '@/shared/ipc/tagReadingApi';
+import { ToastContext } from '@/shared/hooks/useToast';
 import { purgeTagNote } from '@/shared/ipc/noteOwnerApi';
 import { EmptyWorkspaceTrashButton } from './EmptyWorkspaceTrashButton';
 import { planEmptyTrash, runTrashPurge } from './emptyWorkspaceTrash';
@@ -27,9 +28,12 @@ beforeEach(() => {
 afterEach(cleanup);
 const setup = () => {
   const purgeEntry = vi.fn(), purgeItem = vi.fn();
-  render(<EmptyWorkspaceTrashButton root="test" externalIds={new Set()} onPurgeEntry={purgeEntry} onPurgeItem={purgeItem} />);
+  const notify = vi.fn(() => 'toast');
+  render(<ToastContext.Provider value={{ notify, dismiss: vi.fn() }}>
+    <EmptyWorkspaceTrashButton root="test" externalIds={new Set()} onPurgeEntry={purgeEntry} onPurgeItem={purgeItem} />
+  </ToastContext.Provider>);
   fireEvent.click(screen.getByRole('button', { name: '清空回收站' }));
-  return { purgeEntry, purgeItem };
+  return { purgeEntry, purgeItem, notify };
 };
 
 it('loads a confirmation snapshot and cancel performs no mutations', async () => {
@@ -57,9 +61,12 @@ it('clears all categories and does not purge archived tag notes twice', async ()
     target: { owner: { kind: 'tag_reading', tag_id: id }, note_id: 'note' },
     title: id, owner_title: id, updated_at: '', deleted_at: 'now', revision: 'v1', links: [], error: null
   })) });
-  const { purgeEntry } = setup();
+  const { purgeEntry, notify } = setup();
   fireEvent.click(await screen.findByRole('button', { name: '确认清空' }));
-  await screen.findByText('已清理 3 项，清理完成。');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(notify).toHaveBeenCalledWith({ title: '已清理 3 项', tone: 'success' });
+  expect(notifyNotesChanged).toHaveBeenCalledExactlyOnceWith('test');
+  expect(notifyTagArchivesChanged).toHaveBeenCalledExactlyOnceWith('test');
   expect(purgeEntry).toHaveBeenCalledExactlyOnceWith('local');
   expect(purgeTagNote).toHaveBeenCalledExactlyOnceWith('test', 'active', 'note', 'v1');
   expect(purgeTagArchive).toHaveBeenCalledExactlyOnceWith('test', 'archive');
@@ -70,7 +77,35 @@ it('continues past a failure and reports remaining items', async () => {
   const result = await runTrashPurge([{ label: 'first', run: () => { throw new Error('locked'); } },
     { label: 'second', run: next }], () => true, vi.fn());
   expect(next).toHaveBeenCalledOnce();
-  expect(result).toEqual({ succeeded: 1, failures: ['first：locked'] });
+  expect(result).toMatchObject({ succeeded: 1, failures: ['first：locked'] });
+});
+
+it('retries only approved failures and never repeats a success or adds newly trashed items', async () => {
+  vi.mocked(listTrashItems).mockResolvedValueOnce([record('local'), record('locked')])
+    .mockResolvedValueOnce([record('locked'), record('new')]);
+  const { purgeEntry, notify } = setup();
+  purgeEntry.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('文件占用'));
+  fireEvent.click(await screen.findByRole('button', { name: '确认清空' }));
+  await screen.findByText('locked：文件占用');
+  expect(screen.queryByText('刷新列表')).toBeNull();
+  expect(notify).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '重试失败项' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(purgeEntry.mock.calls).toEqual([['local'], ['locked'], ['locked']]);
+  expect(notify).toHaveBeenCalledExactlyOnceWith({ title: '已清理 2 项', tone: 'success' });
+});
+
+it('does not retry a restored and re-deleted entry or one now managed by an external source', async () => {
+  vi.mocked(listTrashItems).mockResolvedValueOnce([record('old'), record('protected')])
+    .mockResolvedValueOnce([{ ...record('old'), deleted_at: 'later' }, { ...record('protected'), source_managed: true }]);
+  const { purgeEntry, notify } = setup();
+  purgeEntry.mockRejectedValue(new Error('locked'));
+  fireEvent.click(await screen.findByRole('button', { name: '确认清空' }));
+  fireEvent.click(await screen.findByRole('button', { name: '重试失败项' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'info', title: '已清理 0 项，跳过 2 项' }));
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull();
+  expect(purgeEntry).toHaveBeenCalledTimes(2);
 });
 
 it('does not continue mutations after the workspace changes', async () => {
@@ -85,15 +120,26 @@ it('blocks confirmation on read failure and allows retry', async () => {
   setup();
   await screen.findByRole('alert');
   expect(screen.queryByRole('button', { name: '确认清空' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '刷新列表' }));
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '确认清空' }).hasAttribute('disabled')).toBe(false));
 });
 
-it('disables confirmation when empty', async () => {
+it('omits destructive actions when empty', async () => {
   vi.mocked(listTrashItems).mockResolvedValue([]);
-  setup();
-  await screen.findByText('没有可清空的内容。');
-  expect(screen.getByRole('button', { name: '确认清空' }).hasAttribute('disabled')).toBe(true);
+  const { notify } = setup();
+  await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: '没有可清空的内容', tone: 'info' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button', { name: '确认清空' })).toBeNull();
+});
+
+it('explains a protected-only trash without requiring a dismiss click', async () => {
+  vi.mocked(listTrashItems).mockResolvedValue([{ ...record('external'), source_managed: true }]);
+  const { notify, purgeEntry } = setup();
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+    tone: 'info', description: '已保留 1 个来源管理条目及其记录。'
+  })));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(purgeEntry).not.toHaveBeenCalled();
 });
 
 it('prevents duplicate submission and closing during deletion', async () => {
@@ -106,7 +152,8 @@ it('prevents duplicate submission and closing during deletion', async () => {
   fireEvent.click(screen.getByRole('button', { name: '正在清空…' }));
   expect(purgeEntry).toHaveBeenCalledOnce();
   finish();
-  await screen.findByText('已清理 1 项，清理完成。');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByText('刷新列表')).toBeNull();
 });
 
 it('keeps unsaved notes safe', async () => {

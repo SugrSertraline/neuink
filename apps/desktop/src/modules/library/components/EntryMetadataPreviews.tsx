@@ -1,106 +1,53 @@
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
-import { Badge } from '@/components/ui/badge';
-import { useState } from 'react';
-import { useTagPreferences } from '@/shared/components/TagPreferencesProvider';
-import { getEntryTagLabel, getVisibleEntryTags } from '@/shared/lib/tagPreferences';
-import { TagDisplaySettingsMenu } from './TagDisplaySettingsMenu';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { StatusBadge, TagBadges } from '@/modules/reader/components/EntryDisplay';
+import type { LibraryEntry } from './LibrarySidebar';
+import { dateLabel, groupMetadata } from './entryMetadata';
 
-const DESCRIPTION_PREVIEW_LENGTH = 240;
+function compactRating([name, value]: [string, string]) {
+  if (name === '收录情况') return value;
+  const label = name.replace(/ 等级$| ?分区$/, '');
+  return value.startsWith(label) ? value : `${label} ${value}`;
+}
+
+export function EntrySidebarSummary({ entry }: { entry: LibraryEntry }) {
+  const { byline, ratings, details, description } = useMemo(() => groupMetadata(entry.fields), [entry.fields]);
+  const author = byline.find(([key]) => key === '作者')?.[1];
+  const publication = [...new Set(byline.filter(([key]) => key !== '作者').map(([, value]) => value))].join(' · ');
+  const reading = details.find(([key]) => key === '阅读状态')?.[1];
+  const added = dateLabel(entry.createdAt, '添加');
+  const ranking = ratings.map(compactRating).join(' · ');
+
+  return <div role="group" aria-label="条目摘要" className="min-w-0 space-y-1.5 text-xs">
+    <div className="line-clamp-2 text-[13px] font-semibold leading-5 [overflow-wrap:anywhere]" title={entry.title}>{entry.title}</div>
+    {(author || publication || ranking) && <div className="min-w-0 leading-[1.6] text-muted-foreground">
+      {author && <p className="truncate" title={author}>{author}</p>}
+      {publication && <p className="truncate" title={publication}>{publication}</p>}
+      {ranking && <p className="line-clamp-2 text-foreground [overflow-wrap:anywhere]" title={ranking}>{ranking}</p>}
+    </div>}
+    {!byline.length && description && <p className="line-clamp-2 leading-5 text-muted-foreground [overflow-wrap:anywhere]">{description}</p>}
+    {entry.tags.length > 0 && <TagBadges tags={entry.tags} compact />}
+    {(entry.pdfFileName || reading || added) && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+      {entry.pdfFileName && <StatusBadge status={entry.status} />}
+      {reading && <span className="truncate" title={reading}>{reading}</span>}
+      {added && <span className="whitespace-nowrap tabular-nums">{added}</span>}
+    </div>}
+  </div>;
+}
+
 const VISIBLE_TAG_LIMIT = 10;
-const VISIBLE_FIELD_LIMIT = 2;
 
-export function CompactEntryDescription({ description }: { description: string }) {
-  const normalized = description.trim();
-  const truncated = normalized.length > DESCRIPTION_PREVIEW_LENGTH;
-  const preview = truncated ? `${normalized.slice(0, DESCRIPTION_PREVIEW_LENGTH).trimEnd()}...` : normalized;
-
-  return (
-    <div className="grid h-[5.75rem] min-w-0 grid-rows-[minmax(0,1fr)_auto] text-xs leading-5">
-      <p className="line-clamp-3 whitespace-pre-wrap break-words">{preview}</p>
-      {truncated ? (
-        <HoverCard>
-          <HoverCardTrigger asChild openOnClick>
-            <button className="text-left text-[11px] text-primary hover:underline" type="button">
-              还有 {normalized.length - DESCRIPTION_PREVIEW_LENGTH} 字未显示
-            </button>
-          </HoverCardTrigger>
-          <HoverCardContent align="start" className="w-[34rem] whitespace-pre-wrap text-xs">
-            {normalized}
-          </HoverCardContent>
-        </HoverCard>
-      ) : null}
-    </div>
-  );
-}
-
-export function CompactEntryTags({ tags }: { tags: string[] }) {
+export function CompactEntryTags({ tags, children }: { tags: string[]; children?: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
-  const { preferences } = useTagPreferences();
-  const displayTags = getVisibleEntryTags(tags, preferences.onlyMostSpecificTags);
-  const hiddenAncestors = new Set(tags).size - displayTags.length;
-  const visible = expanded ? displayTags : displayTags.slice(0, VISIBLE_TAG_LIMIT);
-  const hiddenCount = Math.max(0, displayTags.length - VISIBLE_TAG_LIMIT);
-
-  return (
-    <div className="grid min-h-12 min-w-0 grid-rows-[minmax(0,1fr)_auto]">
-      <div className="flex min-w-0 flex-wrap content-start items-center gap-1 overflow-hidden">
-        {visible.map((tag) => (
-          <Badge className="min-w-0 max-w-full shrink justify-start" key={tag} title={tag} variant="secondary">
-            <span className="min-w-0 truncate">{getEntryTagLabel(tag, displayTags)}</span>
-          </Badge>
-        ))}
-      </div>
-      <div className="flex min-w-0 items-center justify-end gap-1 pt-1">
-        {hiddenAncestors > 0 ? <span className="mr-auto text-[11px] text-muted-foreground">已隐藏 {hiddenAncestors} 个上级标签</span> : null}
-        <TagDisplaySettingsMenu />
-        {hiddenCount > 0 ? (
-        <button
-          aria-label={expanded ? '收起标签' : `展开全部 ${displayTags.length} 个标签`}
-          className="justify-self-end rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-          type="button"
-          onClick={() => setExpanded((current) => !current)}
-        >
-          {expanded ? '收起' : '…'}
-        </button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-export function CompactEntryFields({ fields }: { fields: Array<[string, string]> }) {
-  const visible = fields.slice(0, VISIBLE_FIELD_LIMIT);
-  const hidden = fields.slice(VISIBLE_FIELD_LIMIT);
-
-  return (
-    <div className="grid h-[4.5rem] min-w-0 grid-rows-[minmax(0,1fr)_auto]">
-      <div className="grid content-start gap-1 overflow-hidden">
-        {visible.map(([key, value]) => (
-          <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-2 text-xs" key={key}>
-            <span className="truncate font-medium text-foreground" title={key}>{key}</span>
-            <span className="truncate text-muted-foreground" title={value}>{value}</span>
-          </div>
-        ))}
-      </div>
-      {hidden.length > 0 ? (
-        <HoverCard>
-          <HoverCardTrigger asChild openOnClick>
-            <button className="w-fit text-left text-[11px] text-primary hover:underline" type="button">
-              还有 {hidden.length} 项未显示
-            </button>
-          </HoverCardTrigger>
-          <HoverCardContent align="start" className="w-[34rem]">
-            <dl className="grid gap-3 text-xs">
-              {fields.map(([key, value]) => (
-                <div className="min-w-0" key={key}>
-                  <dt className="font-medium text-foreground">{key}</dt>
-                  <dd className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </HoverCardContent>
-        </HoverCard>
-      ) : <span />}
-    </div>
-  );
+  const visible = expanded ? tags : tags.slice(0, VISIBLE_TAG_LIMIT);
+  return <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
+    {visible.map(path => <span key={path}
+      className="entry-overview-breakable min-w-0 rounded-md bg-secondary px-2 py-1 text-xs text-secondary-foreground">{path}</span>)}
+    {tags.length > VISIBLE_TAG_LIMIT && <Button type="button" size="xs" variant="ghost"
+      aria-expanded={expanded} aria-label={expanded ? '收起标签' : `展开全部 ${tags.length} 个标签`}
+      onClick={() => setExpanded(value => !value)}>
+      {expanded ? '收起标签' : `另有 ${tags.length - VISIBLE_TAG_LIMIT} 个标签`}
+    </Button>}
+    {children}
+  </div>;
 }

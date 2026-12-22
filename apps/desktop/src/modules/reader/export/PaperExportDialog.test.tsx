@@ -66,7 +66,7 @@ describe('PaperExportDialog', () => {
     mocks.inspect.mockResolvedValue({ ...report, ...counts, requires_draft: true,
       issues: [{ segment_uid: 's1', page: 2, message: notice }] });
     render(view());
-    await screen.findByText('查看 1 项内容检查结果');
+    await screen.findByText('内容检查结果（1）');
     expect(exportButton().disabled).toBe(false);
     expect(exportButton().textContent).toBe('继续导出（含待核对内容）');
     const description = document.getElementById(exportButton().getAttribute('aria-describedby')!);
@@ -238,15 +238,13 @@ describe('PaperExportDialog', () => {
     let resolve!: (value: PaperExportInspection) => void;
     mocks.inspect.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
     render(view());
-    const summary = await screen.findByText('查看 60 项内容检查结果');
-    fireEvent.click(summary);
-    const details = summary.closest('details')!;
-    await waitFor(() => expect(details.open).toBe(true));
+    const results = await screen.findByRole('region', { name: '内容检查结果' });
+    expect(results.querySelector('summary')).toBeNull();
+    expect(results.textContent).toContain('内容检查结果（60）');
     const body = screen.getByRole('region', { name: '导出选项和检查结果' });
     fireEvent.click(screen.getByRole('switch', { name: '显示逐段来源编号' }));
     await screen.findByText('正在重新检查，结果更新前不可导出…');
-    expect(screen.getByText('查看 60 项内容检查结果').closest('details')).toBe(details);
-    expect(details.open).toBe(true);
+    expect(screen.getByRole('region', { name: '内容检查结果' })).toBe(results);
     expect(screen.getByText('第 60 页 · 图片待核对 59')).toBeTruthy();
     expect(screen.getByRole('region', { name: '导出选项和检查结果' })).toBe(body);
     expect(exportButton().disabled).toBe(true);
@@ -255,7 +253,7 @@ describe('PaperExportDialog', () => {
     expect(mocks.save).not.toHaveBeenCalled();
     resolve({ ...report, issues, missing_assets: 60, requires_draft: true, fingerprint: 'new-snapshot' });
     await waitFor(() => expect(exportButton().disabled).toBe(false));
-    expect(details.open).toBe(true);
+    expect(screen.getByRole('region', { name: '内容检查结果' })).toBe(results);
     fireEvent.click(exportButton());
     await waitFor(() => expect(mocks.export).toHaveBeenCalled());
     expect(mocks.export.mock.calls[0][0]).toMatchObject({ expected_fingerprint: 'new-snapshot', allow_draft: true });
@@ -280,7 +278,7 @@ describe('PaperExportDialog', () => {
   it('does not show the previous entry inspection in a new context', async () => {
     mocks.inspect.mockResolvedValueOnce({ ...report, issues: [{ segment_uid: 's1', page: 1, message: '旧条目检查提示' }] });
     const { rerender } = render(view());
-    await screen.findByText('查看 1 项内容检查结果');
+    await screen.findByText('内容检查结果（1）');
     mocks.inspect.mockReturnValueOnce(new Promise(() => {}));
     rerender(view('entry-2'));
     expect(screen.queryByText('第 1 页 · 旧条目检查提示')).toBeNull();

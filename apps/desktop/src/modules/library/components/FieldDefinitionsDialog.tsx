@@ -31,7 +31,7 @@ export function useFieldDefinitions(root?: string | null) {
   return { definitions: current.definitions, error: current.error, loading: current.loading, retry: () => setAttempt(n => n + 1) };
 }
 
-export function FieldDefinitionsDialog({ root, scopeKey = 'settings', ownerId = 'settings', definitions, onChanged, disabled, page = false }: { root: string; scopeKey?: string; ownerId?: string; definitions: FieldDefinition[]; onChanged: () => void; disabled?: boolean; page?: boolean }) {
+export function FieldDefinitionsDialog({ root, scopeKey = 'settings', definitions, onChanged, disabled, page = false }: { root: string; scopeKey?: string; ownerId?: string; definitions: FieldDefinition[]; onChanged: () => void; disabled?: boolean; page?: boolean }) {
   const [open, setOpen] = useState(page), [draft, setDraft] = useState<FieldDefinition[]>(() => page ? definitions.map(d => ({ ...d, options: [...d.options] })) : []), [baseline, setBaseline] = useState<FieldDefinition[]>(() => page ? definitions : []);
   const owner = useId();
   const rootRef = useRef(root); rootRef.current = root;

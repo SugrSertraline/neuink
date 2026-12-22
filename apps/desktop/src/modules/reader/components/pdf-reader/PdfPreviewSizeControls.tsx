@@ -1,11 +1,10 @@
 import { useId } from 'react';
-import { Button } from '@/components/ui/button';
 import {
   PDF_PREVIEW_FONT_MIN, PDF_PREVIEW_FONT_MAX, PDF_PREVIEW_SIZE_MIN, PDF_PREVIEW_SIZE_MAX,
   normalizePdfPreviewFontSize, normalizePdfPreviewSize, type ReaderPreferences,
 } from '@/shared/lib/readerPreferences';
 
-/** Reader preferences own persistence; native sliders own arrows/drag, the popover owns scrolling. */
+/** Reader preferences own persistence; native sliders own arrows/drag, the configuration body owns scrolling. */
 export function PdfPreviewSizeControls({ preferences, onChange }: {
   preferences: ReaderPreferences; onChange: (preferences: ReaderPreferences) => void;
 }) {
@@ -17,11 +16,7 @@ export function PdfPreviewSizeControls({ preferences, onChange }: {
     { key: 'pdfHoverPreviewSize', label: '预览卡片大小', value: size, min: PDF_PREVIEW_SIZE_MIN, max: PDF_PREVIEW_SIZE_MAX },
   ] as const;
   return <section aria-label="PDF 预览大小" className="grid gap-2 border-t px-2 pt-2">
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-xs font-medium text-muted-foreground">预览大小</span>
-      <Button size="xs" variant="ghost" disabled={font === 100 && size === 100}
-        onClick={() => onChange({ ...preferences, pdfHoverPreviewFontSize: 100, pdfHoverPreviewSize: 100 })}>恢复默认大小</Button>
-    </div>
+    <span className="text-xs font-medium text-muted-foreground">预览大小</span>
     {controls.map(control => <div key={control.key} className="grid gap-1">
       <div className="flex justify-between gap-2 text-xs">
         <label htmlFor={`${id}-${control.key}`}>{control.label}</label>

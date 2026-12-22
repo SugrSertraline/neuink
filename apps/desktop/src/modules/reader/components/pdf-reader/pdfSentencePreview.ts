@@ -1,36 +1,52 @@
-import type { PreviewAnchor } from '@/components/ui/pointer-preview';
-import { alignSavedTranslation } from '../../translation/sentenceAlignment';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { alignHoverTranslation } from '../../translation/sentenceAlignment';
 import type { PdfSentenceGeometry } from './pdfSentenceHover';
 import type { SegmentRegionItem } from './types';
 
-export type PdfSentenceHover = { regionId: string; sentence: PdfSentenceGeometry | null; point?: { x: number; y: number } };
+export type PdfSentenceHover = { regionId: string; sentence: PdfSentenceGeometry | null };
+
+// Crossing intervening lines on the way to the preview should not retarget its buttons.
+const SENTENCE_SWITCH_MS = 90;
+
+export function usePdfSentenceHover() {
+  const [current, setCurrent] = useState<PdfSentenceHover | null>(null);
+  const pending = useRef<{ target: PdfSentenceHover; timer: number } | null>(null);
+  const cancel = useCallback(() => {
+    if (pending.current) window.clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, []);
+  useEffect(() => cancel, [cancel]);
+
+  const show = (next: PdfSentenceHover | null, deferSwitch = false) => {
+    if (next && pending.current?.target.sentence === next.sentence && pending.current?.target.regionId === next.regionId) return;
+    cancel();
+    if (deferSwitch && next?.sentence && current?.sentence && next.regionId === current.regionId) {
+      if (current.sentence === next.sentence) return;
+      pending.current = { target: next, timer: window.setTimeout(() => {
+        pending.current = null;
+        setCurrent(next);
+      }, SENTENCE_SWITCH_MS) };
+      return;
+    }
+    setCurrent(previous => previous?.regionId === next?.regionId && previous?.sentence === next?.sentence ? previous : next);
+  };
+  return { current, show, cancel };
+}
 
 /** A missing sentence match must not discard the saved paragraph translation. */
-export function pdfSentencePreview(hovered: PdfSentenceHover, region: SegmentRegionItem, translated: string | null | undefined,
-  pageRect: DOMRect) {
+export function usePdfSentencePreview(hovered: PdfSentenceHover | null, region?: SegmentRegionItem, translated?: string | null) {
   const paragraphTranslation = translated?.trim() || null;
-  const sentence = hovered.sentence;
+  const paragraphSource = region?.sourceSegment.markdown || region?.sourceSegment.text;
+  const sentence = hovered?.sentence;
   const index = sentence?.linkedSentenceIndex ?? null;
-  const paired = paragraphTranslation && index !== null
-    ? alignSavedTranslation(region.sourceSegment.markdown ?? region.sourceSegment.text, paragraphTranslation) : null;
-  const translation = paired?.find(pair => index !== null && index >= pair.sourceStartIndex && index < pair.sourceEndIndex)
+  // Only align once when moving across the same paragraph.
+  const paired = useMemo(() => paragraphSource && paragraphTranslation
+    ? alignHoverTranslation(paragraphSource, paragraphTranslation) : null, [paragraphSource, paragraphTranslation]);
+  if (!hovered || !region) return null;
+  const translation = paired?.find(({ match }) => match && index !== null && index >= match.sourceStartIndex && index < match.sourceEndIndex)
     ?.translation.trim() || null;
-  const rects = sentence?.rects.length ? sentence.rects : [region.bbox];
-  const first = rects[0];
-  const anchor: PreviewAnchor = !sentence && hovered.point ? { x: hovered.point.x, right: hovered.point.x + 1, top: hovered.point.y, bottom: hovered.point.y + 1 } : {
-    x: pageRect.left + first[0] / 1000 * pageRect.width,
-    right: pageRect.left + Math.max(...rects.map(rect => rect[2])) / 1000 * pageRect.width,
-    top: pageRect.top + first[1] / 1000 * pageRect.height,
-    bottom: pageRect.top + Math.max(...rects.map(rect => rect[3])) / 1000 * pageRect.height,
-  };
   return {
-    regionId: region.id, anchor, source: sentence?.source ?? '', translation, paragraphTranslation,
-    paragraphSource: region.sourceSegment.markdown ?? region.sourceSegment.text,
-    paragraphPosition: {
-      x: pageRect.left + region.bbox[0] / 1000 * pageRect.width,
-      segmentRight: pageRect.left + region.bbox[2] / 1000 * pageRect.width,
-      segmentTop: pageRect.top + region.bbox[1] / 1000 * pageRect.height,
-      segmentBottom: pageRect.top + region.bbox[3] / 1000 * pageRect.height,
-    },
+    regionId: region.id, source: sentence?.source ?? '', translation, paragraphTranslation,
+    paragraphSource: paragraphSource ?? '',
   };
 }

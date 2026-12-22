@@ -9,7 +9,7 @@
     "id": "screenshots",
     "title": "完整窗口功能图集",
     "group": "开始",
-    "description": "当前真实客户端截图：翻译、导入来源、阅读笔记、属性标签、关系图与本地 Codex。"
+    "description": "Windows 客户端截图，部分来自较早版本。翻译、导入来源、阅读笔记、属性标签、关系图与本地 Codex。"
   },
   {
     "id": "concepts",
@@ -25,9 +25,9 @@
   },
   {
     "id": "updates",
-    "title": "当前产品能力",
+    "title": "本版更新与功能",
     "group": "开始",
-    "description": "翻译与双语、MinerU/Zotero、TextFold 与笔记、自选模型、本地 Codex 和可选同步。"
+    "description": "Windows 预览版 0.1.5-alpha.1 的下载、校验和新功能使用方法。"
   },
   {
     "id": "translation",
@@ -39,7 +39,7 @@
     "id": "import",
     "title": "MinerU 与 PDF 导入",
     "group": "接入与整理",
-    "description": "推荐读取 MinerU 客户端结果目录并明确导入；也可自建解析或连接已部署后端。"
+    "description": "导入已有解析结果，或配置 MinerU 官方服务、NeuInk 账号解析、OXR 和 SoMark。"
   },
   {
     "id": "zotero",

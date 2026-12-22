@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   PDF_MAX_ZOOM,
@@ -16,6 +16,8 @@ type UsePdfReaderZoomOptions = {
   entryId: string;
   onInteractionStart: () => void;
   viewportWidth: number;
+  fitRecord?: boolean;
+  recordSpace?: number;
   pageDisplayMode: 'single' | 'dual';
 };
 
@@ -23,9 +25,24 @@ export function usePdfReaderZoom({
   entryId,
   onInteractionStart,
   viewportWidth,
+  fitRecord = false,
+  recordSpace = 0,
   pageDisplayMode,
 }: UsePdfReaderZoomOptions) {
-  const [zoom, setZoom] = useState(() => readStoredPdfZoom(entryId));
+  // Card lanes change the displayed scale, never the canvas or PDF text layer width.
+  const fullWidth = resolvePdfPageWidth({ pageDisplayMode, viewportWidth, zoom: 1 });
+  const fitZoom = fitRecord
+    ? Math.min(1, Math.max(PDF_MIN_ZOOM, Math.max(240, viewportWidth - PDF_RAIL_WIDTH - PDF_VIEWPORT_PADDING - recordSpace) /
+        (fullWidth * (pageDisplayMode === 'dual' ? 2 : 1) + (pageDisplayMode === 'dual' ? PDF_SPREAD_GAP : 0))))
+    : 1;
+  const [view, setView] = useState(() => ({
+    entryId, fitRecord, fitZoom, renderZoom: readStoredPdfZoom(entryId), cardZoom: fitZoom,
+  }));
+  if (view.entryId !== entryId || view.fitRecord !== fitRecord || view.fitZoom !== fitZoom) {
+    setView({ entryId, fitRecord, fitZoom, cardZoom: fitZoom,
+      renderZoom: view.entryId === entryId ? view.renderZoom : readStoredPdfZoom(entryId) });
+  }
+  const zoom = fitRecord ? view.cardZoom : view.renderZoom;
   const [zoomSuppressRegions, setZoomSuppressRegions] = useState(false);
   const suppressTimerRef = useRef<number | null>(null);
   const entryIdRef = useRef(entryId);
@@ -42,12 +59,11 @@ export function usePdfReaderZoom({
     wheelSample.current = null;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     entryIdRef.current = entryId;
     cancelWheel();
-    zoomRef.current = readStoredPdfZoom(entryId);
-    setZoom(zoomRef.current);
-  }, [entryId, cancelWheel]);
+    zoomRef.current = zoom;
+  }, [entryId, fitRecord, fitZoom, cancelWheel]);
 
   useEffect(
     () => () => {
@@ -80,9 +96,9 @@ export function usePdfReaderZoom({
     if (nextZoom === zoomRef.current) return;
     zoomRef.current = nextZoom;
     beginZoomInteraction();
-    writeStoredPdfZoom(entryIdRef.current, nextZoom);
-    setZoom(nextZoom);
-  }, [beginZoomInteraction]);
+    if (!fitRecord) writeStoredPdfZoom(entryIdRef.current, nextZoom);
+    setView(previous => fitRecord ? { ...previous, cardZoom: nextZoom } : { ...previous, renderZoom: nextZoom });
+  }, [beginZoomInteraction, fitRecord]);
 
   const updateZoom = useCallback(
     (updater: (currentZoom: number) => number) => {
@@ -113,8 +129,13 @@ export function usePdfReaderZoom({
   );
 
   return {
+    resetCardZoom: () => {
+      cancelWheel();
+      setView(current => ({ ...current, cardZoom: current.fitZoom }));
+    },
     handleCtrlWheelZoom,
     pageWidth,
+    renderWidth: fullWidth * view.renderZoom,
     updateZoom,
     zoom,
     zoomSuppressRegions,
@@ -139,7 +160,7 @@ export function resolvePdfPageWidth({
 
 function clampZoom(value: number) {
   return (
-    Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, value)) * 100) /
+    Math.round(Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, value)) * 100 + 1e-9) /
     100
   );
 }

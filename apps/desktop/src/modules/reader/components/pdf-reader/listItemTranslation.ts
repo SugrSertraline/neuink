@@ -1,3 +1,5 @@
+import type { TranslatedSegment } from '@/shared/ipc/workspaceApi';
+import type { SourceSegment } from '@/shared/types/domain';
 import { parseListItems } from './ListHoverPreview';
 
 const normalize = (text: string) => text.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -43,4 +45,12 @@ export function translatedListItemText(regionText: string, sourceText: string, t
   const candidate = translatedItems[match.index];
   if (number(candidate.marker)) return null;
   return format(candidate);
+}
+
+/** A translated parent list does not guarantee that a particular row was aligned. */
+export function regionTranslation(segment: SourceSegment, listItemIndex: number | undefined, translation?: TranslatedSegment | null) {
+  const full = translation?.translated_text?.trim();
+  if (!full) return null;
+  if (segment.segment_type !== 'list' || listItemIndex === undefined || translation?.segment_uid === segment.uid) return full;
+  return translatedListItemText(segment.markdown ?? segment.text, translation?.source_text ?? '', full);
 }

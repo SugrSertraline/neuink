@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { BookPlus, ChevronDown, Database, ExternalLink, FileText, GitBranch, Loader2, TableProperties, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -381,7 +382,7 @@ export function SciversePaperDetailDrawer({
         ) : null}
         {importState.status === 'error' ? <span className="max-w-full text-[10px] text-destructive">{importState.message}</span> : null}
         {importState.status === 'done' && importState.result.pdfPath ? (
-          <div className="w-full rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2 py-1.5 text-[10px] leading-4 text-emerald-800 dark:text-emerald-300">
+          <div className="w-full rounded-md border border-success-border bg-success-surface px-2 py-1.5 text-[10px] leading-4 text-success">
             PDF 已下载并写入本地文库：
             <code className="mt-0.5 block break-all text-[9px]">{importState.result.pdfPath}</code>
           </div>
@@ -390,10 +391,9 @@ export function SciversePaperDetailDrawer({
           <div className="w-full text-[10px] leading-4 text-muted-foreground">{importState.result.message}</div>
         ) : null}
         {importState.status === 'done' && importState.result.resourceAttempts?.length ? (
-          <details className="w-full text-[10px] text-muted-foreground">
-            <summary className="cursor-pointer">查看资源获取报告（{importState.result.resourceAttempts.length} 项）</summary>
+          <ContentPreviewDialog label={`查看资源获取报告（${importState.result.resourceAttempts.length} 项）`} title="资源获取报告">
             <ul className="mt-1 list-disc space-y-0.5 pl-4">{importState.result.resourceAttempts.map((attempt, index) => <li className="break-words" key={`${attempt}-${index}`}>{attempt}</li>)}</ul>
-          </details>
+          </ContentPreviewDialog>
         ) : null}
       </footer>
     </aside>

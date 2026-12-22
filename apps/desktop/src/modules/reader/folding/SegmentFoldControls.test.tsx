@@ -91,21 +91,21 @@ it('keeps controls independent from Ctrl pointer gestures on the paragraph', () 
   expect(activate).not.toHaveBeenCalled();
 });
 
-it('routes Ctrl+wheel and Ctrl+arrows to the paragraph override without global changes or navigation', () => {
+it('routes Ctrl+Shift+wheel and Ctrl+arrows to the paragraph override without global changes or navigation', () => {
   const { fold, activate, section } = setup({ cached: true });
-  expect(fireEvent.wheel(section, { ctrlKey: true, deltaY: 100, cancelable: true })).toBe(false);
+  expect(fireEvent.wheel(section, { ctrlKey: true, shiftKey: true, deltaY: 100, cancelable: true })).toBe(false);
   expect(fold.setOverride).toHaveBeenLastCalledWith('paragraph-1', 'takeaway');
   fireEvent.keyDown(section, { ctrlKey: true, key: 'ArrowUp' });
   expect(fold.setOverride).toHaveBeenLastCalledWith('paragraph-1', 'brief');
   expect(fold.setLevel).not.toHaveBeenCalled();
   expect(activate).not.toHaveBeenCalled();
-  expect(screen.getByRole('radio', { name: '主题' }).getAttribute('aria-description')).toContain('Ctrl + 滚轮');
+  expect(screen.getByRole('radio', { name: '主题' }).getAttribute('aria-description')).toContain('Ctrl + Shift + 滚轮');
 });
 
 it.each([{}, { level: 'off' as const, cached: true }, { eligible: false, cached: true }, { paragraph: false, cached: true }])(
-  'does not claim Ctrl+wheel without usable active folding: %o', options => {
+  'does not claim Ctrl+Shift+wheel without usable active folding: %o', options => {
     const { fold, section } = setup(options);
-    expect(fireEvent.wheel(section, { ctrlKey: true, deltaY: 100, cancelable: true })).toBe(true);
+    expect(fireEvent.wheel(section, { ctrlKey: true, shiftKey: true, deltaY: 100, cancelable: true })).toBe(true);
     expect(fold.setOverride).not.toHaveBeenCalled();
   }
 );
@@ -138,4 +138,17 @@ it('keeps the default original view quiet before results exist', () => {
   expect(screen.getByRole('radio', { name: '原文' })).toBeTruthy();
   expect(screen.queryByText('此段暂无详略，显示完整原文。')).toBeNull();
   expect(screen.queryByRole('button', { name: '生成本段' })).toBeNull();
+});
+
+it('requires confirmation before replacing a saved result and never activates the paragraph', () => {
+  const { fold, activate } = setup({ cached: true });
+  fireEvent.click(screen.getByText('查看原文依据'));
+  fireEvent.click(screen.getByText('重新生成本段'));
+  expect(fold.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(fold.start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('重新生成本段'));
+  fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+  expect(fold.start).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ uid: 'paragraph-1' })], true);
+  expect(activate).not.toHaveBeenCalled();
 });

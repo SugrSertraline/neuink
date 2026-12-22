@@ -12,6 +12,13 @@ function region(type: SegmentRegionItem['segment']['segment_type'], bbox: Segmen
 }
 
 describe('translation page original windows', () => {
+  it('preserves untranslated text regions while masking their translated neighbours', () => {
+    const a = region('paragraph', [100, 120, 420, 230]);
+    const b = { ...region('paragraph', [100, 250, 420, 400]), id: 'b' };
+    const page = { pageIdx: 0, regions: [a, b], segments: [] };
+    expect(pdfOriginalContentWindows(page, new Set([a.id]))).toEqual([b.bbox]);
+  });
+
   it('retains tables, figures, equations and algorithms but masks all other page areas', () => {
     const regions = ['paragraph', 'heading', 'table', 'figure', 'math', 'code', 'page_number']
       .map(type => region(type as SegmentRegionItem['segment']['segment_type'], [100, 200, 400, 500]));

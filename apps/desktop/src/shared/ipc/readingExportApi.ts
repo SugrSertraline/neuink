@@ -1,5 +1,5 @@
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type ReadingExportKind = 'note' | 'segment_note' | 'annotation' | 'translation';
 export type ReadingExportFormat = 'docx' | 'txt' | 'txt_zip' | 'docx_zip';

@@ -18,12 +18,40 @@ describe('PointerPreview', () => {
     const placement = placeBlockPreview(anchor, { width: 500, height: 540 }, { width: 1024, height: 768 })!;
     expect(placement).not.toBeNull();
     const height = Math.min(540, placement.maxHeight);
-    expect(placement.left + placement.width <= anchor.x - 8 || placement.left >= anchor.right + 8 ||
+    expect(placement.left + placement.width <= anchor.x - 36 || placement.left >= anchor.right + 36 ||
       placement.top + height <= anchor.top - 8 || placement.top >= anchor.bottom + 8).toBe(true);
     expect(placement.left).toBeGreaterThanOrEqual(12);
     expect(placement.top).toBeGreaterThanOrEqual(12);
     expect(placement.left + placement.width).toBeLessThanOrEqual(1012);
     expect(placement.top + height).toBeLessThanOrEqual(756);
+  });
+
+  it('stays inside the reading pane and avoids a short table action stack and an open note', () => {
+    const bounds = { left: 240, top: 150, right: 960, bottom: 720 };
+    const avoid = [
+      { left: 650, right: 685, top: 200, bottom: 270 },
+      { left: 700, right: 955, top: 220, bottom: 580 },
+      { left: 300, right: 375, top: 480, bottom: 510 },
+    ];
+    const result = placeBlockPreview({ x: 370, right: 650, top: 200, bottom: 220 },
+      { width: 500, height: 250 }, { width: 1200, height: 900 }, { bounds, avoid })!;
+    expect(result).toBeTruthy();
+    const bottom = result.top + Math.min(result.maxHeight, 250);
+    expect(result.left).toBeGreaterThanOrEqual(bounds.left + 12);
+    expect(result.left + result.width).toBeLessThanOrEqual(bounds.right - 12);
+    expect(result.top).toBeGreaterThanOrEqual(bounds.top + 12);
+    expect(bottom).toBeLessThanOrEqual(bounds.bottom - 12);
+    for (const box of avoid) {
+      expect(bottom <= box.top - 8 || result.top >= box.bottom + 8 ||
+        result.left + result.width <= box.left - 8 || result.left >= box.right + 8).toBe(true);
+    }
+  });
+
+  it('does not cover toolbar buttons if only space outside the pane is available', () => {
+    const bounds = { left: 250, right: 570, top: 220, bottom: 690 };
+    expect(placeBlockPreview({ x: 266, right: 510, top: 225, bottom: 550 },
+      { width: 480, height: 200 }, { width: 1300, height: 900 },
+      { bounds, avoid: [{ left: 270, top: 587, right: 465, bottom: 633 }] })).toBeNull();
   });
 
   it('does not create a hover hit target when the source occupies every usable area', () => {
@@ -77,6 +105,37 @@ describe('PointerPreview', () => {
     expect(content.style.left).toBe('468px');
     expect(content.style.top).toBe('388px');
     expect(content.className).toContain('pointer-events-none');
+  });
+
+  it('scrolls overflowing cards without sending vertical wheel to the reader', () => {
+    const readerWheel = vi.fn();
+    render(<div onWheel={readerWheel}>
+      <PointerPreview anchor={{ x: 50, top: 50, bottom: 50 }} width={300} interactive>
+        <p>可选中的原文</p>
+      </PointerPreview>
+    </div>);
+    const text = screen.getByText('可选中的原文');
+    const card = text.parentElement!;
+    Object.defineProperties(card, { clientHeight: { value: 100 }, scrollHeight: { value: 340 } });
+    expect(fireEvent.wheel(text, { deltaY: 80 })).toBe(false);
+    expect(card.scrollTop).toBe(80);
+    expect(fireEvent.wheel(text, { deltaY: 200 })).toBe(false);
+    expect(card.scrollTop).toBe(240);
+    expect(readerWheel).not.toHaveBeenCalled();
+    expect(fireEvent.wheel(text, { deltaY: -80, ctrlKey: true })).toBe(true);
+    expect(card.scrollTop).toBe(240);
+  });
+
+  it('passes wheel over a short card to its own reading pane', () => {
+    const pane = document.createElement('div');
+    Object.defineProperties(pane, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+    render(<PointerPreview anchor={{ x: 50, top: 50, bottom: 50 }} width={300} interactive
+      getScrollFallback={() => pane}>短预览</PointerPreview>);
+    const card = screen.getByText('短预览');
+    Object.defineProperties(card, { clientHeight: { value: 100 }, scrollHeight: { value: 100 } });
+    expect(fireEvent.wheel(card, { deltaY: 80 })).toBe(false);
+    expect(card.scrollTop).toBe(0);
+    expect(pane.scrollTop).toBe(80);
   });
 
   it('bounds interactive previews to a narrow viewport and keeps the outside layer transparent to pointers', () => {

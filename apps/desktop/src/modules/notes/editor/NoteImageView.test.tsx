@@ -28,7 +28,6 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([rect(0, 0, 100, 100)] as unknown as DOMRectList);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
     if (this.tagName === 'FIGURE') return rect(100, 200, 600, imageBottom - 200);
-    if (this.dataset.slot === 'overlay-viewport') return rect(0, 0, 1000 * scale, 800 * scale);
     if (this.getAttribute('aria-label') === '图片设置') return rect(0, 0, 360 * scale, 40 * scale);
     return rect(100, 80, 600, 600);
   });
@@ -41,25 +40,46 @@ function setup() {
   const middle = document.createElement('div');
   const editorRoot = document.createElement('div'); editorRoot.style.minHeight = '520px';
   Object.defineProperty(editorRoot, 'scrollHeight', { value: 1400 });
-  middle.append(editorRoot); owner.append(middle); document.body.append(owner);
+  const shell = document.createElement('section');
+  shell.dataset.noteImageOwner = '';
+  const slot = document.createElement('div');
+  slot.dataset.noteImageTools = '';
+  middle.append(editorRoot); owner.append(middle); shell.append(slot, owner); document.body.append(shell);
   const scrollBy = vi.fn(); owner.scrollBy = scrollBy;
   const updates = new Set<() => void>();
-  const editor = { isEditable: true, view: { dom: editorRoot },
+  const editor = { isEditable: true, state: { selection: { node: {}, from: 3 } }, view: { dom: editorRoot },
     on: (_name: string, fn: () => void) => updates.add(fn), off: (_name: string, fn: () => void) => updates.delete(fn) };
   const updateAttributes = vi.fn();
   const props = { editor, extension: { options: { entryId: 'entry-1', noteId: 'note-1' } },
-    node: { attrs: { alignment: 'center', alt: '示例图片', src: 'image.png', width: 60 } }, selected: true, updateAttributes
+    node: { attrs: { alignment: 'center', alt: '示例图片', src: 'image.png', width: 60 } }, getPos: () => 3, selected: false, updateAttributes
   } as unknown as Parameters<typeof NoteImageView>[0];
   const result = render(<NoteImageView {...props}/>, { container: editorRoot, baseElement: document.body });
-  return { ...result, props, editor, updates, owner, editorRoot, updateAttributes, scrollBy };
+  return { ...result, props, editor, updates, owner, slot, editorRoot, updateAttributes, scrollBy };
 }
 
 describe('NoteImageView', () => {
+  it('restores controls when undo remounts a selected image before the view receives a selection event', () => {
+    const result = setup();
+    expect(result.getByRole('button', { name: '复制图片' })).toBeTruthy();
+    act(() => { result.editor.state.selection.from = 6; result.updates.forEach(fn => fn()); });
+    expect(result.queryByRole('button', { name: '复制图片' })).toBeNull();
+  });
   it('updates alignment and clamps numeric width using the original editor attributes', () => {
     const result = setup();
     fireEvent.click(result.getByRole('button', { name: '左对齐' }));
-    fireEvent.change(result.getByRole('spinbutton', { name: '图片宽度百分比' }), { target: { value: '4' } });
+    const width = result.getByRole('spinbutton', { name: '图片宽度百分比' });
+    fireEvent.change(width, { target: { value: '4' } });
+    expect(result.updateAttributes.mock.calls).toEqual([[{ alignment: 'left' }]]);
+    fireEvent.blur(width);
     expect(result.updateAttributes.mock.calls).toEqual([[{ alignment: 'left' }], [{ width: 10 }]]);
+  });
+  it('accepts a two-digit width without prematurely replacing the first digit', () => {
+    const result = setup();
+    const input = result.getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.change(input, { target: { value: '55' } });
+    fireEvent.blur(input);
+    expect(result.updateAttributes.mock.calls).toEqual([[{ width: 55 }]]);
   });
   it('holds both control axes and document extent without scrolling or remounting the range', () => {
     const result = setup();
@@ -82,18 +102,21 @@ describe('NoteImageView', () => {
     expect(result.owner.style.overflowAnchor || '').toBe('');
     expect(result.editorRoot.style.minHeight).toBe('520px');
   });
-  it('converts viewport coordinates once at 125% and reanchors for ordinary scrolling', () => {
+  it('uses the same formatting slot at 125%, hiding it when the image leaves the viewport', () => {
     scale = 1.25;
     const result = setup();
     const toolbar = result.getByRole('group', { name: '图片设置' });
-    expect(toolbar.style.left).toBe('140px');
-    expect(toolbar.style.top).toBe('404px');
+    expect(toolbar.parentElement).toBe(result.slot);
+    expect(result.owner.contains(toolbar)).toBe(false);
     imageBottom = 400;
     fireEvent.scroll(result.owner); flush();
-    expect(toolbar.style.top).toBe('324px');
+    expect(toolbar.hidden).toBe(false);
     imageBottom = 60;
     fireEvent.scroll(result.owner); flush();
-    expect(toolbar.style.visibility).toBe('hidden');
+    expect(toolbar.hidden).toBe(true);
+    imageBottom = 400;
+    fireEvent.scroll(result.owner); flush();
+    expect(toolbar.hidden).toBe(false);
   });
   it.each(['pointercancel', 'lostpointercapture', 'blur', 'unmount', 'readonly', 'escape'])('releases temporary layout and listeners on %s', (reason) => {
     const result = setup();

@@ -41,8 +41,8 @@ export function PdfBlockComposerPreview({ entry, segment, onOpenSource, external
     <aside ref={surface} className="flex min-h-0 min-w-0 flex-col gap-3 border-l bg-card p-3">
     <div className="text-sm font-medium">聊天草稿</div>
     <p className="text-xs text-muted-foreground">按住 Ctrl，从左侧 PDF 片段任意位置拖入。本页仅检查草稿，不发送消息。</p>
-    <details className="text-xs">
-      <summary className="cursor-pointer">输入状态检查</summary>
+    <section className="text-xs">
+      <h3>输入状态检查</h3>
       <div className="mt-2 flex flex-wrap gap-1">
         <Button size="xs" variant="outline" disabled={disabled} onClick={() => previewDrop()}>显示拖入遮罩</Button>
         <Button size="xs" variant="outline" onClick={() => previewDrop(true)}>松开</Button>
@@ -52,7 +52,7 @@ export function PdfBlockComposerPreview({ entry, segment, onOpenSource, external
       </div>
       <label className="mt-2 block">标题<Input className="mt-1" placeholder="输入标题" disabled={disabled} /></label>
       <label className="mt-2 block">说明<Textarea className="mt-1" placeholder="输入说明" disabled={disabled} /></label>
-    </details>
+    </section>
     <div className="min-h-0 flex-1 overflow-auto">
       {message ? <ChatMessage message={message} streaming={false} onOpenSource={onOpenSource} />
         : <p className="text-xs text-muted-foreground">拖入后，可在“输入状态检查”中预览已发送引用样式。</p>}

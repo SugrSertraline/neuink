@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { TagMemberStatus, TagReadingMember, TagReadingState } from '@/shared/ipc/tagReadingApi';
 import { cn } from '@/lib/utils';
@@ -18,7 +18,7 @@ export function TagReadingQueue({ state, members, disabled, mode = 'read', onSel
   const visible = queue.filter((member) => member.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return <div className="flex h-full min-h-0 min-w-0 flex-col bg-card">
     <div className="shrink-0 space-y-1.5 border-b p-2">
-      <Input aria-label="搜索本标签论文" placeholder="搜索本标签论文" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <SearchInput className="flex-none" label="搜索本标签论文" placeholder="搜索本标签论文" value={query} onValueChange={setQuery} />
       <p className="text-xs leading-relaxed text-muted-foreground">{mode === 'compare' ? '选择一篇固定对照论文，主读论文保持不变。' : '点击标题阅读；对照论文在换篇时固定保留。'}</p>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label="标签阅读队列">

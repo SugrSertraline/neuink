@@ -16,13 +16,19 @@ export function isVisualReflowComponent(key: ReflowComponentKey) {
 
 export function resolveReflowContent(key: ReflowComponentKey, mode: 'source' | 'translation' | 'bilingual' | 'sentences',
   component?: ReflowContentOverrides, segment?: ReflowContentOverrides): ReflowContentPreference {
+  // A figure is already an image. Its caption is separate text with its own preferences.
+  if (key === 'figure') return { image: true, parsed: false, translation: false, translationView: 'paragraph' };
+  const visual = isVisualReflowComponent(key);
   return {
-    image: isVisualReflowComponent(key),
-    translation: mode !== 'source',
-    parsed: !isVisualReflowComponent(key) && mode !== 'translation',
+    // Language presets change text. Visuals keep their PDF image unless explicitly configured.
+    image: visual,
+    translation: !visual && mode !== 'source',
+    parsed: !visual && mode !== 'translation',
     translationView: key === 'paragraph' && mode === 'sentences' ? 'sentences' : 'paragraph',
     ...migrateContent(key, component),
     ...migrateContent(key, segment),
+    // Table structure and merged cells belong to the original. Text layers are supplemental.
+    ...(key === 'table' ? { image: true } : {}),
   };
 }
 

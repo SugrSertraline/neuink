@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,6 +9,7 @@ export function WorkspaceRecoverySettings() {
   const [open, setOpen] = useState(false); const [items, setItems] = useState<Item[]>([]);
   const [selected, setSelected] = useState<Item | null>(null); const [busy, setBusy] = useState(false);
   const [error, setError] = useState(''); const [message, setMessage] = useState('');
+  const announce = useActionNotice(setMessage);
   async function inspect() {
     setOpen(true); setBusy(true); setError(''); setSelected(null);
     try { setItems(await cloudAccount<Item[]>({ action: 'recovery_inspect' })); }
@@ -21,7 +23,7 @@ export function WorkspaceRecoverySettings() {
       if (keep && selected) {
         const result = await cloudAccount<{ archive: string }>({ action: 'recovery_keep_current', name: selected.name, token: selected.token });
         setMessage(`已保留当前文件，恢复材料归档于：${result.archive}。自动同步保持暂停，请先检查内容。`);
-      } else { await cloudAccount({ action: 'recovery_retry' }); setMessage('恢复重试已完成。保存其他编辑后，可重新打开资料库或重启应用。'); }
+      } else { await cloudAccount({ action: 'recovery_retry' }); announce('恢复重试已完成。保存其他编辑后，可重新打开资料库或重启应用。'); }
       setSelected(null); setItems(await cloudAccount<Item[]>({ action: 'recovery_inspect' }));
     } catch (e) { setError(typeof e === 'string' ? e : '恢复未完成，原文件及记录仍保留。'); setSelected(null); }
     finally { setBusy(false); }

@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { useAnnotationRemoval } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { useToast } from "@/shared/hooks/useToast";
 import type {
   Annotation,
@@ -39,10 +39,13 @@ export function usePdfAnnotationActions({
   onSaveAnnotation,
   setAnnotations,
 }: UsePdfAnnotationActionsOptions) {
-  const { dismiss, notify } = useToast();
+  const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [focusId, setFocusId] = useState<AnnotationId | null>(null);
-  const pendingDeleteRef = useRef(new Set<AnnotationId>());
+  const removal = useAnnotationRemoval({
+    annotations, entryId, onDeleteAnnotation, setAnnotations,
+    onDeleted: id => setFocusId(current => current === id ? null : current),
+  });
 
   const save = async (draft: PdfAnnotationDraft) => {
     setBusy(true);
@@ -86,68 +89,12 @@ export function usePdfAnnotationActions({
     }
   };
 
-  const deleteNow = async (annotationId: AnnotationId) => {
-    pendingDeleteRef.current.delete(annotationId);
-    setBusy(true);
-    try {
-      const nextAnnotations = await onDeleteAnnotation(entryId, annotationId);
-      setAnnotations(nextAnnotations);
-      setFocusId((current) => (current === annotationId ? null : current));
-      notify({ tone: "success", title: "批注已删除" });
-    } catch (caught) {
-      notify({
-        tone: "danger",
-        title: "删除批注失败",
-        description: caught instanceof Error ? caught.message : String(caught),
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const scheduleDelete = (annotationId: AnnotationId) => {
-    if (pendingDeleteRef.current.has(annotationId)) {
-      return;
-    }
-
-    pendingDeleteRef.current.add(annotationId);
-    const cancelDelete = () => {
-      pendingDeleteRef.current.delete(annotationId);
-    };
-    let toastId = "";
-    toastId = notify({
-      action: (
-        <Button
-          size="xs"
-          type="button"
-          variant="outline"
-          onClick={() => {
-            cancelDelete();
-            dismiss(toastId);
-          }}
-        >
-          撤销
-        </Button>
-      ),
-      description: "倒计时结束后将从当前条目中删除这条批注。",
-      durationMs: 5200,
-      onDismiss: cancelDelete,
-      onExpire: () => {
-        if (!pendingDeleteRef.current.has(annotationId)) {
-          return;
-        }
-        void deleteNow(annotationId);
-      },
-      showProgress: true,
-      title: "批注即将删除",
-    });
-  };
-
   return {
-    busy,
+    busy: busy || removal.busy,
+    annotations: removal.visible,
     focusId,
     save,
-    scheduleDelete,
+    scheduleDelete: removal.scheduleDelete,
     setFocusId,
   };
 }

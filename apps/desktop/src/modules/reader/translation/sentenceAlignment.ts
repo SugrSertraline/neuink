@@ -283,6 +283,50 @@ function alignFragments(original: string[], fragments: string[], allowSourceMerg
   return pairs;
 }
 
+export type HoverTranslation = { translation: string; match: ReadingSentence | null };
+
+/** Hover can use verified parts of a paragraph. Never discard the other saved text
+ * or let a partial match serve as a complete alignment for selection or export. */
+export function alignHoverTranslation(source: string, translation: string): HoverTranslation[] | null {
+  const complete = alignSavedTranslation(source, translation);
+  if (complete) return complete.map(match => ({ translation: match.translation, match }));
+  const original = splitAcademicSentences(source);
+  const translated = splitAcademicSentences(translation, true);
+  if (!original.length || !translated.length || original.length > 30 || translated.length > 80) return null;
+  const rows: HoverTranslation[] = translated.map(text => ({ translation: text, match: null }));
+  const link = (i: number, j: number) => {
+    if (!matchingNumericAnchors(original[i], translated[j])) return;
+    rows[j].match = { id: i + 1, source: original[i], translation: translated[j], sourceStartIndex: i, sourceEndIndex: i + 1 };
+  };
+  const linkRun = (i: number, j: number, end: number, targetEnd: number) => {
+    if (end - i !== targetEnd - j) return;
+    for (; i < end; i++, j++) link(i, j);
+  };
+  if (original.length === translated.length) {
+    linkRun(0, 0, original.length, translated.length);
+  } else {
+    // With missing or extra sentences, only align between unique, ordered numeric anchors.
+    const keys = (lines: string[], other: string) =>
+      lines.map(line => explicitNumericAnchors(line, other).sort().join('|'));
+    const left = keys(original, translation), right = keys(translated, source);
+    const anchors = left.flatMap((key, i) => {
+      const j = right.indexOf(key);
+      return key && j >= 0 && left.lastIndexOf(key) === i && left.indexOf(key) === i && right.lastIndexOf(key) === j
+        ? [{ i, j }] : [];
+    });
+    if (anchors.some(({ j }, k) => k > 0 && j <= anchors[k - 1].j)) return null;
+    let start = 0, target = 0;
+    for (const { i, j } of anchors) {
+      linkRun(start, target, i, j);
+      link(i, j);
+      start = i + 1;
+      target = j + 1;
+    }
+    linkRun(start, target, original.length, translated.length);
+  }
+  return rows.some(row => row.match) ? rows : null;
+}
+
 /** Read-only audit reasons describe local alignment constraints, not translation quality verdicts. */
 export function sentenceAlignmentFailureReason(source: string, translation: string) {
   const original = splitAcademicSentences(source), fragments = splitAcademicSentences(translation, true);

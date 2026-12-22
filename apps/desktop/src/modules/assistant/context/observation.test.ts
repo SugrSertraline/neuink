@@ -104,4 +104,57 @@ describe('workspace observations', () => {
       image_id: 'seg:paper:fig-1'
     });
   });
+
+  it('serializes inline chat quote mentions into workspace references with bounded excerpts', async () => {
+    const longQuote = 'A'.repeat(4_500);
+    const observed = await observeWorkspaceContext({
+      scope,
+      composerSnapshot: {
+        text: '对比 [C1] 和 [C2]',
+        mentions: [
+          {
+            id: 'quote:1',
+            kind: 'quote',
+            marker: '[C1]',
+            label: '“么我可以帮你的吗”',
+            entryId: '',
+            entryTitle: '',
+            charOffset: 3,
+            sourceMessageId: 'msg-1',
+            sourceRole: 'assistant',
+            text: '么我可以帮你的吗'
+          },
+          {
+            id: 'quote:2',
+            kind: 'quote',
+            marker: '[C2]',
+            label: '“AAA…”',
+            entryId: '',
+            entryTitle: '',
+            charOffset: 10,
+            sourceMessageId: 'msg-2',
+            sourceRole: 'user',
+            text: longQuote
+          }
+        ]
+      }
+    });
+    expect(observed.references).toEqual([
+      {
+        ref: '[C1]',
+        kind: 'quote',
+        source_message_id: 'msg-1',
+        source_role: 'assistant',
+        text: '么我可以帮你的吗'
+      },
+      {
+        ref: '[C2]',
+        kind: 'quote',
+        source_message_id: 'msg-2',
+        source_role: 'user',
+        text: `${'A'.repeat(4_000)}…`,
+        truncated: true
+      }
+    ]);
+  });
 });

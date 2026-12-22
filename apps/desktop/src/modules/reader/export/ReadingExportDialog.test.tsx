@@ -106,10 +106,11 @@ describe('ReadingExportDialog', () => {
     cleanupHandlers.push(registerMarkdownNoteSaveHandler('e1', 'n2', 'owner', saveUnselected));
     render(view('n1'));
     await ready();
-    fireEvent.click(exportButton());
-    expect((await screen.findByRole('alert')).textContent).toContain('未保存修改');
+    expect(exportButton().disabled).toBe(true);
+    expect(screen.getByText(/所选笔记有未保存修改/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /刷新|重新读取/ })).toBeNull();
     expect(mocks.save).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '保存所选笔记并刷新' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存所选笔记' }));
     await waitFor(() => expect(mocks.inspect).toHaveBeenCalledTimes(2));
     expect(saveSelected).toHaveBeenCalledOnce();
     expect(saveUnselected).not.toHaveBeenCalled();
@@ -122,7 +123,7 @@ describe('ReadingExportDialog', () => {
     cleanupHandlers.push(registerMarkdownNoteSaveHandler('e1', 'n1', 'owner', async () => false));
     render(view('n1'));
     await ready();
-    fireEvent.click(screen.getByRole('button', { name: '保存所选笔记并刷新' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存所选笔记' }));
     expect((await screen.findByRole('alert')).textContent).toContain('版本冲突');
     expect(mocks.export).not.toHaveBeenCalled();
   });
@@ -202,18 +203,23 @@ describe('ReadingExportDialog', () => {
     mocks.inspect.mockRejectedValueOnce('清单读取失败');
     render(view());
     expect((await screen.findByRole('alert')).textContent).toContain('清单读取失败');
-    fireEvent.click(screen.getByRole('button', { name: '刷新后重试' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新读取清单' }));
     await ready();
   });
 
-  it('preserves selection on refresh but uses the newly reviewed fingerprint', async () => {
+  it('offers a single reload only after a failed export and keeps the selection with the new fingerprint', async () => {
     render(view('n1'));
     await ready();
+    expect(screen.queryByRole('button', { name: /刷新|重新读取|保存所选笔记/ })).toBeNull();
+    mocks.export.mockRejectedValueOnce(new Error('文件已变化'));
+    fireEvent.click(exportButton());
+    expect((await screen.findByRole('alert')).textContent).toContain('文件已变化');
+    expect(mocks.close).not.toHaveBeenCalled();
     mocks.inspect.mockResolvedValue({ ...catalog, items: [{ ...catalog.items[0], fingerprint: 'n1-v2' }] });
-    fireEvent.click(screen.getByRole('button', { name: '刷新清单' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新读取清单' }));
     await waitFor(() => expect(exportButton().disabled).toBe(false));
     fireEvent.click(exportButton());
-    await waitFor(() => expect(mocks.export).toHaveBeenCalled());
-    expect(mocks.export.mock.calls[0][0].selected).toEqual([{ id: 'note:n1', fingerprint: 'n1-v2' }]);
+    await waitFor(() => expect(mocks.close).toHaveBeenCalledWith(false));
+    expect(mocks.export.mock.calls[1][0].selected).toEqual([{ id: 'note:n1', fingerprint: 'n1-v2' }]);
   });
 });

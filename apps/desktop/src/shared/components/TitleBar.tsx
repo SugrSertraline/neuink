@@ -85,7 +85,7 @@ export function TitleBar({ onOpenSearch }: { onOpenSearch: () => void }) {
       <div className="drag-region" data-tauri-drag-region />
       <button className="title-search" type="button" onClick={onOpenSearch}>
         <Search size={14} aria-hidden="true" />
-        <span className="label">搜索条目、标签、笔记、原文片段</span>
+        <span className="label">搜索论文、笔记、片段或设置</span>
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="drag-region" data-tauri-drag-region />

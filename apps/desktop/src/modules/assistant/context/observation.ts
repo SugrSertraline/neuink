@@ -69,8 +69,21 @@ export async function observeWorkspaceContext(options: {
       ...(imageId ? { has_image: true, image_id: imageId } : {})
     };
   }));
+  const MAX_QUOTE_CONTEXT_CHARS = 4_000;
   const references: WorkspaceReference[] = composerSnapshot?.mentions.length
     ? await Promise.all(composerSnapshot.mentions.map(async mention => {
+      if (mention.kind === 'quote') {
+        const rawText = (mention.text ?? '').trim();
+        const truncated = rawText.length > MAX_QUOTE_CONTEXT_CHARS;
+        return {
+          ref: mention.marker,
+          kind: 'quote',
+          ...(mention.sourceMessageId ? { source_message_id: mention.sourceMessageId } : {}),
+          ...(mention.sourceRole ? { source_role: mention.sourceRole } : {}),
+          text: truncated ? `${rawText.slice(0, MAX_QUOTE_CONTEXT_CHARS)}…` : rawText,
+          ...(truncated ? { truncated: true } : {})
+        };
+      }
       if (mention.kind === 'tag') {
         const target = mention.tagId && options.tagMentionScopes?.[mention.tagId] || scope;
         const metadata = await observeScope(target);

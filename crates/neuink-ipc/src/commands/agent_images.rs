@@ -10,7 +10,7 @@ use neuink_workspace::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::segment_visual::{
+use crate::services::segment_visual::{
     parse_segment_image_id, read_segment_visual_view, SegmentImageSourceMeta,
 };
 

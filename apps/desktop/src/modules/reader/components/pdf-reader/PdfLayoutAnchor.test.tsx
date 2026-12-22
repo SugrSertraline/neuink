@@ -90,3 +90,27 @@ it.each(['wheel', 'pointer', 'keyboard', 'navigation', 'resize', 'blur', 'docume
   expect(move).not.toHaveBeenCalled();
   expect(scroll.scrollTop).toBe(before);
 });
+
+it('animates a card layout from the old page bounds and cancels it on reversal', () => {
+  const ref = createRef<HTMLDivElement>();
+  const view = (both: boolean) => <PdfLayoutAnchor scrollRef={ref} recordLayout={both ? 'both' : 'left'}
+    pageWidth={600} zoom={1} bookMode={false}>
+    <div ref={ref}><div data-pdf-document-stage><div id="page" data-record-motion-page
+      style={{ width: both ? 400 : 600 }} /></div></div>
+  </PdfLayoutAnchor>;
+  const ui = render(view(false));
+  const page = ref.current!.querySelector<HTMLElement>('#page')!;
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel }));
+  Object.defineProperty(page, 'animate', { value: animate });
+  vi.spyOn(page, 'getBoundingClientRect').mockImplementation(() => new DOMRect(50, 10, parseFloat(page.style.width), 900));
+  ui.rerender(view(true));
+  expect(animate).toHaveBeenCalledWith([expect.objectContaining({ transform: 'translate(0px,0px) scale(1.5)' }),
+    expect.anything()], expect.objectContaining({ duration: 160 }));
+  ui.rerender(view(false));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(animate).toHaveBeenCalledTimes(2);
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  ui.rerender(view(true));
+  expect(animate).toHaveBeenCalledTimes(2);
+});

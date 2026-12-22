@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://sugrsertraline.github.io/neuink/">官网与使用手册</a> ·
   <a href="https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip">下载 Windows 便携版</a> ·
-  <a href="https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832">GitHub 发行版本</a> ·
+  <a href="https://github.com/SugrSertraline/neuink/releases">GitHub 历史版本</a> ·
   <a href="README_EN.md">English</a>
 </p>
 <p align="center">
@@ -39,7 +39,7 @@ Neuink 是一款本地优先的文献阅读与知识工作台。从读懂一篇�
 
 ## 接入 MinerU 与 Zotero，继续使用已有资料
 
-**MinerU** 将论文解析成段落、公式、表格和图片，为重排阅读、翻译和来源笔记提供结构化内容。Neuink 可以读取完整的解析结果目录，或导入结果 ZIP／RAR；也支持连接兼容的自建 MinerU 服务，以及自部署 Neuink 后端的账号解析队列。
+**MinerU** 将论文解析成段落、公式、表格和图片，为重排阅读、翻译和来源笔记提供结构化内容。Neuink 可以读取完整的解析结果目录，或导入结果 ZIP／RAR；也可选择 MinerU 官方服务、NeuInk 账号解析、OXR 或 SoMark。
 
 **Zotero** 中已有的论文和笔记可以直接浏览，按需要导入 Neuink。来源缓存与独立本地副本分开管理，只有你明确选择“导入”的条目才成为 Neuink 本地资料。
 
@@ -107,9 +107,11 @@ Neuink 是一款本地优先的文献阅读与知识工作台。从读懂一篇�
 
 当前支持 **Windows 10 / Windows 11 x64**。
 
-**[下载 Windows 便携版](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [下载校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt) · [GitHub 发行版本](https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832)
+**[下载 Windows 便携版](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [下载校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt) · [GitHub 历史版本](https://github.com/SugrSertraline/neuink/releases)
 
-当前便携包约 593 MB，版本为 `0.1.4-beta.3`，构建标识 `20261118.234832`（2026 年 11 月 19 日打包）。CDN 与上方 GitHub 发行入口提供同一构建；GitHub 使用独立构建标签，保留历史发行版本。
+七牛云当前提供 **0.1.5-alpha.1** 预览版，构建 `20261217.002925`，约 725.1 MB。对应 [alpha 源码 5e3585f](https://github.com/SugrSertraline/neuink/commit/5e3585f5819d4f9337bdf2d4e9242fb0fba7dbed)。GitHub Releases 保留历史版本。
+
+[查看本版变化和操作方法](https://sugrsertraline.github.io/neuink/updates.html) · [构建信息](https://cdn.sugrsertraline.top/neuink/releases/current/build-info.json)
 
 1. 完整解压到可写文件夹，双击 `Neuink.exe`。
 2. 按上方推荐搭配导入已解析的论文，或直接导入 PDF／接入 Zotero。

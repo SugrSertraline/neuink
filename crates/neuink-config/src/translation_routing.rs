@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum TranslationSource {
     #[default]
     DefaultModel,
+    Tier { tier: crate::ModelTier },
     Profile {
         profile_id: String,
     },

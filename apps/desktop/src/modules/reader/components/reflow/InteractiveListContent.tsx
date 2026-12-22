@@ -7,6 +7,7 @@ import { useToast } from '@/shared/hooks/useToast';
 import { listItemSegments, listItemTexts } from '@/shared/lib/listItemSegments';
 import type { SourceSegment } from '@/shared/types/domain';
 import { PaperTextPreview } from '../navigation/PaperReferences';
+import { useReflowComponentPreferences } from './ReflowComponentPreferencesContext';
 import { warmReflowPreviewAssets, type ReflowPreviewPointerState } from './ReflowSourcePreview';
 import type { TranslatedSegment } from '@/shared/ipc/workspaceApi';
 import { cn } from '@/lib/utils';
@@ -43,7 +44,8 @@ export function InteractiveListContent({ entryId, hoverPreviewEnabled, onPreview
       notify({ title: '列表项已复制', tone: 'success', durationMs: 1400 });
     } catch { notify({ title: '复制列表项失败', tone: 'danger', durationMs: 1800 }); }
   };
-  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} flush markdown={markdown}
+  const { imageClickToOpen } = useReflowComponentPreferences();
+  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} imageDetailEnabled={imageClickToOpen} flush markdown={markdown}
     relatedImagePath={relatedImagePath} segmentType="list" sourceEntryId={entryId || null}
     showMermaidDiagrams workspaceRoot={workspaceRoot} />;
   if (!items.length) return preview(segment.markdown ?? segment.text);

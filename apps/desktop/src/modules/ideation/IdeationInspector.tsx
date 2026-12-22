@@ -1,4 +1,4 @@
-import { recommendedRelations, relationWarning } from './relationRules';
+import { recommendedRelations } from './relationRules';
 import { SourceSnapshotPreview } from '@/shared/components/SourceSnapshotPreview';
 import { branchRules } from './ideationBranches';
 import { compactCardLabels } from './cardPresentation';

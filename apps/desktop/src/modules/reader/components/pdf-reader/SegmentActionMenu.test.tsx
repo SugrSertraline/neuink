@@ -45,6 +45,38 @@ describe('SegmentActionMenu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '附到助手对话' }));
     expect(onAddAssistantContext).toHaveBeenCalledWith(expect.objectContaining({ text: 'Beta', uid: 'segment-1:list-item:1' }));
   });
+  it('keeps secondary actions and all references reachable by keyboard, including when returning', () => {
+    const close = vi.fn(), follow = vi.fn();
+    const links = Array.from({ length: 6 }, (_, i) => ({
+      noteId: String(i), linkId: String(i), anchorId: String(i), noteTitle: '笔记 ' + i, noteEntryTitle: '论文',
+      sourceEntryId: 'paper', segmentUid: segment.uid, noteEntryId: null, page: 1, segmentType: null,
+      snapshotText: 'text', displayText: 'example',
+    }));
+    const trigger = render(<button>正文片段</button>).getByText('正文片段');
+    trigger.focus();
+    const menu = render(<SegmentActionMenu segment={segment} sourceBacklinks={links} position={{ x: 80, y: 60 }}
+      canCopyContent={false} canCopySourceLink={false} canAddSourceLink={false}
+      onOpenSegmentNote={vi.fn()} onOpenSegmentAnnotation={vi.fn()} onOpenSourceBacklink={follow}
+      displayActions={<button role="menuitem">显示原图</button>} onClose={close} />);
+    expect(screen.queryByRole('menuitem', { name: '复制原文内容' })).toBeNull();
+    const display = screen.getByRole('menuitem', { name: '此片段显示' });
+    display.focus();
+    fireEvent.keyDown(display, { key: 'ArrowRight' });
+    expect(screen.getByRole('menuitem', { name: '显示原图' })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '此片段显示' }));
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: '6 个笔记引用' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    const last = screen.getByRole('menuitem', { name: '笔记 5' });
+    expect(document.activeElement).toBe(last);
+    fireEvent.click(last);
+    expect(follow).toHaveBeenCalledWith(links[5]);
+    expect(close).toHaveBeenCalledOnce();
+    menu.unmount();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('separates floating editors from the split segment workspace', () => {
     const onOpenSegmentAnnotation = vi.fn();
     const onOpenSegmentNote = vi.fn();
@@ -65,7 +97,7 @@ describe('SegmentActionMenu', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('menuitem', { name: '为此处写笔记' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '打开片段记录' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '添加批注' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '在另一分栏查看片段记录' }));
 
@@ -94,7 +126,7 @@ describe('SegmentActionMenu', () => {
     expect(save).toHaveBeenCalledExactlyOnceWith(segment.uid, true);
     expect(onClose).toHaveBeenCalledOnce();
     expect(onOuterClick).not.toHaveBeenCalled();
-    screen.getByRole('menuitem', { name: '为此处写笔记' }).focus();
+    screen.getByRole('menuitem', { name: '打开片段记录' }).focus();
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '添加批注' }));
     await waitFor(() => expect(screen.getByRole('menuitem', { name: '取消收藏位置' }).hasAttribute('disabled')).toBe(false));

@@ -36,9 +36,10 @@ fn default_definitions() -> Vec<FieldDefinition> {
         ("出版社", Text, vec![]), ("ISBN", Text, vec![]), ("ISSN", Text, vec![]), ("论文链接", Text, vec![]),
         ("开放获取", Boolean, vec![]), ("研究方法", Text, vec![]), ("研究对象", Text, vec![]), ("资助项目", Text, vec![]),
         ("收录情况", MultiSelect, vec!["SCI", "EI"]), ("JCR 分区", Select, vec!["Q1", "Q2", "Q3", "Q4"]),
+        ("中科院分区", Select, vec!["1区", "2区", "3区", "4区"]), ("中科院分区年份", Date, vec![]),
         ("CCF 等级", Select, vec!["A", "B", "C"]), ("评价年份", Number, vec![]), ("评价来源", Text, vec![]),
     ].into_iter().map(|(name, kind, options)| FieldDefinition {
-        name: name.into(), kind, options: options.into_iter().map(str::to_string).collect(), hidden: false, date_precision: if name == "发表年份" { Some(DatePrecision::Year) } else { None },
+        name: name.into(), kind, options: options.into_iter().map(str::to_string).collect(), hidden: false, date_precision: if matches!(name, "发表年份" | "中科院分区年份") { Some(DatePrecision::Year) } else { None },
     }).collect()
 }
 
@@ -267,12 +268,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let ws = Workspace::create(temp.path()).unwrap();
         let mut old = default_definitions();
-        old.retain(|field| field.name != "发表日期" && field.name != "研究方法");
+        old.retain(|field| !matches!(field.name.as_str(), "发表日期" | "研究方法" | "中科院分区" | "中科院分区年份"));
         old.iter_mut().find(|field| field.name == "DOI").unwrap().hidden = true;
         crate::atomic_write_json(ws.layout().root().join("field-definitions.json"), &old).unwrap();
         let loaded = ws.read_field_definitions().unwrap();
         assert!(loaded.iter().any(|field| field.name == "发表日期" && !field.hidden));
         assert!(loaded.iter().any(|field| field.name == "研究方法" && !field.hidden));
+        assert_eq!(loaded.iter().find(|field| field.name == "中科院分区").unwrap().options, ["1区", "2区", "3区", "4区"]);
+        assert!(loaded.iter().any(|field| field.name == "中科院分区年份" && field.date_precision == Some(DatePrecision::Year)));
         assert!(loaded.iter().find(|field| field.name == "DOI").unwrap().hidden);
         assert!(ws.save_field_definitions(&loaded, loaded.clone()).is_ok());
     }

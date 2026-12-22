@@ -1,4 +1,6 @@
 import { generateText } from 'ai';
+import { withReaderModelSlot } from '@/shared/ipc/readerModelQueue';
+import { hasTranslationText } from './translationEligibility';
 import type { LlmProfile } from '@/shared/ipc/assistantApi';
 import { createNeuinkModel } from '../../assistant/sdk/provider';
 import { translationModelSettings } from './translationModelSettings';
@@ -8,11 +10,12 @@ export async function translateSelectionWithProfile(profile: LlmProfile, input: 
   sourceText: string; word?: string | null; context?: string | null; entryTitle: string; targetLanguage?: 'zh' | 'en';
 }, options?: { signal?: AbortSignal; maxRetries?: number }) {
   const { sourceText, word, context, entryTitle } = input;
+  if (!hasTranslationText(sourceText)) throw new Error('没有可翻译的文字。');
   const started = performance.now();
   try {
-    const result = await generateText({
+    const result = await withReaderModelSlot(profile, options?.signal, signal => generateText({
       ...translationModelSettings(profile), model: createNeuinkModel(profile),
-      abortSignal: options?.signal, maxRetries: options?.maxRetries,
+      abortSignal: signal, maxRetries: options?.maxRetries,
       system: word
         ? 'Translate the single English word into concise Simplified Chinese dictionary meanings. Return the meanings only.'
         : ['You are an academic paper translator.', input.targetLanguage === 'en' ? 'Translate the selected text into English.' : 'Translate the selected text into Simplified Chinese.',
@@ -20,7 +23,7 @@ export async function translateSelectionWithProfile(profile: LlmProfile, input: 
           'Return the translation only. Do not return JSON, explanations, labels, or markdown fences.'].join('\n'),
       prompt: word ? word : [`Paper title: ${entryTitle}`, context?.trim() ? `Paragraph context:\n${context}` : null,
         `Selected text:\n${sourceText}`].filter(Boolean).join('\n\n')
-    });
+    }));
     if (result.finishReason === 'length') throw new Error('LLM_TRANSLATION_OUTPUT_LIMIT');
     if (result.finishReason === 'content-filter') throw new Error('LLM_TRANSLATION_CONTENT_FILTERED');
     const translatedText = result.text.trim();

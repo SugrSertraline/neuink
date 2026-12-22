@@ -1,11 +1,12 @@
-import { FilterX, MessageSquareText, RefreshCw, Search, Star } from 'lucide-react';
+import { AnnotationTypeBadge, ImportanceBadge, annotationDisplayLabel } from './AnnotationIndicators';
+import { FilterX, MessageSquareText, RefreshCw } from 'lucide-react';
 import { LocateSourceButton } from '../../reader/components/LocateSourceButton';
 import { useEffect, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { Card, CardContent } from '@/components/ui/card';
+import { SearchInput } from '@/components/ui/search-input';
 import {
   Select,
   SelectContent,
@@ -18,7 +19,6 @@ import { cn } from '@/lib/utils';
 import { pageLabel } from '@/shared/lib/uiTerminology';
 import type { AnnotationCatalogRecord } from '@/shared/ipc/workspaceApi';
 import type {
-  Annotation,
   AnnotationId,
   AnnotationImportance,
   TagMeta
@@ -138,15 +138,8 @@ export function AnnotationLibraryView({
 
           <CardContent className="border-b py-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-72 flex-1">
-                <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  className="pl-8"
-                  placeholder="搜索批注、原文片段、论文标题或标签"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
+              <SearchInput label="搜索批注" className="min-w-[min(18rem,100%)]"
+                placeholder="搜索批注、原文片段、论文标题或标签" value={query} onValueChange={setQuery} />
 
               <Select value={kindFilter} onValueChange={(value) => setKindFilter(value as KindFilter)}>
                 <SelectTrigger className="w-36" size="sm">
@@ -343,7 +336,7 @@ export function AnnotationLibraryView({
                       {selectedRecord.annotation.text_selection?.text ? (
                         <div className="mt-3 grid gap-1">
                           <span className="text-xs font-medium text-muted-foreground">选中文字</span>
-                          <div className="rounded-md border-l-2 border-amber-300 bg-amber-50/70 px-3 py-2 text-sm leading-6 text-foreground">
+                          <div className="rounded-md border-l-2 border-warning-border bg-warning-surface px-3 py-2 text-sm leading-6 text-foreground">
                             {selectedRecord.annotation.text_selection.text}
                           </div>
                         </div>
@@ -481,39 +474,4 @@ function formatSegmentLabel(record: AnnotationCatalogRecord) {
 function sourcePreview(record: AnnotationCatalogRecord) {
   const source = record.segment?.markdown ?? record.segment?.text ?? '';
   return source.replace(/\s+/g, ' ').trim() || '暂无原文预览';
-}
-
-function AnnotationTypeBadge({ label }: { label: string }) {
-  return (
-    <span className="inline-flex items-center rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
-      {label}
-    </span>
-  );
-}
-
-function annotationDisplayLabel(annotation: Annotation) {
-  if (annotation.text_selection) {
-    return annotation.content.trim() ? '选区批注' : '高亮';
-  }
-  return annotationKindLabel(annotation.kind);
-}
-
-function ImportanceBadge({ importance }: { importance: AnnotationImportance }) {
-  const rank = annotationImportanceRank(importance);
-
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/50 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
-      {annotationImportanceLabel(importance)}
-      <span className="inline-flex items-center gap-0.5">
-        {[1, 2, 3].map((item) => (
-          <Star
-            className={item <= rank ? 'fill-current' : 'text-amber-300/40'}
-            key={item}
-            size={10}
-            aria-hidden="true"
-          />
-        ))}
-      </span>
-    </span>
-  );
 }

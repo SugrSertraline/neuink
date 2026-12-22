@@ -1,26 +1,23 @@
 import { useLayoutEffect, type RefObject } from 'react';
 
-/** Tiptap owns image attributes; this hook only positions its selected controls.
+/** Tiptap owns image attributes. The fixed toolbar follows selection and visibility.
  * The existing note viewport remains the scroll owner. Never scroll it to
  * compensate for resizing, or recreate a range input during a drag.
  */
-export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRef, toolbarRef }: {
+export function useNoteImageToolbar({ visible, editorRoot, figureRef, toolbarRef }: {
   visible: boolean;
   editorRoot: HTMLElement;
   figureRef: RefObject<HTMLElement | null>;
-  viewportRef: RefObject<HTMLDivElement | null>;
   toolbarRef: RefObject<HTMLDivElement | null>;
 }) {
   useLayoutEffect(() => {
     const figure = figureRef.current;
-    const viewport = viewportRef.current;
     const toolbar = toolbarRef.current;
-    if (!visible || !figure || !viewport || !toolbar) return;
+    if (!visible || !figure || !toolbar) return;
     const scrollOwner = findNoteScrollOwner(figure);
     let frame: number | null = null;
     let pointerId: number | null = null;
     let releaseLayout: (() => void) | null = null;
-    let positioned = false;
 
     const finish = () => {
       pointerId = null;
@@ -39,34 +36,16 @@ export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRe
         editorRoot.style.minHeight = minHeight;
       };
     };
-    const place = (force = false) => {
-      if (releaseLayout && !force) return;
+    const syncVisibility = () => {
+      if (releaseLayout) return;
       const image = figure.getBoundingClientRect();
       const owner = scrollOwner.getBoundingClientRect();
-      if (!figure.getClientRects().length || image.bottom <= owner.top || image.top >= owner.bottom || !owner.width || !owner.height) {
-        toolbar.style.visibility = 'hidden';
-        return;
-      }
-      if (!force && positioned && toolbar.contains(document.activeElement)) return;
-      const bounds = viewport.getBoundingClientRect();
-      const scale = bounds.width && viewport.clientWidth ? bounds.width / viewport.clientWidth : 1;
-      const left = Math.max(owner.left, bounds.left);
-      const right = Math.min(owner.right, bounds.right);
-      const top = Math.max(owner.top, bounds.top);
-      const bottom = Math.min(owner.bottom, bounds.bottom);
-      const width = Math.min(360, Math.max(0, (right - left) / scale - 16));
-      toolbar.style.width = `${width}px`;
-      const height = toolbar.getBoundingClientRect().height;
-      const x = left + (right - left - width * scale) / 2;
-      const y = Math.max(top + 8 * scale, Math.min(image.bottom + 4 * scale, bottom - height - 8 * scale));
-      toolbar.style.left = `${(x - bounds.left) / scale}px`;
-      toolbar.style.top = `${(y - bounds.top) / scale}px`;
-      toolbar.style.visibility = 'visible';
-      positioned = true;
+      toolbar.hidden = !figure.getClientRects().length || image.bottom <= owner.top ||
+        image.top >= owner.bottom || !owner.width || !owner.height;
     };
     const schedule = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => { frame = null; place(); });
+      frame = requestAnimationFrame(() => { frame = null; syncVisibility(); });
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || pointerId !== null) return;
@@ -74,7 +53,9 @@ export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRe
       holdLayout();
       // Keep the input's native pointer capture and keyboard behavior.
     };
-    const pointerEnd = (event: PointerEvent) => { if (event.pointerId === pointerId) finish(); };
+    const pointerEnd = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) { finish(); schedule(); }
+    };
     const keyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { finish(); return; }
       if (event.target instanceof HTMLInputElement && event.key !== 'Tab') holdLayout();
@@ -85,10 +66,10 @@ export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRe
       finish();
       schedule();
     };
-    const resized = () => { finish(); place(true); };
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized);
+    const resized = () => { finish(); syncVisibility(); };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     observer?.observe(scrollOwner);
-    observer?.observe(viewport);
+    observer?.observe(figure);
     const image = figure.querySelector('img');
     image?.addEventListener('load', schedule);
     toolbar.addEventListener('pointerdown', pointerDown);
@@ -101,7 +82,7 @@ export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRe
     window.addEventListener('blur', finish);
     window.addEventListener('resize', resized);
     window.addEventListener('scroll', schedule, true);
-    place(true);
+    syncVisibility();
     return () => {
       finish();
       observer?.disconnect();
@@ -118,7 +99,7 @@ export function useNoteImageToolbar({ visible, editorRoot, figureRef, viewportRe
       window.removeEventListener('resize', resized);
       window.removeEventListener('scroll', schedule, true);
     };
-  }, [visible, editorRoot, figureRef, viewportRef, toolbarRef]);
+  }, [visible, editorRoot, figureRef, toolbarRef]);
 }
 
 export function findNoteScrollOwner(element: HTMLElement) {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EntryAiFields } from './EntryAiFields';
 import { completeEntryFields } from './aiFieldCompletion';
@@ -16,7 +16,7 @@ it('requires review before filling and does not write automatically', async () =
   expect(apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '填入选中属性' }));
   expect(apply).toHaveBeenCalledWith(result.suggestions);
-  expect(screen.getByRole('status').textContent).toContain('请检查后保存条目');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 it('aborts on closing and ignores a late result', async () => {
   let finish!: (value: typeof result) => void;

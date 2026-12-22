@@ -212,7 +212,7 @@ export function LibrarySidebar({
           <span>{entryExplorerOpen ? '条目详情' : '条目库'}</span>
         </div>
         <div className="flex items-center gap-1">
-          {entryExplorerOpen && selectedEntry && onEditEntry ? <TooltipIconButton label="编辑条目" variant="ghost"
+          {entryExplorerOpen && activeContentId !== 'overview' && selectedEntry && onEditEntry ? <TooltipIconButton label="编辑条目" variant="ghost"
             disabled={status !== 'ready'} onClick={() => onEditEntry(selectedEntry.id)}><Pencil size={15} aria-hidden="true" /></TooltipIconButton> : null}
           {entryExplorerOpen && Boolean(selectedEntry?.sourceInfo?.kinds.length) && selectedEntry && onToggleSourceHidden ? <Button size="xs" variant="ghost"
             disabled={hiddenActionEntryId === selectedEntry.id} onClick={() => onToggleSourceHidden(selectedEntry.id)}

@@ -30,8 +30,12 @@ pub(super) async fn run<R: Runtime>(
     {
         return Err("当前账号与此资料库绑定不一致".into());
     }
-    let generation = scheduler::generation(&root)?;
+    // A rejected concurrent manual run must not invalidate the active run's backoff.
     let mut running = tasks::begin(root.clone())?;
+    if !automatic {
+        scheduler::reset(&root)?;
+    }
+    let generation = scheduler::generation(&root)?;
     let _ = app.emit(
         "cloud-sync-task",
         json!({"root":root, "automatic":automatic, "task":tasks::status(&root)?}),

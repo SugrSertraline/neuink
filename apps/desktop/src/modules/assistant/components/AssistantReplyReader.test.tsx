@@ -40,3 +40,52 @@ it.each(['left', 'right'])('keeps the citation button alive when pointer-down fo
   fireEvent.click(button);
   expect(openSource).toHaveBeenCalledWith(message.source_links[0], { replyId: 'reply' }, true);
 });
+
+it('shows the selection toolbar in full reply reader and forwards quotes to the assistant', () => {
+  const rect = new DOMRect(80, 120, 100, 20);
+  const origBounding = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => rect });
+  try {
+    const message: ConversationMessage = {
+      conversation_id: 'conv-9',
+      message_id: 'reply-9',
+      role: 'assistant',
+      content: '可以在完整回复页面划词引用这段内容',
+      created_at: '',
+      source_links: []
+    };
+    const quoteMessage = vi.fn();
+    const view = render(
+      <AssistantReplyActionsContext.Provider value={{
+        root: 'r',
+        openReply: vi.fn(),
+        openSource: vi.fn(),
+        quoteMessage,
+        addSciverseSource: vi.fn()
+      }}>
+        <AssistantReplyReader message={message} />
+      </AssistantReplyActionsContext.Provider>
+    );
+    const textElement = view.getByText('可以在完整回复页面划词引用这段内容');
+    fireEvent.mouseDown(textElement);
+    const range = document.createRange();
+    range.setStart(textElement.firstChild!, 3);
+    range.setEnd(textElement.firstChild!, 11);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(textElement);
+
+    fireEvent.click(view.getByRole('button', { name: '引用' }));
+    expect(quoteMessage).toHaveBeenCalledWith({
+      conversationId: 'conv-9',
+      messageId: 'reply-9',
+      quoteAnchor: { blockIndex: 0, endBlockIndex: 0, prefix: '可以在', suffix: '引用这段内容' },
+      role: 'assistant',
+      text: '完整回复页面划词'
+    });
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    if (origBounding) Object.defineProperty(Range.prototype, 'getBoundingClientRect', origBounding);
+    else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+  }
+});

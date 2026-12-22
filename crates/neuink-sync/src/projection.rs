@@ -88,7 +88,7 @@ impl Replica {
                         let revision = revision.ok_or("远端内容缺少版本，已停止应用")?;
                         let remote_change = RemoteChange {
                             object_id: id.into(),
-                            kind,
+                            kind: kind.clone(),
                             content: decode(remote.clone())?,
                             deleted: remote.is_none(),
                             revision,
@@ -112,6 +112,32 @@ impl Replica {
                     params![id, encoded_kind, observed],
                 )
                 .map_err(error)?;
+            }
+        }
+        // The cursor already includes the conflicting revision. If the user
+        // saves identical content locally, no new remote event will clear it.
+        if observed.is_some() && current.as_ref().is_some_and(|row| row.3) {
+            let conflict: Option<String> = tx
+                .query_row(
+                    "SELECT c.remote FROM conflicts c JOIN documents d ON c.id=d.id WHERE c.id=?1 AND d.content IS ?2",
+                    params![id, observed],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(error)?;
+            if let Some(raw) = conflict {
+                let remote: RemoteChange = serde_json::from_str(&raw).map_err(error)?;
+                if !remote.deleted && remote.object_id == id && remote.kind == kind
+                    && remote.content.as_ref() == value
+                    && current.as_ref().and_then(|row| row.2).is_none_or(|r| remote.revision >= r)
+                {
+                    tx.execute(
+                        "UPDATE documents SET base_content=content,revision=?1,dirty=0 WHERE id=?2",
+                        params![remote.revision, id],
+                    ).map_err(error)?;
+                    tx.execute("DELETE FROM conflicts WHERE id=?1", [id]).map_err(error)?;
+                    tx.execute("DELETE FROM outbox WHERE object_id=?1", [id]).map_err(error)?;
+                }
             }
         }
         tx.execute("INSERT INTO workspace_projection(object_id,observed) VALUES(?,?) ON CONFLICT(object_id) DO UPDATE SET observed=EXCLUDED.observed",params![id,observed]).map_err(error)?;

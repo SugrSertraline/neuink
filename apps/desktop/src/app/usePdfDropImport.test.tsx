@@ -2,11 +2,12 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { registerNoteImageDrop } from '@/shared/lib/noteImageDrop';
 import { droppedPdfFiles, usePdfDropImport } from './usePdfDropImport';
 import { DuplicatePdfError, PdfDuplicateCancelledError } from '@/shared/lib/pdfDuplicate';
 
 type DropPayload =
-  | { type: 'enter' | 'over' | 'leave'; position: { x: number; y: number } }
+  | { type: 'enter' | 'over' | 'leave'; paths?: string[]; position: { x: number; y: number } }
   | { type: 'drop'; position: { x: number; y: number }; paths: string[] };
 
 const mock = vi.hoisted(() => ({
@@ -190,4 +191,34 @@ it('stops before importing the next file when the workspace changes', async () =
   expect(createEntry).toHaveBeenCalledOnce();
   expect(configured.notify).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'PDF 导入已中断' }));
   view.unmount();
+});
+
+it('routes native images only to the editor under the pointer using CSS coordinates', () => {
+  const configured = options();
+  const note = document.createElement('div');
+  note.className = 'markdown-note-scroll';
+  document.body.append(note);
+  const drop = vi.fn();
+  const dispose = registerNoteImageDrop(note, drop);
+  const original = document.elementFromPoint;
+  document.elementFromPoint = vi.fn(() => note);
+  vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    const { result } = renderHook(() => usePdfDropImport(configured));
+    const data = { position: { x: 60, y: 80 }, paths: ['one.PNG', 'two.webp'] };
+    act(() => emit({ type: 'enter', ...data }));
+    expect(result.current.dragActive).toBe(false);
+    expect(note.dataset.imageDrop).toBe('true');
+    act(() => emit({ type: 'drop', ...data }));
+    expect(document.elementFromPoint).toHaveBeenCalledWith(30, 40);
+    expect(drop).toHaveBeenCalledExactlyOnceWith(data.paths, 40);
+    expect(note.dataset.imageDrop).toBeUndefined();
+    dispose();
+    act(() => emit({ type: 'drop', ...data }));
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect(configured.onMineruSourceDrop).not.toHaveBeenCalled();
+    expect(configured.createEntry).not.toHaveBeenCalled();
+  } finally {
+    dispose(); note.remove(); document.elementFromPoint = original; vi.unstubAllGlobals();
+  }
 });

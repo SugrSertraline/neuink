@@ -97,9 +97,9 @@ function AtelierShowcase() {
       <aside className="atelier-navigation">
         <div className="atelier-owner"><span className="owner-label">MY COLLECTION</span><strong>我的研究室</strong></div>
         <nav aria-label="资料导航">
-          <Button variant="plain" className="atelier-nav-item" aria-pressed={section === 'papers'} onClick={() => setSection('papers')}><TactileIcon kind="library" /><span>论文收藏</span><small>06</small></Button>
-          <Button variant="plain" className="atelier-nav-item" aria-pressed={section === 'notes'} onClick={() => setSection('notes')}><TactileIcon kind="notes" /><span>标签笔记</span><small>03</small></Button>
-          <Button variant="plain" className="atelier-nav-item" onClick={openSearch}><TactileIcon kind="search" /><span>搜索资料</span></Button>
+          <Button variant="plain" className="atelier-nav-item" aria-label="论文收藏" title="论文收藏" aria-pressed={section === 'papers'} onClick={() => setSection('papers')}><TactileIcon kind="library" /><span>论文收藏</span><small>06</small></Button>
+          <Button variant="plain" className="atelier-nav-item" aria-label="标签笔记" title="标签笔记" aria-pressed={section === 'notes'} onClick={() => setSection('notes')}><TactileIcon kind="notes" /><span>标签笔记</span><small>03</small></Button>
+          <Button variant="plain" className="atelier-nav-item" aria-label="搜索资料" title="搜索资料" onClick={openSearch}><TactileIcon kind="search" /><span>搜索资料</span></Button>
         </nav>
         <div className="atelier-nav-heading"><span>研究主题</span><TactileIcon kind="tags" /></div>
         <nav className="atelier-tags" aria-label="研究主题">

@@ -9,6 +9,7 @@ pub(super) fn payload(settings: &Settings, text: &str) -> Value {
             "translation_options": {"source_lang":"auto", "target_lang":"Chinese"}, "stream":false })
         }
         Provider::Niutrans => json!({"from":"auto", "to":"zh", "src_text":text}),
+        Provider::NiutransNeu => json!({"from":"en", "to":"zh", "src_text":text}),
         Provider::ReadingModel => Value::Null,
     }
 }
@@ -45,6 +46,7 @@ pub(super) fn extract(provider: Provider, body: &Value) -> Result<String, String
         Provider::Deepl => body.pointer("/translations/0/text"),
         Provider::QwenMt => body.pointer("/choices/0/message/content"),
         Provider::Niutrans => body.get("tgt_text"),
+        Provider::NiutransNeu => return campus_translation(body),
         Provider::ReadingModel => None,
     }
     .and_then(Value::as_str)
@@ -56,6 +58,31 @@ pub(super) fn extract(provider: Provider, body: &Value) -> Result<String, String
         Ok(text.to_string())
     }
 }
+fn campus_translation(body: &Value) -> Result<String, String> {
+    if body["code"] != 200 {
+        return Err("小牛翻译（东北大学）：请求失败，请检查校园 API Key 和服务权限。".into());
+    }
+    const INVALID: &str = "小牛翻译（东北大学）：未返回完整译文。";
+    fn ordered(value: &Value) -> Result<Vec<&Value>, String> {
+        let mut items: Vec<_> = value.as_array().ok_or(INVALID)?.iter().collect();
+        if items.is_empty() {
+            return Err(INVALID.into());
+        }
+        items.sort_by_key(|item| item["order"].as_u64());
+        Ok(items)
+    }
+    let mut paragraphs = Vec::new();
+    for paragraph in ordered(&body["data"])? {
+        let mut text = String::new();
+        for sentence in ordered(&paragraph["sentences"])? {
+            let part = sentence["data"].as_str().filter(|s| !s.trim().is_empty()).ok_or(INVALID)?;
+            text.push_str(part);
+        }
+        paragraphs.push(text);
+    }
+    Ok(paragraphs.join("\n"))
+}
+
 pub(super) async fn translate(
     settings: &Settings,
     api_key: &str,
@@ -63,7 +90,7 @@ pub(super) async fn translate(
 ) -> Result<String, String> {
     validate(settings)?;
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > 12000 {
+    if !super::super::translation::has_translation_text(text) || text.chars().count() > 12000 {
         return Err("请选择 1–12000 个字符进行快速翻译".into());
     }
     let mut url = Url::parse(settings.endpoint.trim()).map_err(|_| "翻译地址无效")?;
@@ -73,10 +100,7 @@ pub(super) async fn translate(
             .append_pair("api-version", "3.0")
             .append_pair("to", "zh-Hans");
     }
-    let _permit = super::super::translation::service_request_slot().await?;
-    if settings.provider == Provider::Niutrans {
-        niutrans_slot().await;
-    }
+    let permit = super::super::translation::service_request_slot(settings.endpoint.trim(), api_key).await?;
     let mut body = payload(settings, text);
     if settings.provider == Provider::Niutrans {
         body["apikey"] = json!(api_key);
@@ -92,6 +116,7 @@ pub(super) async fn translate(
         }
         Provider::Deepl => request.header("Authorization", format!("DeepL-Auth-Key {api_key}")),
         Provider::QwenMt => request.bearer_auth(api_key),
+        Provider::NiutransNeu => request.query(&[("apikey", api_key)]),
         Provider::Niutrans => request,
         Provider::ReadingModel => return Err("请使用整体翻译模型进行翻译".into()),
     };
@@ -102,6 +127,9 @@ pub(super) async fn translate(
             "无法连接翻译服务，请检查地址和网络"
         }
     })?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        permit.rate_limited(response.headers());
+    }
     if !response.status().is_success() {
         return Err(format!(
             "翻译服务请求失败（HTTP {}），请检查密钥、额度和请求地址",
@@ -119,19 +147,12 @@ pub(super) async fn translate(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let body = serde_json::from_slice(&bytes)
+    let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "翻译服务返回格式不匹配，请检查服务类型和地址")?;
-    extract(settings.provider, &body)
-}
-
-async fn niutrans_slot() {
-    static LAST: OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = OnceLock::new();
-    let mut last = LAST
-        .get_or_init(|| tokio::sync::Mutex::new(None))
-        .lock()
-        .await;
-    if let Some(previous) = *last {
-        tokio::time::sleep_until(previous + Duration::from_millis(250)).await;
+    if settings.provider == Provider::Niutrans
+        && (body["error_code"] == "10001" || body["error_code"] == 10001)
+    {
+        permit.rate_limited(response.headers());
     }
-    *last = Some(tokio::time::Instant::now());
+    extract(settings.provider, &body)
 }

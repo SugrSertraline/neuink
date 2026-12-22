@@ -1,3 +1,4 @@
+import { READER_BLOCK_PREVIEW_DELAY_MS } from '@/components/ui/hover-interactions';
 // @vitest-environment jsdom
 
 import { cloneElement, Profiler, type ProfilerOnRenderCallback } from 'react';
@@ -22,11 +23,13 @@ vi.mock('./PdfCanvasPage', () => ({
   ),
 }));
 
+import { AnnotationDeleteContext } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { PdfSourcePage } from './PdfSourcePage';
 import * as pdfRenderQueue from './pdfRenderQueue';
 import type { PageSegments, SegmentRegionItem } from './types';
 import { pdfBlockDrag } from '@/shared/lib/pdfBlockDrag';
 import { groupSegmentsByPage } from './readerUtils';
+import { recordSource } from './recordStack';
 import { buildPreviewLayout } from './SegmentRegion';
 
 const originalResizeObserver = globalThis.ResizeObserver;
@@ -51,7 +54,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const page = createPage(1);
     const source = page.regions[0].sourceSegment;
     Object.assign(source, { segment_type: 'paragraph', text: sourceText, markdown: sourceText });
-    page.regions[0].bbox = [0, 0, 1000, 1000];
+    page.regions[0].bbox = [10, 20, 450, 100];
     const onToggleSegment = vi.fn();
     const ui = render(cloneElement(pdfSourcePage(page), { sentenceHoverEnabled: true, sentenceLinkEnabled: true, onToggleSegment }));
     const hit = ui.getByTestId('pdf-page-hit-layer-0');
@@ -77,6 +80,7 @@ describe('PdfSourcePage performance boundaries', () => {
       ui.rerender(cloneElement(pdfSourcePage(page), { sentenceHoverEnabled: true, sentenceLinkEnabled: true,
         hoverPreviewEnabled: true, hoverPreviewShowOriginal: true, sentenceHoverShowOriginal: true, onToggleSegment }));
       act(() => vi.advanceTimersByTime(40));
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       const sentencePreview = ui.getByRole('region', { name: '片段悬停预览' });
       expect(sentencePreview.textContent).toContain('The model predicts future traffic.');
       expect(sentencePreview.textContent).not.toMatch(/第\s*2\s*句|点击定位/);
@@ -90,6 +94,7 @@ describe('PdfSourcePage performance boundaries', () => {
       fireEvent.pointerMove(hit, { buttons: 0, clientX: 100, clientY: 70 });
       act(() => vi.advanceTimersByTime(20));
       expect(ui.container.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('当前句原文暂不可用');
       ui.rerender(cloneElement(pdfSourcePage(page), { hoverPreviewEnabled: false, sentenceHoverEnabled: false,
         sentenceLinkEnabled: true, onToggleSegment }));
@@ -117,6 +122,7 @@ describe('PdfSourcePage performance boundaries', () => {
           translationBySegmentUid: new Map([[source.uid, translation]]), onToggleSegment }));
         fireEvent.pointerMove(hit, { buttons: 0, clientX: 100, clientY: 70 });
         act(() => vi.advanceTimersByTime(20));
+        act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
         const translatedPreview = ui.getByRole('region', { name: '片段悬停预览' });
         expect(translatedPreview.textContent).toContain('模型预测未来交通流量。');
         expect(translatedPreview.textContent).not.toContain('The model predicts future traffic.');
@@ -131,7 +137,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const source = page.regions[0].sourceSegment;
     const sourceText = 'Earlier traffic patterns changed. Traffic flow changes rapidly. The model predicts future traffic.';
     Object.assign(source, { segment_type: 'paragraph', text: sourceText, markdown: sourceText });
-    page.regions[0].bbox = [0, 0, 1000, 1000];
+    page.regions[0].bbox = [10, 20, 450, 100];
     const translation: TranslatedSegment = { error: null, page_idx: 0, segment_type: 'paragraph',
       segment_uid: source.uid, source_hash: 'hash', source_text: sourceText, status: 'translated',
       translated_text: '早期交通模式发生变化。交通流量迅速变化。模型预测未来交通流量。', updated_at: '' };
@@ -157,6 +163,7 @@ describe('PdfSourcePage performance boundaries', () => {
       fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 70 });
       act(() => vi.advanceTimersByTime(20));
       act(() => vi.advanceTimersByTime(40));
+      act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
       const preview = ui.getByRole('region', { name: '片段悬停预览' });
       expect(preview.textContent).toContain('模型预测未来交通流量。');
       expect(preview.textContent).not.toContain('早期交通模式发生变化。');
@@ -231,6 +238,38 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(pdfBlockDrag.getState()).toBeNull();
   });
+  it.each(['paragraph', 'figure'] as const)('drags a PDF %s without Ctrl while preserving text selection', type => {
+    vi.useFakeTimers();
+    vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 3; isPrimary = true; });
+    const page = createPage(1);
+    page.regions[0].segment.segment_type = type;
+    const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
+      {cloneElement(pdfSourcePage(page), { renderEnabled: true, hoverPreviewEnabled: false, onAddAssistantContext: vi.fn() })}
+    </ToastContext.Provider>);
+    const hit = ui.getByTestId('pdf-page-hit-layer-0');
+    vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+    Object.assign(hit, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+    const text = document.createElement('div');
+    text.className = 'pdf-text-layer';
+    const glyph = document.createElement('span');
+    text.append(glyph); hit.append(text);
+    const start = { button: 0, buttons: 1, clientX: 300, clientY: 400 };
+    expect(fireEvent.pointerDown(glyph, start)).toBe(true);
+    fireEvent.pointerUp(glyph, start);
+    expect(hit.setPointerCapture).not.toHaveBeenCalled();
+    fireEvent.pointerEnter(hit, { ...start, buttons: 0 });
+    expect(ui.queryByTitle('拖动此片段到聊天框')).toBeNull();
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
+    const target = type === 'paragraph' ? ui.getByTitle('拖动此片段到聊天框') : hit;
+    expect(fireEvent.pointerDown(target, start)).toBe(false);
+    fireEvent.pointerMove(hit, { ...start, clientX: 305 });
+    expect(pdfBlockDrag.getState()).toBeNull();
+    fireEvent.pointerMove(hit, { ...start, clientX: 306 });
+    expect(pdfBlockDrag.getState()?.segment.uid).toBe('segment-0');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(pdfBlockDrag.getState()).toBeNull();
+  });
+
   it.each([true, false])('captures Ctrl drag from the block interior through hover dismissal (preview enabled: %s)', hoverPreviewEnabled => {
     vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId = 7; isPrimary = true; });
@@ -264,13 +303,20 @@ describe('PdfSourcePage performance boundaries', () => {
     const hit = ui.getByTestId('pdf-page-hit-layer-0');
     vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 0');
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 201 });
     act(() => vi.advanceTimersByTime(20));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 1');
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 300, clientY: 400 });
     act(() => vi.advanceTimersByTime(20));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(ui.getByRole('region', { name: '片段悬停预览' }).textContent).toContain('region 0');
+    fireEvent.pointerLeave(hit);
+    expect(ui.queryByRole('button', { name: '打开片段记录' })).toBeNull();
   });
 
   it('hands an open preview to native selection, closes with Escape, then resumes hover on movement', () => {
@@ -289,6 +335,7 @@ describe('PdfSourcePage performance boundaries', () => {
     textLayer.textContent = 'Chosen passage';
     hit.appendChild(textLayer);
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     fireEvent.pointerDown(textLayer, { button: 0, buttons: 1, clientX: 100, clientY: 100 });
     const range = document.createRange();
@@ -313,6 +360,7 @@ describe('PdfSourcePage performance boundaries', () => {
     expect(window.getSelection()?.isCollapsed).toBe(true);
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 270, clientY: 100 });
     act(() => vi.advanceTimersByTime(30));
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
   });
 
@@ -326,11 +374,13 @@ describe('PdfSourcePage performance boundaries', () => {
       x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
     });
     fireEvent.pointerEnter(hitLayer, { buttons: 0, clientX: 100, clientY: 100 });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     fireEvent.scroll(document);
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeNull();
     fireEvent.pointerMove(hitLayer, { buttons: 0, clientX: 110, clientY: 110 });
     act(() => { vi.advanceTimersByTime(20); });
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(document.querySelector('[data-slot="pointer-preview"]')).toBeTruthy();
     expect(interaction).not.toHaveBeenCalled();
   });
@@ -344,6 +394,34 @@ describe('PdfSourcePage performance boundaries', () => {
       result.rerender(cloneElement(page, { pageWidth }));
       expect(result.getByTestId('mock-pdf-canvas').style.width).toBe(`${pageWidth}px`);
     }
+  });
+
+  it('retains only the geometry of open records while zooming, including source aliases', () => {
+    const doc = createPage(80);
+    doc.regions[3].bbox = [100, 200, 600, 450];
+    doc.regions[7].sourceSegment = { ...doc.regions[7].segment, uid: 'source-7' };
+    doc.regions[8].sourceSegment = doc.regions[7].sourceSegment;
+    const page = cloneElement(pdfSourcePage(doc), {
+      renderEnabled: true, recordAnchors: new Set(['segment-3', 'source-7']),
+    });
+    const result = render(page);
+    const regions = () => Array.from(result.container.querySelectorAll<HTMLElement>('[data-source-segment-uid]'));
+    expect(regions()).toHaveLength(80);
+    for (const pageWidth of [960, 720]) {
+      result.rerender(cloneElement(page, { pageWidth, suppressRegions: true }));
+      const anchors = regions();
+      expect(anchors).toHaveLength(2);
+      expect(recordSource(result.container, 'segment-3')).toBe(anchors[0]);
+      expect(recordSource(result.container, 'source-7')).toBe(anchors[1]);
+      expect(result.container.querySelector('[data-segment-uid]')).toBeNull();
+      expect(anchors.every(el => el.getAttribute('aria-hidden') === 'true' && el.tabIndex === -1)).toBe(true);
+      const { left, top, width, height } = anchors[0].style;
+      expect([left, top, width, height]).toEqual(['10%', '20%', '50%', '25%']);
+    }
+    result.rerender(cloneElement(page, { suppressRegions: true, recordAnchors: undefined }));
+    expect(regions()).toHaveLength(0);
+    result.rerender(page);
+    expect(regions()).toHaveLength(80);
   });
 
   it('keeps the translated page visible while zoom temporarily suppresses region interactions', () => {
@@ -361,6 +439,7 @@ describe('PdfSourcePage performance boundaries', () => {
     const page = cloneElement(pdfSourcePage(createPage(1)), {
       renderEnabled: true,
       translationBySegmentUid: new Map([['segment-0', translation]]),
+      recordAnchors: new Set(['segment-0']),
       translationMode: 'replace',
       translationVisible: true,
     });
@@ -369,6 +448,7 @@ describe('PdfSourcePage performance boundaries', () => {
 
     result.rerender(cloneElement(page, { pageWidth: 960, suppressRegions: true }));
     expect(result.getByText('缩放后仍可阅读的译文')).toBeTruthy();
+    expect(result.container.querySelectorAll('[data-source-segment-uid="segment-0"]')).toHaveLength(1);
     expect(result.container.querySelector('[data-segment-uid="segment-0"]')?.getAttribute('role')).toBeNull();
 
     result.rerender(cloneElement(page, { pageWidth: 960, suppressRegions: false }));
@@ -462,6 +542,28 @@ describe('PdfSourcePage performance boundaries', () => {
     expect(layer.dataset.activeHighlights).toBe('1');
   });
 
+  it('deletes the exact highlight under the context menu, even with annotation hover off', () => {
+    const remove = vi.fn();
+    const annotations = [100, 300].map(left => ({
+      annotation_id: 'highlight-' + left, segment_uid: 'segment-0', kind: 'highlight',
+      content: '', importance: 'normal' as const, created_at: '', updated_at: '',
+      text_selection: { color: 'yellow' as const, page_idx: 0, text: 'target',
+        rects: [[left, 100, left + 95, 140] as [number, number, number, number]] },
+    }));
+    const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
+      <AnnotationDeleteContext.Provider value={remove}>
+        {cloneElement(pdfSourcePage(createPage(1), null, new Map([['segment-0', annotations]])), { inlineAnnotationHoverEnabled: false })}
+      </AnnotationDeleteContext.Provider>
+    </ToastContext.Provider>);
+    const hit = ui.getByTestId('pdf-page-hit-layer-0');
+    vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+    fireEvent.contextMenu(hit, { clientX: 320, clientY: 120 });
+    fireEvent.click(ui.getByText('删除此高亮'));
+    expect(remove).toHaveBeenCalledWith('highlight-300');
+    fireEvent.contextMenu(hit, { clientX: 320, clientY: 320 });
+    expect(ui.queryByText('删除此高亮')).toBeNull();
+  });
+
   it('shows only the hit selection annotation, then restores the segment preview with source text', () => {
     vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', MouseEvent);
@@ -494,6 +596,7 @@ describe('PdfSourcePage performance boundaries', () => {
     fireEvent.pointerMove(hit, { buttons: 0, clientX: 400, clientY: 400 });
     act(() => vi.advanceTimersByTime(20));
     expect(ui.queryByRole('region', { name: '选区批注悬停预览' })).toBeNull();
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     const segmentPreview = ui.getByRole('region', { name: '片段悬停预览' });
     expect(segmentPreview.textContent).toContain('批注原文B');
     expect(segmentPreview.textContent).toContain('B 的译文');
@@ -505,6 +608,7 @@ describe('PdfSourcePage performance boundaries', () => {
     { segment: true, inline: false, master: true, selected: false, whole: true },
     { segment: false, inline: true, master: false, selected: true, whole: false },
   ])('keeps inline and segment annotation hover independent: %j', ({ segment, inline, master, selected, whole }) => {
+    vi.useFakeTimers();
     vi.stubGlobal('PointerEvent', MouseEvent);
     const annotation = {
       annotation_id: 'annotation-1', segment_uid: 'segment-0', kind: 'translation',
@@ -523,6 +627,7 @@ describe('PdfSourcePage performance boundaries', () => {
     vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
     fireEvent.pointerEnter(hit, { buttons: 0, clientX: 200, clientY: 120 });
     expect(Boolean(ui.queryByRole('region', { name: '选区批注悬停预览' }))).toBe(selected);
+    act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
     expect(Boolean(ui.queryByRole('region', { name: '片段悬停预览' }))).toBe(whole);
   });
 
@@ -566,7 +671,6 @@ function pdfSourcePage(
       translationStatus={null}
       translationVisible={false}
       workspaceRoot={null}
-      onCloseSegmentOverlay={() => undefined}
       onOpenSegmentAnnotation={() => undefined}
       onOpenSegmentNote={() => undefined}
       onOpenSourceBacklink={() => undefined}

@@ -1,6 +1,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  --font-word-cloud: Georgia, "Noto Serif SC", "Songti SC", SimSun, serif;
   /* Control surfaces derive from the active theme instead of blending into the page. */
   --control-surface: color-mix(in srgb, var(--card), var(--primary) 12%);
   --control-border: color-mix(in srgb, var(--card), var(--primary) 32%);
@@ -66,6 +67,9 @@
   --chart-3: #009d9a;
   --chart-4: #24a148;
   --chart-5: #f1c21b;
+  --relation-violet: #8252cd;
+  --relation-coral: #dc6740;
+  --relation-berry: #c43f83;
   --sidebar: #ffffff;
   --sidebar-foreground: #172033;
   --sidebar-primary: #0f62fe;

@@ -128,7 +128,7 @@ export function buildMentionScope({
   };
   let hasUnknownEntry = false;
   for (const mention of mentions) {
-    if (mention.kind === 'tag' || !mention.entryId) continue;
+    if (mention.kind === 'tag' || mention.kind === 'quote' || !mention.entryId) continue;
     if (!knownEntryIds.has(mention.entryId)) {
       hasUnknownEntry = true;
       continue;

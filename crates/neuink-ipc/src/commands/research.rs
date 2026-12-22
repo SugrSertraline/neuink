@@ -17,6 +17,7 @@ pub(super) mod network;
 pub(super) mod paper_search;
 pub(super) mod providers;
 pub(super) mod settings;
+pub mod venue_api;
 mod arxiv_paper;
 mod arxiv_cache;
 mod arxiv_imports;

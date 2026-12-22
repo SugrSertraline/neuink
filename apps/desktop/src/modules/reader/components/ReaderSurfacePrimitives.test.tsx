@@ -1,15 +1,37 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { Link2 } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ReaderEmptyState, ReaderModeSwitch } from './ReaderSurfacePrimitives';
-import { EntryContentHeader } from './EntryContentHeader';
+import { EntryContentHeader, ReaderDocumentHeading } from './EntryContentHeader';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('ReaderSurfacePrimitives', () => {
+  it.each(['pdf', 'reflow'])('wraps long %s titles without changing or clipping the filename', (mode) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const title = `AGV_Traffic_Management__${'a'.repeat(160)}.pdf`;
+    const view = render(mode === 'pdf'
+      ? <ReaderDocumentHeading title={title}>PDF</ReaderDocumentHeading>
+      : <EntryContentHeader entryTitle={title} entryTitleTooltip contentTitle="重排版" />);
+    const trigger = view.getByText(title);
+    act(() => trigger.focus());
+    const label = view.getByRole('tooltip', { hidden: true });
+    const bubble = label.closest('[data-slot="tooltip-content"]')!;
+    expect(label.textContent).toBe(title);
+    expect(bubble.querySelector('wbr')).toBeTruthy();
+    expect(bubble.classList.contains('[overflow-wrap:anywhere]')).toBe(true);
+    expect(bubble.classList.contains('overflow-x-hidden')).toBe(true);
+    expect(bubble.classList.contains('overflow-y-auto')).toBe(true);
+    fireEvent.scroll(bubble);
+    expect(view.getByRole('tooltip', { hidden: true })).toBe(label);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(view.queryByRole('tooltip', { hidden: true })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it('keeps the page function as the title and the entry as supporting context', () => {
     const { getByText } = render(
       <EntryContentHeader contentTitle="条目概览" entryTitle="示例论文" />

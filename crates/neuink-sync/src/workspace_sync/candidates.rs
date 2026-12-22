@@ -38,13 +38,17 @@ fn binding_key(binding: &WorkspaceSyncBinding) -> String {
     )
 }
 pub(super) fn due(workspace: &Workspace) -> bool {
+    due_at(workspace, Instant::now())
+}
+
+fn due_at(workspace: &Workspace, now: Instant) -> bool {
     let Ok(cache) = cache().lock() else {
         return true;
     };
     cache
         .get(workspace.layout().root())
         .and_then(|c| c.audited)
-        .is_none_or(|at| at.elapsed() >= AUDIT_INTERVAL)
+        .is_none_or(|at| now.saturating_duration_since(at) >= AUDIT_INTERVAL)
 }
 pub(super) fn invalidate(workspace: &Workspace) {
     if let Ok(mut cache) = cache().lock() {
@@ -69,6 +73,10 @@ pub(super) fn invalidate_candidates(workspace: &Workspace) {
 }
 /// A new session/binding or explicit audit starts with fresh resource fingerprints.
 pub(super) fn begin(workspace: &Workspace, binding: &WorkspaceSyncBinding) -> Result<bool, String> {
+    begin_at(workspace, binding, Instant::now())
+}
+
+fn begin_at(workspace: &Workspace, binding: &WorkspaceSyncBinding, now: Instant) -> Result<bool, String> {
     let mut cache = cache().lock().map_err(|_| "本地核对状态不可用")?;
     if cache.len() >= MAX_LIBRARIES && !cache.contains_key(workspace.layout().root()) {
         cache.clear();
@@ -80,7 +88,7 @@ pub(super) fn begin(workspace: &Workspace, binding: &WorkspaceSyncBinding) -> Re
     let audit = library.binding != key
         || library
             .audited
-            .is_none_or(|at| at.elapsed() >= AUDIT_INTERVAL);
+            .is_none_or(|at| now.saturating_duration_since(at) >= AUDIT_INTERVAL);
     if audit {
         library.binding = key;
         library.entries.clear();
@@ -256,14 +264,10 @@ mod tests {
         binding.epoch = "9".repeat(64);
         assert!(begin(&workspace, &binding).unwrap());
         finish_audit(&workspace);
-        cache()
-            .lock()
-            .unwrap()
-            .get_mut(workspace.layout().root())
-            .unwrap()
-            .audited = Some(Instant::now() - AUDIT_INTERVAL - Duration::from_secs(1));
-        assert!(due(&workspace));
-        assert!(begin(&workspace, &binding).unwrap());
+        // Windows monotonic clocks can have less than one day of uptime.
+        let later = Instant::now() + AUDIT_INTERVAL;
+        assert!(due_at(&workspace, later));
+        assert!(begin_at(&workspace, &binding, later).unwrap());
         finish_audit(&workspace);
         invalidate(&workspace);
         assert!(due(&workspace));

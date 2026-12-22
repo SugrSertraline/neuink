@@ -19,7 +19,7 @@ import { PDF_RAIL_WIDTH } from '@/modules/reader/components/pdf-reader/readerCon
 import { usePdfDocument } from '@/modules/reader/components/pdf-reader/usePdfDocument';
 import { usePdfViewportMetrics } from '@/modules/reader/components/pdf-reader/usePdfViewportMetrics';
 import { usePdfTextSearch } from '@/modules/reader/components/pdf-reader/usePdfTextSearch';
-import { groupSegmentsByPage, scrollToPage, scrollToSegment } from '@/modules/reader/components/pdf-reader/readerUtils';
+import { groupSegmentsByPage, scrollToPage } from '@/modules/reader/components/pdf-reader/readerUtils';
 import { usePdfSourceJump } from '@/modules/reader/components/pdf-reader/usePdfSourceJump';
 import { usePdfSegmentNavigation } from '@/modules/reader/components/pdf-reader/usePdfSegmentNavigation';
 import { findSourceSegment } from '@/shared/lib/listItemSegments';
@@ -127,11 +127,11 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
     annotations.forEach(annotation => groups.set(annotation.segment_uid, [...(groups.get(annotation.segment_uid) ?? []), annotation]));
     return groups;
   }, [annotations]);
-  const { pdfScrollRef, bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({ notePaneOpen:auxOpen, segments:[] });
+  const { pdfScrollRef, bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({ segments: [] });
   const search = usePdfTextSearch(pdfState.document, page - 1);
   const pageCount = pdfState.document?.numPages ?? 4;
   const pages = useMemo(() => groupSegmentsByPage(paper?.segments ?? (pinsCheck ? pinSegments : listItemsCheck ? listInteractionSegments : interactionCheck ? interactionSegments : []), pageCount), [paper, pageCount]);
-  const dual = preferences.pageDisplayMode === 'dual' && !(preferences.pageTurningMode === 'book' && pdfViewportWidth < 860);
+  const dual = preferences.pageDisplayMode === 'dual' && pageCount > 1;
   const { zoom, updateZoom, pageWidth, handleCtrlWheelZoom, zoomSuppressRegions } = usePdfReaderZoom({
     entryId: previewEntry.id, viewportWidth: pdfViewportWidth, pageDisplayMode: dual ? 'dual' : 'single', onInteractionStart: noop,
   });
@@ -158,7 +158,7 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
         onZoomIn={() => updateZoom(v => v + PDF_ZOOM_STEP)} onZoomOut={() => updateZoom(v => v - PDF_ZOOM_STEP)} onZoomReset={() => updateZoom(() => 1)}
         recommendedTags={[]} selectedRecommendedTagPaths={[]} tagSuggestionBusy={false} tagSuggestionsOpen={false} translation={null} translationBusy={false}
         onCurrentPageChange={goToPage} onApplyRecommendedTags={noop} onDismissRecommendedTags={noop} onRecommendedTagToggle={noop} onTagSuggestionsOpenChange={noop}
-        onExportTranslation={noop} onPauseTranslation={noop} onOpenTranslationTask={noop} onOpenPdf={noop}
+        onExportTranslation={noop} onOpenTranslationTask={noop} onOpenPdf={noop}
         searchQuery={search.query} searchStatus={search.status} searchMatchCount={search.matches.length} searchActiveMatchNumber={search.activeMatchIndex+1}
         onSearchQueryChange={search.setQuery} onSearchNext={search.nextMatch} onSearchPrevious={search.previousMatch} />}>
         <div data-reader-body className="relative grid h-full min-h-0 min-w-0 overflow-hidden" style={{gridTemplateColumns:auxOpen?'minmax(0,1fr) 8px minmax(200px, 34%)':'minmax(0,1fr)',gridTemplateRows:'minmax(0,1fr)'}}>
@@ -178,7 +178,7 @@ function PdfPreviewBody({ compact, paper, jumpRequest = null, onAddContext }: Pd
             sourceBacklinksBySegmentUid={{}} translationBySegmentUid={sentenceFallbackCheck ? sentenceFallbackTranslations : new Map()}
             translationStatus={null} translationMode="hover" translationVisible={sentenceFallbackCheck} workspaceRoot={null}
             onCtrlWheelZoom={handleCtrlWheelZoom} onOpenSegmentAnnotation={segment=>{setSelectedSegment(segment);setAuxOpen(true);}} onOpenSegmentNote={noop}
-            onOpenSourceBacklink={noop} onCloseSegmentOverlay={noop} onCreateTextSelectionAnnotation={input => setAnnotations(current => {
+            onOpenSourceBacklink={noop} onCreateTextSelectionAnnotation={input => setAnnotations(current => {
               const draft = textSelectionAnnotationDraft(input, current);
               return draft.annotationId
                 ? current.map(annotation => annotation.annotation_id === draft.annotationId ? { ...annotation, content: draft.content, importance: draft.importance } : annotation)

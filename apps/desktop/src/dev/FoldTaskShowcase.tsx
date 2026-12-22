@@ -45,7 +45,7 @@ function FoldTaskShowcase() {
   }, [task]);
   const fold: FoldReader = {
     root: 'preview', entryId: 'example', title: '阅读详略任务检查', segments: mode === 'empty' ? [] : segments,
-    ready: mode !== 'loading', loadState: mode === 'empty' ? 'ready' : mode, records, level, setLevel, overrides: {}, setOverride: () => {},
+    ready: mode !== 'loading', loadState: mode === 'empty' ? 'ready' : mode, records, level, setLevel, overrides: {}, resetOverrides: () => {}, setOverride: () => {},
     running, task, error: null, reload: async () => setMode('ready'),
     start: (chosen = segments, force = false) => {
       if (running) return false;

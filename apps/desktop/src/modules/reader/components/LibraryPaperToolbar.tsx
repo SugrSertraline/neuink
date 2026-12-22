@@ -2,7 +2,7 @@ import type { FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import type { ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, FolderTree, ListChecks, RefreshCw, Filter } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Input } from '@/components/ui/input';
 import { SearchInput } from '@/components/ui/search-input';
@@ -43,7 +43,7 @@ export function LibraryPaperToolbar({ folderNavigation, tagsOnly, query, sortBy,
   pinnedEdges: ReadonlySet<'left' | 'right'>;
   tagNavigation: { shown: boolean; disabled: boolean; onShownChange: (shown: boolean) => void };
   refresh?: { busy: boolean; disabled: boolean; onRefresh: () => void };
-  sourceFilter?: { value: PaperSource; onChange: (value: PaperSource) => void; enabledSources: { zotero: boolean; mineru: boolean }; loading: boolean };
+  sourceFilter?: { value: PaperSource; onBrowseCloud: (trigger: HTMLElement) => void; onChange: (value: PaperSource) => void; enabledSources: { zotero: boolean; mineru: boolean }; loading: boolean };
   onQueryChange: (query: string) => void;
   onSortChange: (sort: LibraryEntrySortKey) => void;
   onSortDirectionChange: (direction: LibraryEntrySortDirection) => void;
@@ -52,12 +52,18 @@ export function LibraryPaperToolbar({ folderNavigation, tagsOnly, query, sortBy,
   onPinChange: (edge: 'left' | 'right', pinned: boolean) => void;
 }) {
   const { appearance, libraryDisplay } = useAppearance();
-  const sourceOptions = ([['all', '全部'], ['local', '本地'], ['zotero', 'Zotero'], ['mineru', 'MinerU']] as const)
-    .filter(([value]) => value === 'all' || value === 'local' || ((value === 'zotero' || value === 'mineru') && sourceFilter?.enabledSources[value]));
+  const sourceOptions = ([['all', '全部'], ['local', '本地'], ['cloud', '云端'], ['zotero', 'Zotero'], ['mineru', 'MinerU']] as const)
+    .filter(([value]) => value === 'all' || value === 'local' || value === 'cloud' || ((value === 'zotero' || value === 'mineru') && sourceFilter?.enabledSources[value]));
   const filterDefinition = fieldDefinitions.find(value => value.name === fieldFilter?.name);
   const activeSourceIndex = sourceOptions.findIndex(([value]) => value === sourceFilter?.value);
   const navigationControl = <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button aria-label="标签导航" aria-pressed={tagNavigation.shown || Boolean(tagsOnly?.enabled)} disabled={tagNavigation.disabled && !tagsOnly?.enabled} variant="outline" className="shrink-0 gap-1.5 text-xs"><FolderTree size={14} />标签导航</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild>
+      <Button aria-label="标签导航" title="标签导航" aria-pressed={tagNavigation.shown || Boolean(tagsOnly?.enabled)}
+        disabled={tagNavigation.disabled && !tagsOnly?.enabled} variant="outline"
+        className="shrink-0 gap-1.5 text-xs @max-[900px]/library-toolbar:w-8 @max-[900px]/library-toolbar:px-0">
+        <FolderTree size={14} /><span className="@max-[900px]/library-toolbar:hidden">标签导航</span>
+      </Button>
+    </DropdownMenuTrigger>
     <DropdownMenuContent align="end"><DropdownMenuLabel>显示方式</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={tagsOnly?.enabled ? 'folders' : tagNavigation.shown ? 'both' : 'table'} onValueChange={value => {
         tagsOnly?.onChange(value === 'folders'); tagNavigation.onShownChange(value !== 'table');
@@ -83,17 +89,17 @@ export function LibraryPaperToolbar({ folderNavigation, tagsOnly, query, sortBy,
     {navigationControl}
   </div>;
   return <div data-material="workspace-toolbar" className="@container/library-toolbar min-w-0 shrink-0 border-b px-3 py-2">
-    <div aria-label="条目库筛选与操作" className={cn('flex min-w-0 items-center gap-2', selection?.enabled
-      ? 'min-h-10 flex-wrap'
-      : 'h-10 flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin]')}>
+    <div aria-label="条目库筛选与操作" className="flex min-h-10 min-w-0 flex-wrap items-center gap-2">
       <SearchInput label="搜索条目" placeholder="搜索标题、标签、PDF…" value={query} onValueChange={onQueryChange}
         className={selection?.enabled ? 'w-48 max-w-48 basis-32' : 'w-48 max-w-48 shrink-0'} />
       <div role={selection?.enabled ? 'group' : undefined} aria-label={selection?.enabled ? '选择模式操作' : undefined}
         className={selection?.enabled ? 'flex min-h-8 min-w-0 max-w-full flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-2' : 'contents'}>
         {selectionActions}
         {selection && <Button size={selection.enabled ? 'sm' : 'default'} variant={selection.enabled ? 'ghost' : 'outline'}
-          disabled={selection.disabled} aria-pressed={selection.enabled} className="shrink-0 gap-1.5 text-xs" onClick={selection.onToggle}>
-          <ListChecks size={14} aria-hidden="true" />{selection.enabled ? '退出选择' : '选择模式'}
+          disabled={selection.disabled} aria-pressed={selection.enabled} aria-label={selection.enabled ? '退出选择' : '选择模式'}
+          title={selection.enabled ? undefined : '选择模式'}
+          className={cn('shrink-0 gap-1.5 text-xs', !selection.enabled && '@max-[900px]/library-toolbar:w-8 @max-[900px]/library-toolbar:px-0')} onClick={selection.onToggle}>
+          <ListChecks size={14} aria-hidden="true" />{selection.enabled ? '退出选择' : <span className="@max-[900px]/library-toolbar:hidden">选择模式</span>}
         </Button>}
       </div>
       {!selection?.enabled && <>
@@ -107,12 +113,15 @@ export function LibraryPaperToolbar({ folderNavigation, tagsOnly, query, sortBy,
       {sourceFilter && <ToggleGroup aria-label="条目来源筛选" className={cn(libraryToolbarGroup, 'relative grid')} size="sm" spacing={0} type="single" value={sourceFilter.value}
         disabled={sourceFilter.loading}
         style={{ gridTemplateColumns: `repeat(${sourceOptions.length}, minmax(0, 1fr))` }}
-        onValueChange={value => { if (sourceOptions.some(([option]) => option === value)) sourceFilter.onChange(value as PaperSource); }}>
+        onValueChange={value => { if (value !== 'cloud' && sourceOptions.some(([option]) => option === value)) sourceFilter.onChange(value as PaperSource); }}>
         <span aria-hidden="true" className="pointer-events-none absolute bottom-0.5 left-0.5 top-0.5 rounded-sm bg-accent transition-transform duration-200 ease-out motion-reduce:transition-none"
           style={{ width: `calc((100% - 4px) / ${sourceOptions.length})`, transform: `translateX(${Math.max(activeSourceIndex, 0) * 100}%)` }} />
-        {sourceOptions.map(([value, label]) => <ToggleGroupItem key={value} value={value} aria-label={label} className={cn(libraryToolbarGroupItem, 'relative z-10 min-w-14 px-2 data-[state=on]:bg-transparent', sourceFilter.value !== value && 'text-muted-foreground')}>{label}</ToggleGroupItem>)}
+        {sourceOptions.map(([value, label]) => <ToggleGroupItem key={value} value={value} aria-label={label}
+          title={value === 'cloud' ? '只读查看当前资料库的云端内容' : undefined}
+          onClick={value === 'cloud' ? event => sourceFilter.onBrowseCloud(event.currentTarget) : undefined}
+          className={cn(libraryToolbarGroupItem, 'relative z-10 min-w-14 px-2 data-[state=on]:bg-transparent @max-[900px]/library-toolbar:min-w-12 @max-[900px]/library-toolbar:px-1', sourceFilter.value !== value && 'text-muted-foreground')}>{label}</ToggleGroupItem>)}
       </ToggleGroup>}
-      <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1.5">
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
       <Select value={sortBy} onValueChange={value => onSortChange(value as LibraryEntrySortKey)}>
         <SelectTrigger aria-label="条目排序" className={cn(libraryToolbarControl, 'w-32 @max-[700px]/library-toolbar:w-28')} size="default"><SelectValue placeholder="排序" /></SelectTrigger>
         <SelectContent viewportAligned>

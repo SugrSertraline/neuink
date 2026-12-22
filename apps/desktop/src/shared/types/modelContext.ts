@@ -6,7 +6,11 @@ export type WorkspaceReference = {
   title?: string;
   content_id?: string;
   segment_uid?: string;
+  source_message_id?: string;
+  source_role?: 'assistant' | 'user';
   tag_id?: string;
+  text?: string;
+  truncated?: boolean;
   entry_ids?: string[];
   entry_count?: number;
   scope_ref?: string;

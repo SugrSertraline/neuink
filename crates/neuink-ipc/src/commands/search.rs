@@ -29,7 +29,7 @@ pub mod hd_softor_store;
 pub mod rerank_stage;
 mod multivector_stage;
 pub mod visual;
-pub mod page_render;
+pub use crate::services::pdf_render as page_render;
 pub mod recommended_rerank_models;
 pub mod recommended_visual_models;
 pub mod recommended_text_models;
@@ -670,7 +670,7 @@ fn resolve_rerank<R: tauri::Runtime>(
     String,
 > {
     let settings = crate::storage::read_settings(app)?.rerank;
-    let assistant = crate::commands::settings::peek_assistant_profile(app).ok().flatten();
+    let assistant = crate::commands::settings::read_simple_profile(app, "search").ok().flatten();
     let provider: Option<Arc<dyn neuink_search::RerankProvider>> =
         if settings.mode == neuink_config::RerankMode::CrossEncoder {
             match settings.transport {

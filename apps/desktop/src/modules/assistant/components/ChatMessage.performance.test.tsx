@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationMessage } from '@/shared/ipc/assistantApi';
 
 import { ChatMessage } from './ChatMessage';
+import { ResearchPaperActionsProvider } from './ResearchPaperActions';
+import { ToastContext } from '@/shared/hooks/useToast';
 import { AssistantReplyActionsContext } from './AssistantReplyActionsContext';
 
 const originalResizeObserver = globalThis.ResizeObserver;
@@ -286,12 +288,11 @@ describe('ChatMessage performance boundaries', () => {
     });
 
     const { getAllByRole, getByRole, getByText } = render(
-      <ChatMessage
-        message={message}
-        streaming={false}
-        onAddSciverseSource={onAddSciverseSource}
-        onOpenSource={() => undefined}
-      />,
+      <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
+        <ResearchPaperActionsProvider root="fixture">
+          <ChatMessage message={message} streaming={false} onAddSciverseSource={onAddSciverseSource} onOpenSource={() => undefined} />
+        </ResearchPaperActionsProvider>
+      </ToastContext.Provider>,
     );
 
     fireEvent.click(getByRole('button', { name: '查看来源 · 2 处引用' }));
@@ -308,8 +309,10 @@ describe('ChatMessage performance boundaries', () => {
     await waitFor(() => expect(getByRole('button', { name: '已加入并解析' })).toBeTruthy());
     expect(onAddSciverseSource).toHaveBeenCalledTimes(1);
     expect(onAddSciverseSource).toHaveBeenCalledWith(message.source_links[0]);
+    fireEvent.click(getByRole('button', { name: '关闭对话框' }));
     fireEvent.click(getByRole('button', { name: '查看来源 · 2 处引用' }));
     fireEvent.click(getByRole('button', { name: '查看来源 · 2 处引用' }));
+    fireEvent.click(getByText('检索候选（1）'));
     expect(getByRole('button', { name: '已加入并解析' })).toBeTruthy();
     expect(onAddSciverseSource).toHaveBeenCalledTimes(1);
   });
@@ -399,10 +402,13 @@ describe('ChatMessage performance boundaries', () => {
     expect(queryByText('Uncited search result')).toBeNull();
     fireEvent.click(getByText('检索候选（2）'));
     await waitFor(() => expect(queryByText('Uncited search result')).toBeTruthy());
+    expect(getAllByRole('button', { name: 'Uncited search result' })).toHaveLength(1);
+    expect(getAllByRole('button', { name: '一键加入文库' })).toHaveLength(2);
+    fireEvent.click(getByRole('button', { name: '关闭对话框' }));
     fireEvent.click(getByRole('button', { name: '查看来源 · 1 处引用' }));
     expect(getByText('Sciverse 检索记录 · 2 组（含未引用候选及不同版本）')).toBeTruthy();
-    expect(getAllByRole('button', { name: 'Uncited search result' })).toHaveLength(2); // Candidate row and evidence detail.
-    expect(getAllByRole('button', { name: '一键加入文库' })).toHaveLength(2);
+    expect(getAllByRole('button', { name: 'Uncited search result' })).toHaveLength(1);
+    expect(getByRole('button', { name: '检索候选（2）' }).getAttribute('aria-expanded')).toBe('false');
   });
 });
 

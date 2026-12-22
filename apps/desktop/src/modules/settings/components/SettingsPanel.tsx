@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { EMPTY_ROUTING, type ModelAssignments } from '@/shared/lib/modelRouting';
 import {
   formatCacheTime,
   formatContextLength,
@@ -65,13 +66,11 @@ type SettingsPanelProps = WorkspaceChangeCallbacks & {
   onBack?: () => void;
   onOpenMineruClientGuide: () => void;
   parserEndpoint: string;
-  parserApiKey: string;
   readerPreferences: ReaderPreferences;
   themePreset: AppThemePresetId;
   themePresets: AppThemePreset[];
   uiScale: UiScale;
   onParserEndpointChange: (value: string) => void;
-  onParserApiKeyChange: (value: string) => void;
   onReaderPreferencesChange: (preferences: ReaderPreferences) => void;
   onSettingsChanged?: (settings: LlmSettingsState) => void;
   onThemePresetChange: (value: AppThemePresetId) => void;
@@ -99,13 +98,11 @@ export function SettingsPanel({
   onBack,
   onOpenMineruClientGuide,
   parserEndpoint,
-  parserApiKey,
   readerPreferences,
   themePreset,
   themePresets,
   uiScale,
   onParserEndpointChange,
-  onParserApiKeyChange,
   onReaderPreferencesChange,
   onResetWorkspaceRoot,
   onBeforeWorkspaceChange,
@@ -146,10 +143,6 @@ export function SettingsPanel({
   const [modelCatalogCache, setModelCatalogCache] = useState<ModelCatalogCache>(() =>
     readModelCatalogCache()
   );
-  const [customParserEndpoint, setCustomParserEndpoint] = useState(parserEndpoint);
-  const [customParserApiKey, setCustomParserApiKey] = useState(parserApiKey);
-  const [savedParserEndpoint, setSavedParserEndpoint] = useState(parserEndpoint);
-  const [savedParserApiKey, setSavedParserApiKey] = useState(parserApiKey);
   const [draftReaderPreferences, setDraftReaderPreferences] = useState(readerPreferences);
   const [savedReaderPreferences, setSavedReaderPreferences] = useState(readerPreferences);
   const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettings | null>(null);
@@ -177,8 +170,7 @@ export function SettingsPanel({
   const loadFailed = (key: string, error: unknown) => setLoadErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : String(error) }));
   const clearLoadError = (key: string) => setLoadErrors(current => { const next = { ...current }; delete next[key]; return next; });
   const [savedTranslationAutomation, setSavedTranslationAutomation] = useState(DEFAULT_TRANSLATION_AUTOMATION);
-  const [draftAssistantProfileId, setDraftAssistantProfileId] = useState<string | null>(null);
-  const [draftTranslationProfileId, setDraftTranslationProfileId] = useState<string | null>(null);
+  const [assignments, setAssignments] = useState<ModelAssignments>({ assistant: null, routing: EMPTY_ROUTING });
   const [draftAgentRuntimeSettings, setDraftAgentRuntimeSettings] = useState<AgentRuntimeSettings>(() =>
     readAgentRuntimeSettings()
   );
@@ -202,7 +194,7 @@ export function SettingsPanel({
   const cachedModelCatalog = modelCatalogCache[modelCatalogKey] ?? null;
   const modelPresets =
     cachedModelCatalog?.models.length ? cachedModelCatalog.models : providerPreset?.models ?? [];
-  const effectiveParserEndpoint = customParserEndpoint.trim();
+
 
   useEffect(() => {
     let cancelled = false;
@@ -256,29 +248,6 @@ export function SettingsPanel({
   }, [workspaceRoot, workspaceSettings?.root, reloadRuntime]);
 
   useEffect(() => {
-    setCustomParserEndpoint(parserEndpoint);
-    setSavedParserEndpoint(parserEndpoint);
-  }, [parserEndpoint]);
-
-  useEffect(() => {
-    setCustomParserApiKey(parserApiKey);
-    setSavedParserApiKey(parserApiKey);
-  }, [parserApiKey]);
-
-  const parserEndpointSave = useSettingsAutosave({
-    recovery: { id: 'parser-endpoint', label: 'MinerU 解析地址', targetId: 'parser-service', restore: setCustomParserEndpoint },
-    closeScope: 'settings',
-    value: customParserEndpoint, savedValue: savedParserEndpoint, equal: Object.is, delay: 500,
-    save: onParserEndpointChange, onSaved: setSavedParserEndpoint
-  });
-  const parserKeySave = useSettingsAutosave({
-    recovery: { id: 'parser-key', label: 'MinerU 解析密钥', targetId: 'parser-service', secret: true, restore: setCustomParserApiKey },
-    closeScope: 'settings',
-    value: customParserApiKey, savedValue: savedParserApiKey, equal: Object.is, delay: 500,
-    save: onParserApiKeyChange, onSaved: setSavedParserApiKey
-  });
-
-  useEffect(() => {
     setDraftReaderPreferences(readerPreferences);
     setSavedReaderPreferences(readerPreferences);
   }, [readerPreferences]);
@@ -313,43 +282,22 @@ export function SettingsPanel({
     save: value => updateTranslationAutomationSettings(value.auto_translate_pdf, value.segment_types),
     onSaved: setSavedTranslationAutomation
   });
-  const taskAssignments = useMemo(
-    () => ({
-      assistant: draftAssistantProfileId,
-      translation: draftTranslationProfileId
-    }),
-    [draftAssistantProfileId, draftTranslationProfileId]
-  );
-  const savedTaskAssignments = useMemo(
-    () => ({
-      assistant: settings.assistant_profile_id,
-      translation: settings.translation_profile_id
-    }),
-    [settings.assistant_profile_id, settings.translation_profile_id]
-  );
-  const taskSave = useSettingsAutosave({
+  const savedAssignments = useMemo(() => ({
+    assistant: settings.assistant_profile_id, routing: settings.model_routing ?? EMPTY_ROUTING
+  }), [settings.assistant_profile_id, settings.model_routing]);
+  const taskSave = useSettingsAutosave<ModelAssignments>({
     recovery: {
-      id: 'task-models',
-      label: '任务模型分配',
-      targetId: 'models-assistant',
-      restore: value => {
-        setDraftAssistantProfileId(value.assistant);
-        setDraftTranslationProfileId(value.translation);
-      }
+      id: 'model-routing', label: '任务模型分配', targetId: 'models-global', restore: setAssignments
     },
     closeScope: 'settings',
-    value: taskAssignments, savedValue: savedTaskAssignments, equal: equalJson, enabled: modelsReady && !busy,
-    save: async value => {
-      if (value.assistant && value.assistant !== savedTaskAssignments.assistant) await setTaskLlmProfile('assistant', value.assistant);
-      if (value.translation && value.translation !== savedTaskAssignments.translation) await setTaskLlmProfile('translation', value.translation);
-    },
+    value: assignments,
+    savedValue: savedAssignments,
+    equal: equalJson, enabled: modelsReady && !busy,
+    save: value => setTaskLlmProfile('assistant', value.assistant, value.routing),
     onSaved: value => {
       const next = {
-        ...settings,
-        assistant_profile_id: value.assistant,
-        translation_profile_id: value.translation,
-        assistant_profile: settings.profiles.find(profile => profile.id === value.assistant) ?? null,
-        translation_profile: settings.profiles.find(profile => profile.id === value.translation) ?? null
+        ...settings, model_routing: value.routing, assistant_profile_id: value.assistant,
+        assistant_profile: settings.profiles.find(profile => profile.id === value.assistant) ?? null
       };
       setSettings(next);
       onSettingsChanged?.(next);
@@ -359,7 +307,7 @@ export function SettingsPanel({
     ...Object.entries(loadErrors).map(([key, error]) => ({ key, error: true,
       message: `${key === 'models' ? '模型' : key === 'workspace' ? '资料库' : '助手与工具'}配置加载失败：${error}`,
       retry: () => key === 'models' ? setReloadModels(n => n + 1) : key === 'workspace' ? setReloadWorkspace(n => n + 1) : setReloadRuntime(n => n + 1) })),
-    ...([['阅读偏好', readerSave], ['解析地址', parserEndpointSave], ['解析凭据', parserKeySave], ['助手与工具', runtimeSave], ['自动翻译', translationSave], ['任务模型', taskSave]] as const)
+    ...([['阅读偏好', readerSave], ['助手与工具', runtimeSave], ['自动翻译', translationSave], ['任务模型', taskSave]] as const)
       .filter(([, status]) => status.dirty || status.error || status.saving)
       .map(([key, status]) => ({ key, error: Boolean(status.error), message: `${key}：${status.error ? '保存失败，修改已保留' : status.saving ? '保存中…' : '未保存'}`, retry: status.error ? status.retry : undefined }))
   ];
@@ -369,8 +317,7 @@ export function SettingsPanel({
 
   const applySettings = (nextSettings: LlmSettingsState) => {
     setSettings(nextSettings);
-    setDraftAssistantProfileId(nextSettings.assistant_profile_id);
-    setDraftTranslationProfileId(nextSettings.translation_profile_id);
+    setAssignments({ assistant: nextSettings.assistant_profile_id, routing: nextSettings.model_routing ?? EMPTY_ROUTING });
     onSettingsChanged?.(nextSettings);
   };
 
@@ -624,8 +571,8 @@ export function SettingsPanel({
   return (
     <>
       <SettingsPanelLayout
-        recoveryBlocked={[parserEndpointSave, parserKeySave, readerSave, runtimeSave, translationSave, taskSave].some(item => item.recovery.blocked)}
-        recoveryNotices={<>{parserEndpointSave.notice}{parserKeySave.notice}{readerSave.notice}{runtimeSave.notice}{translationSave.notice}{taskSave.notice}</>}
+        recoveryBlocked={[readerSave, runtimeSave, translationSave, taskSave].some(item => item.recovery.blocked)}
+        recoveryNotices={<>{readerSave.notice}{runtimeSave.notice}{translationSave.notice}{taskSave.notice}</>}
       activeSettingsTab={activeSettingsTab}
       navigationTarget={navigationTarget}
       modelsUnavailable={!modelsReady}
@@ -638,14 +585,11 @@ export function SettingsPanel({
       baseUrl={baseUrl}
       busy={busy}
       cachedModelCatalog={cachedModelCatalog}
-      customParserEndpoint={customParserEndpoint}
-      customParserApiKey={customParserApiKey}
+      parserEndpoint={parserEndpoint}
       readerPreferences={draftReaderPreferences}
-      draftAssistantProfileId={draftAssistantProfileId}
-      draftTranslationProfileId={draftTranslationProfileId}
+      assignments={assignments}
       editingId={editingId}
       editingProfile={editingProfile}
-      effectiveParserEndpointLabel={formatEndpointForDisplay(effectiveParserEndpoint)}
       formatCacheTime={formatCacheTime}
       formatContextLength={formatContextLength}
       maxContextLength={maxContextLength}
@@ -683,8 +627,7 @@ export function SettingsPanel({
       onModelMetadataSelect={applyModelPreset}
       onProviderMetadataSelect={applyProviderPreset}
       onNewProfile={newProfile}
-      onParserEndpointChange={setCustomParserEndpoint}
-      onParserApiKeyChange={setCustomParserApiKey}
+      onParserEndpointChange={onParserEndpointChange}
       onReaderPreferencesChange={setDraftReaderPreferences}
       onProviderPresetSelect={(value) => {
         if (value === '__custom__') {
@@ -717,10 +660,7 @@ export function SettingsPanel({
         });
         setActiveSettingsTab('subagents');
       }}
-      onSetTaskProfile={(task, profileId) => {
-        if (task === 'assistant') setDraftAssistantProfileId(profileId);
-        else setDraftTranslationProfileId(profileId);
-      }}
+      onAssignmentsChange={setAssignments}
       onTemperatureChange={setTemperature}
       onTest={() => void test()}
       onTestProfile={(profile) => void testProfile(profile)}
@@ -778,14 +718,6 @@ function parseOptionalNumber(value: string) {
   }
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function formatEndpointForDisplay(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return '未填写解析服务 URL';
-  }
-  return trimmed;
 }
 
 function equalJson<T>(left: T, right: T) { return JSON.stringify(left) === JSON.stringify(right); }

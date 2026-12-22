@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { ReflowLanguageControls } from '@/modules/reader/components/reflow/ReflowLanguageControls';
 import { ReflowToolbar } from '@/modules/reader/components/reflow/ReflowToolbar';
 import { ReflowAppearanceControls } from '@/modules/reader/components/reflow/ReflowAppearanceControls';
-import { ReflowComponentControls } from '@/modules/reader/components/reflow/ReflowComponentControls';
-import { ReaderToolbar, HoverPreviewControls } from '@/modules/reader/components/pdf-reader/ReaderToolbar';
+import { ReflowComponentMenu } from '@/modules/reader/components/reflow/ReflowComponentControls';
+import { ReadingModeControls } from '@/modules/reader/components/ReadingModeControls';
+import { ReaderToolbar } from '@/modules/reader/components/pdf-reader/ReaderToolbar';
 import { ReadingViewSession } from '@/modules/reader/components/navigation/ReadingViewSession';
 import { ReadingNavigationScope } from '@/modules/reader/components/navigation/ReadingNavigation';
 import { ReadingNavigationControls } from '@/modules/reader/components/navigation/ReadingNavigationControls';
-import { readStoredReaderPreferences } from '@/shared/lib/readerPreferences';
+import { readStoredReaderPreferences, reflowDisplayOptions, withReflowDisplayOptions } from '@/shared/lib/readerPreferences';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
 import type { EntryTranslation } from '@/shared/ipc/workspaceApi';
 
@@ -48,10 +49,12 @@ export function ReaderToolbarPreview() {
     <div style={{ width }} className="space-y-6">
       <section className="border" aria-label="重排工具栏检查">
         <ReflowToolbar compact={false} busy={busy} entryTitle={entry.title}
+          componentSettings={<ReflowComponentMenu preferences={preferences} onChange={setPreferences} />}
           appearance={<ReflowAppearanceControls preferences={preferences} onChange={setPreferences} />}
-          translationMode={<Select defaultValue="bilingual"><SelectTrigger aria-label="原文与译文显示" className="w-[116px]" size="sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="source">原文</SelectItem><SelectItem value="translation">译文</SelectItem><SelectItem value="bilingual">双语对照</SelectItem></SelectContent></Select>}>
-          <ReflowComponentControls preferences={preferences} onChange={setPreferences} />
-          <HoverPreviewControls mode="reflow" preferences={preferences} onChange={setPreferences} />
+          translationMode={<ReflowLanguageControls preferences={preferences} {...reflowDisplayOptions(preferences)}
+            onPreferencesChange={setPreferences}
+            onChange={(original, translation) => setPreferences(withReflowDisplayOptions(preferences, original, translation))} />}>
+          <ReadingModeControls mode="reflow" preferences={preferences} onChange={setPreferences} />
           <Button size="sm" onClick={() => setMessage('导出已触发')}>导出</Button>
           <Button size="sm" onClick={() => setMessage('翻译任务已触发')}>{busy ? '翻译任务进行中' : '翻译任务'}</Button>
         </ReflowToolbar>
@@ -67,7 +70,7 @@ export function ReaderToolbarPreview() {
           readerPreferences={preferences} onReaderPreferencesChange={setPreferences} zoom={zoom}
           onZoomIn={() => setZoom(z => z + .01)} onZoomOut={() => setZoom(z => z - .01)} onZoomReset={() => setZoom(1)} onApplyRecommendedTags={noop} onDismissRecommendedTags={noop}
           onRecommendedTagToggle={noop} onTagSuggestionsOpenChange={setTagsOpen} onExportTranslation={noop}
-          onExportPaper={() => setMessage('PDF 导出已触发')} onPauseTranslation={() => setMessage('暂停翻译')} onCancelTranslation={() => setMessage('取消翻译')} onOpenTranslationTask={() => setMessage('打开翻译任务')}
+          onExportPaper={() => setMessage('PDF 导出已触发')} onOpenTranslationTask={() => setMessage('打开翻译任务')}
           onOpenPdf={noop} onRevealPdf={noop} />
         </ReadingNavigationScope></ReadingViewSession>
         <p className="p-3 text-sm">PDF 正文区域</p>

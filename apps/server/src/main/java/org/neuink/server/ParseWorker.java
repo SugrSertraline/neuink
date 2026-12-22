@@ -107,9 +107,14 @@ class ParseWorker {
             var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());
             try(InputStream stream=response.body()) {
                 if(response.statusCode()==202) return;
-                if(response.statusCode()==404) {db.fail(id,"mineru_task_missing",Api.now());return;}
-                if(response.statusCode()==409) {db.fail(id,"mineru_failed",Api.now());return;}
-                if(response.statusCode()!=200) return;
+                int status=response.statusCode();
+                if(status==404 || status==410) {db.fail(id,"mineru_task_missing",Api.now());return;}
+                if(status==409) {db.fail(id,"mineru_failed",Api.now());return;}
+                if(status==408 || status==425 || status==429 || status>=500) return;
+                if(status!=200) {
+                    db.fail(id,"mineru_result_http_"+status,Api.now());
+                    return;
+                }
                 Path directory=storage.resolve("parse-results"); Files.createDirectories(directory);
                 Path tmp=Files.createTempFile(directory,"result-",".tmp");
                 try {

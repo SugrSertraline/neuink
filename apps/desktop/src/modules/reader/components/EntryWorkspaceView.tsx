@@ -1,3 +1,5 @@
+import { useAnnotationRemoval } from '@/modules/annotations/components/QuickAnnotationDelete';
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { EntryPaperCards } from '@/modules/ideation/EntryPaperCards';
 import { withListItemSegments } from '@/shared/lib/listItemSegments';
 import { SegmentBookmarksProvider, usePublishSegmentNotes, type SetSegmentBookmark } from './SegmentBookmarks';
@@ -6,19 +8,11 @@ import {
   ListTodo,
   MessageSquareText
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
 import { SegmentRecordsHeader } from './SegmentRecordsHeader';
 import { SegmentRecordsLoadStatus } from './SegmentRecordsLoadStatus';
 import { useSegmentRecordsData } from './useSegmentRecordsData';
@@ -52,7 +46,6 @@ import type { LibraryEntry } from '../../library/components/LibrarySidebar';
 import type {
   MarkdownNoteTarget,
   PdfJumpRequest,
-  SidePaneState,
   SourceBacklink,
   SourceBacklinksBySegmentUid
 } from '../types';
@@ -66,7 +59,7 @@ import {
   ReaderSurfaceBody,
   readerSelectableItemClass
 } from './ReaderSurfacePrimitives';
-import { SegmentNoteEditor } from './pdf-reader/SegmentNoteEditor';
+import { SegmentNoteWorkspace } from './pdf-reader/SegmentNoteWorkspace';
 import { checkpointEditRecovery, forgetEditRecovery, recoveryAvailable, recoveryDraftKey } from '@/shared/lib/editRecovery';
 import { mergePdfAnnotationAnchorSegments } from './pdf-reader/pdfPageAnnotations';
 import { hasNoteText, logicalSegmentUid } from './pdf-reader/readerUtils';
@@ -76,6 +69,7 @@ import {
   getSegmentNoteValidation,
   getSegmentNoteVisibleText
 } from './pdf-reader/segmentNoteLimits';
+import { RecordPdfDemand } from './pdf-reader/SegmentSourceContextPreview';
 import { usePdfBytes } from './pdf-reader/usePdfBytes';
 import { usePdfDocument } from './pdf-reader/usePdfDocument';
 import { ReflowEntryReader } from './reflow/ReflowEntryReader';
@@ -123,8 +117,6 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     noteId: string;
   } | null;
   sourceBacklinksBySegmentUid: SourceBacklinksBySegmentUid;
-  sidePane: SidePaneState;
-  sidePaneEntry: LibraryEntry | null;
   readerPreferences: ReaderPreferences;
   tags: TagMeta[];
   trashItems: TrashItem[];
@@ -149,15 +141,13 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     segmentUid: string
   ) => Promise<{ markdown_path: string; file_path: string }>;
   onReadMarkdownNote: (entryId: string, noteId: string) => Promise<NoteDocument>;
-  onReadPdfReader: (entryId: string) => Promise<PdfReaderResponse>;
+  onReadPdfReader: (entryId: string, recordsOnly?: boolean) => Promise<PdfReaderResponse>;
   onRetryPdfParse: (entryId: string) => Promise<void> | void;
   onStartPdfParse: (entryId: string) => Promise<void> | void;
-  onCloseSidePane: () => void;
   onOpenSourceLink: (target: SourceLinkOpenTarget) => void;
   onOpenSourceBacklink: (backlink: SourceBacklink) => void;
   onOpenSegmentNotesSurface: (segmentUid: string, mode?: 'note' | 'annotation') => void;
   onOpenAnnotationsSurface: (segmentUid: string) => void;
-  onShowAllSegmentNotes: () => void;
   onAddAssistantContext?: (
     context: AssistantContextInput,
     options?: AssistantContextAddOptions
@@ -181,7 +171,6 @@ type EntryWorkspaceViewProps = EntryPdfHandlers & {
     noteId: string,
     image: { alt?: string | null; id: string; markdownPath: string }
   ) => void;
-  onToggleSidePanePinned: () => void;
   onSaveMarkdownNote: (
     entryId: string,
     noteId: string,
@@ -232,8 +221,6 @@ export function EntryWorkspaceView({
   pendingSourceLinkInsertion,
   pendingNoteImageInsertion,
   sourceBacklinksBySegmentUid,
-  sidePane,
-  sidePaneEntry,
   readerPreferences,
   tags,
   trashItems,
@@ -253,12 +240,10 @@ export function EntryWorkspaceView({
   onReadPdfReader,
   onRetryPdfParse,
   onStartPdfParse,
-  onCloseSidePane,
   onOpenSourceLink,
   onOpenSourceBacklink,
   onOpenSegmentNotesSurface,
   onOpenAnnotationsSurface,
-  onShowAllSegmentNotes,
   onAddAssistantContext,
   onActiveSegmentChange,
   onReflowSegmentClick,
@@ -271,7 +256,6 @@ export function EntryWorkspaceView({
   onExportTranslationNote,
   onQueuePendingSourceLinkInsertion,
   onQueuePendingNoteImageInsertion,
-  onToggleSidePanePinned,
   onSaveMarkdownNote,
   onSaveSegmentNote,
   onSetSegmentBookmark,
@@ -300,12 +284,15 @@ export function EntryWorkspaceView({
     pendingNoteImageInsertion.noteId === note.note_id
       ? pendingNoteImageInsertion
       : null;
+  const loadRecords = useCallback((id: string) => onReadPdfReader(id, true), [onReadPdfReader]);
   const recordsData = useSegmentRecordsData({ entryId: entry.id, workspaceRoot,
     enabled: activeContentId === 'segment-notes' && Boolean(entry.pdfFileName),
-    refreshKey: `${pdfReaderReloadKey}:${segmentRecordReloadKey}`, load: onReadPdfReader });
+    refreshKey: `${pdfReaderReloadKey}:${segmentRecordReloadKey}`, load: loadRecords });
   const readerData = recordsData.data;
+  const [previewCount, setPreviewCount] = useState(0);
+  const requestPdf = useCallback((delta: number) => setPreviewCount(count => count + delta), []);
   const recordPdfBytes = usePdfBytes(
-    activeContentId === 'segment-notes' ? readerData?.pdf_path ?? null : null,
+    activeContentId === 'segment-notes' && previewCount > 0 ? readerData?.pdf_path ?? null : null,
     entry.pdfContentHash
   );
   const recordPdfState = usePdfDocument(
@@ -313,6 +300,7 @@ export function EntryWorkspaceView({
   );
 
   const content = (
+    <RecordPdfDemand.Provider value={requestPdf}>
     <SegmentBookmarksProvider key={`${workspaceRoot}:${entry.id}`} save={onSetSegmentBookmark}>
       <div className="grid h-full min-h-0 min-w-0 gap-3">
         <Card className={cn('grid h-full min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] rounded-none py-0', activeContentId === 'overview' && 'border-0 shadow-none ring-0')}>
@@ -323,42 +311,30 @@ export function EntryWorkspaceView({
                   entry={entry}
                   editorScopeKey={editorScopeKey}
                   workspaceRoot={workspaceRoot}
-                  markdownNoteRefreshById={markdownNoteRefreshById}
                   jumpRequest={pdfJumpRequest}
                   recordReloadKey={segmentRecordReloadKey}
                   reloadKey={pdfReaderReloadKey}
                   pairedMarkdownNoteTarget={pairedMarkdownNoteTarget}
                   sharedSegmentNoteDrafts={sharedSegmentNoteDrafts}
-	                  pendingSourceLinkInsertion={pendingSourceLinkInsertion}
-	                  pendingNoteImageInsertion={pendingNoteImageInsertion}
 	                  sourceBacklinksBySegmentUid={sourceBacklinksBySegmentUid}
-	                  sidePane={sidePane}
-                  sidePaneEntry={sidePaneEntry}
                   readerPreferences={readerPreferences}
                   onReaderPreferencesChange={onReaderPreferencesChange}
                   onApplyEntryTagPaths={onApplyEntryTagPaths}
                   onCreateMarkdownSourceLink={onCreateMarkdownSourceLink}
                   onImportMarkdownNoteSegmentAsset={onImportMarkdownNoteSegmentAsset}
-                  onReadMarkdownNote={onReadMarkdownNote}
                   onReadPdfReader={onReadPdfReader}
                   onRefreshEntries={onRefreshEntries}
                   onRetryPdfParse={onRetryPdfParse}
                   onStartPdfParse={onStartPdfParse}
-	                  onCloseSidePane={onCloseSidePane}
-	                  onOpenSourceLink={onOpenSourceLink}
                   onOpenSourceBacklink={onOpenSourceBacklink}
                   onOpenSegmentNotesSurface={onOpenSegmentNotesSurface}
                   onOpenAnnotationsSurface={onOpenAnnotationsSurface}
 	                  onAddAssistantContext={onAddAssistantContext}
                   onActiveSegmentChange={onActiveSegmentChange}
-                  onConsumePendingSourceLinkInsertion={onConsumePendingSourceLinkInsertion}
-                  onConsumePendingNoteImageInsertion={onConsumePendingNoteImageInsertion}
                   onDeleteAnnotation={onDeleteAnnotation}
                   onExportTranslationNote={onExportTranslationNote}
                   onQueuePendingSourceLinkInsertion={onQueuePendingSourceLinkInsertion}
                   onQueuePendingNoteImageInsertion={onQueuePendingNoteImageInsertion}
-                  onToggleSidePanePinned={onToggleSidePanePinned}
-                  onSaveMarkdownNote={onSaveMarkdownNote}
                   onSaveAnnotation={onSaveAnnotation}
                   onSaveSegmentNote={onSaveSegmentNote}
                   onSharedSegmentNoteDraftChange={onSharedSegmentNoteDraftChange}
@@ -388,8 +364,9 @@ export function EntryWorkspaceView({
                   workspaceRoot={workspaceRoot}
                   onReadPdfReader={onReadPdfReader}
                   onOpenSegmentNotesSurface={onOpenSegmentNotesSurface}
-                  onOpenAnnotationsSurface={onOpenAnnotationsSurface}
                   onSaveSegmentNote={onSaveSegmentNote}
+                  sharedSegmentNoteDrafts={sharedSegmentNoteDrafts}
+                  onSharedSegmentNoteDraftChange={onSharedSegmentNoteDraftChange}
                   suppressClickOverlay={splitReaderLinked}
                   syncSegmentUid={reflowSyncSegment?.segmentUid}
                   syncRequestKey={reflowSyncSegment?.requestKey}
@@ -443,10 +420,10 @@ export function EntryWorkspaceView({
                 key={`${workspaceRoot}:${entry.id}`}
                 editorScopeKey={editorScopeKey}
                 entry={entry}
-                sourceBacklinksBySegmentUid={sourceBacklinksBySegmentUid}
                 tags={tags}
                 workspaceRoot={workspaceRoot}
                 onReparsePdf={onRetryPdfParse}
+                onStartPdfParse={onStartPdfParse}
                 onFetchPdf={onFetchPdf} onAttachPdf={onAttachPdf}
                 onCreatePdfVersion={onCreatePdfVersion}
                 onImportMineruClientResult={onImportMineruClientResult}
@@ -508,6 +485,7 @@ export function EntryWorkspaceView({
         </Card>
       </div>
     </SegmentBookmarksProvider>
+    </RecordPdfDemand.Provider>
   );
 
   if (standalone) {
@@ -598,7 +576,17 @@ function SegmentNotesOverview({
   const [detailMode, setDetailMode] = useState<'note' | 'annotation'>(
     linkedSegment?.mode ?? initialMode
   );
-  const [annotations, setAnnotations] = useState(sourceAnnotations);
+  const [savedAnnotations, setAnnotations] = useState(sourceAnnotations);
+  const { visible: annotations, scheduleDelete, busy: deletingAnnotation } = useAnnotationRemoval({
+    entryId: entry.id, annotations: savedAnnotations, onDeleteAnnotation, setAnnotations,
+    onDeleted: (id, next) => {
+      const removed = savedAnnotations.find(item => item.annotation_id === id);
+      if (removed && selectedRelatedSegmentUids.includes(removed.segment_uid) && selectedLogicalUid &&
+          !noteBySegmentUid.has(selectedLogicalUid) && !next.some(item => selectedRelatedSegmentUids.includes(item.segment_uid))) {
+        setSelectedSegmentUid(null);
+      }
+    },
+  });
   const sourceSegments = useMemo(
     () => mergePdfAnnotationAnchorSegments(withListItemSegments(parsedSourceSegments), annotations),
     [annotations, parsedSourceSegments]
@@ -957,27 +945,6 @@ function SegmentNotesOverview({
     }
   };
 
-  const deleteAnnotation = async (annotationId: AnnotationId) => {
-    setAnnotationBusy(true);
-    try {
-      const nextAnnotations = await onDeleteAnnotation(entry.id, annotationId);
-      setAnnotations(nextAnnotations);
-      if (selectedLogicalUid && !noteBySegmentUid.has(selectedLogicalUid) &&
-          !nextAnnotations.some((annotation) => selectedRelatedSegmentUids.includes(annotation.segment_uid))) {
-        setSelectedSegmentUid(null);
-      }
-      notify({ tone: 'success', title: '已删除', description: '批注已删除' });
-    } catch (caught) {
-      notify({
-        tone: 'danger',
-        title: '删除批注失败',
-        description: caught instanceof Error ? caught.message : String(caught)
-      });
-    } finally {
-      setAnnotationBusy(false);
-    }
-  };
-
   const saveAndFollowPending = async () => {
     if (!pendingSegmentUid) return;
     const nextSegmentUid = pendingSegmentUid;
@@ -991,38 +958,20 @@ function SegmentNotesOverview({
       <SegmentRecordsHeader entryId={entry.id} entryTitle={entry.title} workspaceRoot={workspaceRoot}
         noteCount={visibleNotes.length} annotationCount={annotations.length} linkedReaderKind={linkedReaderKind}
         follow={followPdf} collapsed={recordListCollapsed} filter={recordFilter} pageIndex={selectedSegment?.page_idx ?? null}
-        loading={!readerData} busy={busy || annotationBusy} onFollowChange={setFollowPdf}
+        loading={!readerData} busy={busy || annotationBusy || deletingAnnotation} onFollowChange={setFollowPdf}
         onToggleList={() => setRecordListCollapsed((current) => !current)} onFilterChange={setRecordFilter} onLocate={locateSelectedSegment}
         exportScope={recordFilter === 'highlight' ? { kinds: ['annotation'], item_ids: annotations.filter((item) => item.kind === 'highlight').map((item) => `annotation:${item.annotation_id}`) }
           : recordFilter === 'bookmark' ? { kinds: ['segment_note'], segment_uids: visibleNotes.filter(note => note.bookmarked).map(note => note.segment_uid) }
           : { kinds: recordFilter === 'note' ? ['segment_note'] : recordFilter === 'annotation' ? ['annotation'] : ['segment_note', 'annotation'] }} />
 
-      <Dialog open={clearNoteConfirmOpen} onOpenChange={setClearNoteConfirmOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>确认移除片段笔记？</DialogTitle>
-            <DialogDescription>
-              本次修改会直接移除当前片段的笔记，该片段将从记录列表中消失。确认后右侧编辑面板也会关闭。
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setClearNoteConfirmOpen(false)}>
-              继续编辑
-            </Button>
-            <Button
-              disabled={busy}
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                setClearNoteConfirmOpen(false);
-                void deleteNote();
-              }}
-            >
-              确认移除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DestructiveActionDialog open={clearNoteConfirmOpen} title="确认移除片段笔记？"
+        description="本次修改会直接移除当前片段的笔记，该片段将从记录列表中消失。确认后右侧编辑面板也会关闭。"
+        cancelLabel="继续编辑" confirmLabel="确认移除" busy={busy}
+        onCancel={() => setClearNoteConfirmOpen(false)}
+        onConfirm={() => {
+          setClearNoteConfirmOpen(false);
+          return deleteNote();
+        }} />
 
       <div className="flex min-h-0 flex-col overflow-hidden">
         <SegmentRecordsLoadStatus error={loadError} hasData={Boolean(readerData)} loading={loading} onRetry={onRetry} />
@@ -1056,7 +1005,8 @@ function SegmentNotesOverview({
                   const active = selectedSegment
                     ? logicalSegmentUid(selectedSegment) === logicalUid
                     : selectedSegmentUid === itemUid;
-                  const sourceText = segment?.markdown ?? segment?.text ?? '';
+                  const sourceSnapshot = note?.source_snapshot ?? itemAnnotations.find(item => item.segment_snapshot)?.segment_snapshot;
+                  const sourceText = segment?.markdown ?? segment?.text ?? sourceSnapshot?.markdown ?? sourceSnapshot?.text ?? '';
                   return (
                     <button
                       className={cn(
@@ -1075,7 +1025,7 @@ function SegmentNotesOverview({
                         <div className="flex shrink-0 items-center gap-1">
                           {note ? <FileText className="text-primary" size={14} /> : null}
                           {itemAnnotations.length > 0 ? (
-                            <MessageSquareText className="text-amber-600" size={14} />
+                            <MessageSquareText className="text-warning" size={14} />
                           ) : null}
                         </div>
                       </div>
@@ -1104,7 +1054,7 @@ function SegmentNotesOverview({
 
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden">
             {pendingSegmentUid ? (
-              <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-sm">
+              <div className="absolute inset-x-3 top-3 z-20 flex flex-wrap items-center gap-2 rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-foreground shadow-sm">
                 <span className="min-w-0 flex-1">PDF 已定位到另一个片段，当前笔记还有未保存内容。</span>
                 <Button size="xs" type="button" variant="outline" onClick={() => setPendingSegmentUid(null)}>
                   保持当前
@@ -1117,7 +1067,7 @@ function SegmentNotesOverview({
             {detailMode === 'annotation' ? (
               <SegmentAnnotationEditor
                 annotations={annotations}
-                busy={annotationBusy}
+                busy={annotationBusy || deletingAnnotation}
                 className="h-full border-l-0"
                 draftScopeKey={editorScopeKey}
                 pdfDocument={pdfDocument}
@@ -1126,32 +1076,28 @@ function SegmentNotesOverview({
                 segments={sourceSegments}
                 selectedAnnotationId={null}
                 showCloseButton={false}
-                sourceInitiallyExpanded
+                sourceInitiallyExpanded={false}
                 sourceEntryId={entry.id}
                 workspaceRoot={workspaceRoot}
                 onClose={() => undefined}
-                onDelete={(annotationId) => void deleteAnnotation(annotationId)}
+                onDelete={scheduleDelete}
                 onModeChange={(mode) => changeDetailMode(mode === 'segment' ? 'note' : 'annotation')}
                 onSave={(annotation) => saveAnnotation(annotation)}
                 onSelectAnnotation={locateSelectedAnnotation}
               />
             ) : (
-              <SegmentNoteEditor
+              <SegmentNoteWorkspace
                 annotationCount={selectedAnnotations.length}
                 busy={busy}
-                className="h-full border-l-0"
                 dirty={dirty}
                 noteText={draft}
                 pdfDocument={pdfDocument}
                 segment={selectedSegment}
-                showCloseButton={false}
-                sourceInitiallyExpanded
                 highlightSelections={selectedAnnotations.flatMap((annotation) =>
                   annotation.text_selection ? [annotation.text_selection] : []
                 )}
                 sourceEntryId={entry.id}
                 workspaceRoot={workspaceRoot}
-                onClose={() => undefined}
                 onModeChange={(mode) => changeDetailMode(mode === 'segment' ? 'note' : 'annotation')}
                 onNoteTextChange={(value) => {
                   liveNote.current.draft = value;
@@ -1160,7 +1106,7 @@ function SegmentNotesOverview({
                     onSharedDraftChange(selectedLogicalUid, value);
                   }
                 }}
-                onSave={() => void save()}
+                onSave={save}
                 onDelete={noteBySegmentUid.has(selectedLogicalUid ?? '') ? deleteNote : undefined}
               />
             )}

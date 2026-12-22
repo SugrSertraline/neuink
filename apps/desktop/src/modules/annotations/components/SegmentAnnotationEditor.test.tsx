@@ -11,6 +11,22 @@ import { SegmentAnnotationEditor } from './SegmentAnnotationEditor';
 afterEach(cleanup);
 
 describe('SegmentAnnotationEditor', () => {
+  it('deletes from a focused card without intercepting Delete in the editor or silently losing drafts', () => {
+    const onDelete = vi.fn();
+    render(<SegmentAnnotationEditor annotations={[annotation]} busy={false} segment={segment} segments={[segment]}
+      sourceEntryId="entry-1" workspaceRoot={null} onClose={vi.fn()} onDelete={onDelete} onModeChange={vi.fn()} onSave={vi.fn()} />);
+    const card = screen.getByText(annotation.content).closest('[role="button"]')!;
+    fireEvent.keyDown(card, { key: 'Delete' });
+    expect(onDelete).toHaveBeenCalledWith(annotation.annotation_id);
+    fireEvent.click(screen.getByTitle('编辑批注'));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'New draft' } });
+    expect(fireEvent.keyDown(input, { key: 'Delete' })).toBe(true);
+    fireEvent.click(screen.getByTitle('删除批注'));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/删除会丢弃尚未保存的修改/)).toBeTruthy();
+  });
+
   it.each([false, true])('keeps annotation drafts until the actual save settles (success=%s)', async (success) => {
     let finish!: (value: boolean) => void;
     const save = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
@@ -127,4 +143,18 @@ it('shows only the clicked annotation in the compact reader panel', () => {
   ui.rerender(<SegmentAnnotationEditor {...props} selectedAnnotationId="annotation-1"/>);
   expect(screen.getByText('A useful conclusion')).toBeTruthy();
   expect(screen.queryByText('Second annotation')).toBeNull();
+});
+
+it.each([true, false])('opens directly in a modal form, editing existing=%s', async existing => {
+  const onClose = vi.fn(), onSave = vi.fn().mockResolvedValue(true);
+  render(<SegmentAnnotationEditor annotations={[annotation]} busy={false} compact dialogMode
+    selectedAnnotationId={existing ? annotation.annotation_id : null}
+    segment={segment} segments={[segment]} sourceEntryId="entry-1" workspaceRoot={null}
+    onClose={onClose} onDelete={vi.fn()} onModeChange={vi.fn()} onSave={onSave} />);
+  const field = await screen.findByRole('textbox') as HTMLTextAreaElement;
+  expect(field.value).toBe(existing ? annotation.content : '');
+  fireEvent.change(field, { target: { value: 'Draft text' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ annotationId: existing ? annotation.annotation_id : null, content: 'Draft text' }));
 });

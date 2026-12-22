@@ -57,12 +57,13 @@ export function RelationsPage({ entries, tags, trashedEntries, catalog, loading,
       <Button size="sm" variant="ghost" disabled={!selectedId && !query && kinds.length === RELATION_KINDS.length} onClick={reset}>全部关系</Button>
     </div>
     <div className="relation-explanation flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b bg-muted px-3 py-1.5 text-[11px] text-muted-foreground" aria-label="关系含义">
-      <span>标签 → 下级标签</span><span>标签 → 直接归属的条目</span><span>标签 / 条目 → 笔记</span><span>笔记 → 引用的原文</span>
+      <span data-relation-kind="hierarchy">标签 → 下级标签</span><span data-relation-kind="membership">标签 → 直接归属的条目</span>
+      <span data-relation-kind="ownership">标签 / 条目 → 笔记</span><span data-relation-kind="source">笔记 → 引用的原文</span>
     </div>
     {loading ? <p role="status" className="border-b px-3 py-1.5 text-xs text-muted-foreground">正在更新笔记和引用关系…</p> : null}
     {error || catalog.errors.length ? <div role="alert" className="shrink-0 border-b px-3 py-2 text-xs text-destructive">
       <p>部分关系未能加载，已读取的内容仍可查看。{error}</p>
-      {catalog.errors.length ? <details className="mt-1"><summary className="cursor-pointer">查看 {catalog.errors.length} 条加载提示</summary><ul className="max-h-24 overflow-y-auto">{catalog.errors.map((message, index) => <li key={index} className="break-words">{message}</li>)}</ul></details> : null}
+      {catalog.errors.length ? <section className="mt-1"><h4 className="font-medium">加载提示（{catalog.errors.length}）</h4><ul className="max-h-24 overflow-y-auto">{catalog.errors.map((message, index) => <li key={index} className="break-words">{message}</li>)}</ul></section> : null}
     </div> : null}
     <div className="relations-body flex min-h-0 flex-1 overflow-hidden">
       {visible.nodes.length ? <RelationCanvas graph={visible} selectedId={selected?.id ?? null} active={active} onSelect={select}

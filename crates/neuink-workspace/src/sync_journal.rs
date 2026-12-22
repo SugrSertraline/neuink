@@ -32,6 +32,12 @@ impl LocalContentEvent {
     }
 }
 
+/// A validated handoff. Byte snapshots stay on disk until the adapter commits.
+pub struct PendingContentTargets {
+    pub event_id: String,
+    pub entities: std::collections::BTreeSet<String>,
+}
+
 fn failure(message: &str) -> WorkspaceError {
     WorkspaceError::ContentTransaction(message.into())
 }
@@ -134,7 +140,22 @@ impl Workspace {
         atomic_write_json(self.sync_path("sync-sequence.json")?, &sequence)
     }
     pub fn pending_content_events(&self) -> Result<Vec<LocalContentEvent>, WorkspaceError> {
-        let _guard = self.begin_tag_safe_mutation()?;
+        self.read_content_events(Ok)
+    }
+    pub fn pending_content_targets(&self) -> Result<Vec<PendingContentTargets>, WorkspaceError> {
+        self.read_content_events(|event| {
+            let entities = event.affected_entities()?;
+            Ok(PendingContentTargets {
+                event_id: event.event_id,
+                entities,
+            })
+        })
+    }
+    fn read_content_events<T>(
+        &self,
+        project: impl Fn(LocalContentEvent) -> Result<T, WorkspaceError>,
+    ) -> Result<Vec<T>, WorkspaceError> {
+        let guard = self.begin_tag_safe_mutation()?;
         let directory = self.sync_path(OUTBOX)?;
         let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
@@ -142,12 +163,18 @@ impl Workspace {
             Err(error) => return Err(error.into()),
         };
         let binding = self.sync_binding()?;
-        let mut events = Vec::new();
+        let mut paths = Vec::new();
         for item in entries {
             let path = item?.path();
-            if path.extension().and_then(|v| v.to_str()) != Some("json") {
-                continue;
+            if path.extension().and_then(|v| v.to_str()) == Some("json") {
+                paths.push(path);
             }
+        }
+        // Immutable, content-addressed files. Later saves belong to the next scan.
+        // A missing or changed record fails the scan before any acknowledgement.
+        drop(guard);
+        let mut events = Vec::with_capacity(paths.len());
+        for path in paths {
             self.validate_note_workspace_path(&path)?;
             let event: LocalContentEvent = serde_json::from_slice(&fs::read(&path)?)?;
             let expected_id = blake3::hash(&serde_json::to_vec(&event.transaction)?)
@@ -163,16 +190,16 @@ impl Workspace {
             {
                 return Err(failure("待同步记录与资料库绑定不一致，已停止处理"));
             }
-            events.push(event);
+            events.push((event.sequence, project(event)?));
         }
-        events.sort_by_key(|event| event.sequence);
-        if events
-            .windows(2)
-            .any(|pair| pair[0].sequence == pair[1].sequence)
-        {
+        if self.sync_binding()? != binding {
+            return Err(failure("扫描期间同步绑定已改变，已停止处理"));
+        }
+        events.sort_by_key(|event| event.0);
+        if events.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(failure("待同步记录序号重复，已停止处理"));
         }
-        Ok(events)
+        Ok(events.into_iter().map(|(_, event)| event).collect())
     }
     /// Only acknowledge after the adapter durably accepts the event.
     pub fn acknowledge_content_event(

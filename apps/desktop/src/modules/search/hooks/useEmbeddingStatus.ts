@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { getEmbeddingStatus, type EmbeddingProviderStatus } from '@/shared/ipc/workspaceApi';
 
-export function useEmbeddingStatus(enabled = true) {
+export function useEmbeddingStatus(enabled = true, revision = 0) {
   const [status, setStatus] = useState<EmbeddingProviderStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,7 +31,7 @@ export function useEmbeddingStatus(enabled = true) {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, revision]);
 
   return {
     embeddingError: error,
