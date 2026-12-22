@@ -18,9 +18,9 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 
 **[下载 Windows x64 便携版（ZIP，CDN 直链）](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)** · [GitHub 历史版本](https://github.com/SugrSertraline/neuink/releases)
 
-七牛云提供 **0.1.5-alpha.1** 预览版，构建 `20261217.002925`，约 725.1 MB。下载后可核对 [SHA-256 校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt)。GitHub 历史版本保留过去发布的包。
+七牛云提供 **0.1.5-beta.1** 测试版，构建 `20261222.204208`，约 725.0 MB。下载后可核对 [SHA-256 校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt)。GitHub 历史版本保留过去发布的包。
 
-[本版更新与操作说明](updates.md) · [应用源码 5e3585f](https://github.com/SugrSertraline/neuink/commit/5e3585f5819d4f9337bdf2d4e9242fb0fba7dbed)
+[本版更新与操作说明](updates.md) · [应用源码 fe68df8](https://github.com/SugrSertraline/neuink/commit/fe68df8a27a26d452fd0f63089935790488f18bd)
 
 将整个压缩包解压到可写文件夹，再运行 Neuink.exe；不要在压缩包内运行。保留随包资源，成品无需安装 Node.js 或 Rust，系统需有 WebView2 Runtime。macOS 版本已停止提供和维护。
 
@@ -58,7 +58,7 @@ Neuink 将多种翻译、MinerU 解析、Zotero 接入、阅读笔记和大模�
 
 基础阅读、整理和笔记无需登录。Windows 便携版默认使用程序旁的 data，首次启动建立 data/library。把程序放在可写目录，保存并退出后复制整个程序文件夹，可携带到另一台 Windows 电脑；本地 Agent 仍需在该电脑单独安装和登录。
 
-解析、翻译和 AI 按需调用所选服务。云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/alpha/deploy/server/README.md)，可自行部署并连接，也可完全不用。账号解析使用已部署的 Neuink 后端，不是下载客户端后自动获得的公共解析服务。详见[可选同步](sync.md)和[数据备份](data.md)。
+解析、翻译和 AI 按需调用所选服务。云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/beta/deploy/server/README.md)，可自行部署并连接，也可完全不用。账号解析使用已部署的 Neuink 后端，不是下载客户端后自动获得的公共解析服务。详见[可选同步](sync.md)和[数据备份](data.md)。
 
 ## 继续探索
 

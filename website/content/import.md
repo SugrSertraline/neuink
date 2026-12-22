@@ -41,7 +41,7 @@
 | OXR 公共服务 | 无需填写密钥。确认后，提交的 PDF 会上传至公共服务，繁忙时可能需要排队。 |
 | SoMark 官方服务 | 保存自己的 API Key，首次提交解析时验证。 |
 
-账号解析需要可用的后端与账号，管理员可参考[后端部署说明](https://github.com/SugrSertraline/neuink/blob/alpha/deploy/server/README.md)。旧版自定义 MinerU 地址入口已移除。已在本地解析完成的文件可沿用下方的导入流程。
+账号解析需要可用的后端与账号，管理员可参考[后端部署说明](https://github.com/SugrSertraline/neuink/blob/beta/deploy/server/README.md)。旧版自定义 MinerU 地址入口已移除。已在本地解析完成的文件可沿用下方的导入流程。
 
 ## 路径二：读取 MinerU 目录或导入结果包
 

@@ -27,7 +27,7 @@
     "id": "updates",
     "title": "本版更新与功能",
     "group": "开始",
-    "description": "Windows 预览版 0.1.5-alpha.1 的下载、校验和新功能使用方法。"
+    "description": "Windows 测试版 0.1.5-beta.1 的下载、校验和新功能使用方法。"
   },
   {
     "id": "translation",
@@ -105,7 +105,7 @@
     "id": "research",
     "title": "在线文献与网页检索",
     "group": "模型与检索",
-    "description": "查找候选与来源，确认添加资料，按需生成论文卡片。"
+    "description": "查找候选论文，核对来源，将证据整理到笔记中。"
   },
   {
     "id": "browser",

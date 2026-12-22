@@ -13,8 +13,8 @@ export function home(pages) {
     <p class="eyebrow">LOCAL FIRST · READING WORKSPACE</p>
     <h1>从读懂一篇论文，<br>到积累自己的<span>知识。</span></h1>
     <p class="home-lead">把翻译、阅读、笔记与 AI 放在同一个本地工作台。接入 MinerU 与 Zotero，继续使用已有资料，按需要选择解析服务和大模型。</p>
-    <div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 预览版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a><a class="button secondary" href="start.html">开始使用 →</a></div>
-    <p class="hero-note">0.1.5-alpha.1 · Windows 10 / 11 x64 · 本地阅读无需登录</p>
+    <div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 测试版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a><a class="button secondary" href="start.html">开始使用 →</a></div>
+    <p class="hero-note">0.1.5-beta.1 · Windows 10 / 11 x64 · 本地阅读无需登录</p>
     <figure class="home-overview"><a href="assets/diagrams/neuink-feature-overview.png" aria-label="查看 Neuink 功能总览原图"><img src="assets/diagrams/neuink-feature-overview.png" width="1672" height="941" fetchpriority="high" decoding="async" alt="Neuink 功能总览：翻译与双语、MinerU 与 Zotero 接入、阅读与来源笔记、自选大模型与 Codex、本地保存及可选同步"></a></figure>
   </section>
 
@@ -53,5 +53,5 @@ export function home(pages) {
   </div><a class="text-link" href="screenshots.html">查看图文使用教程 →</a></section>
 
   <section class="directory-section" id="features"><div class="section directory"><div class="directory-heading"><div><p class="eyebrow">完整功能手册</p><h2>每一个功能，<br>都有具体的用法。</h2></div><p>从入口到操作，从结果到边界。<br>${pages.length} 篇专题指南，按你的任务逐步阅读。</p></div><div class="directory-grid">${groups.map((group, i) => `<section class="directory-group"><h3><span>${String(i + 1).padStart(2, '0')}</span>${esc(group)}</h3>${pages.filter(p => p.group === group).map(p => `<a href="${esc(p.id)}.html"><strong>${esc(p.title)}<span>↗</span></strong><p>${esc(p.description)}</p></a>`).join('')}</section>`).join('')}</div></div></section>
-  <section class="section closing"><p class="eyebrow">从一篇论文开始</p><h2>让每次阅读，<br>成为可以继续的研究。</h2><div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 预览版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a></div><p>支持 Windows 10 / 11 x64。更新前请备份并保留自己的 data 文件夹。</p></section>`;
+  <section class="section closing"><p class="eyebrow">从一篇论文开始</p><h2>让每次阅读，<br>成为可以继续的研究。</h2><div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 测试版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a></div><p>支持 Windows 10 / 11 x64。更新前请备份并保留自己的 data 文件夹。</p></section>`;
 }
