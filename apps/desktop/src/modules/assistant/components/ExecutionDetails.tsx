@@ -21,7 +21,9 @@ export function ExecutionDetails({ children, streaming, hasAnswer, run, events, 
   const detailsId = useId();
   const reasoningPreview = reasoning.slice(-220).replace(/\s+/g, ' ').trim();
   const errors = events.filter(event => !event.recovered && (event.status === 'error' || Boolean(event.error)));
-  const recovered = events.some(event => event.recovered);
+  const recoveredEvents = events.filter(event => event.recovered);
+  const recovered = recoveredEvents.length > 0;
+  const readRecovery = recovered && recoveredEvents.every(event => event.toolName.endsWith('read_pdf_pages'));
   const failed = run?.status === 'failed' || errors.length > 0;
   const errorNotice = assistantToolErrorNotice({ streaming, hasAnswer, runStatus: run?.status });
   const answered = errorNotice === ASSISTANT_TOOL_ANSWERED;
@@ -32,7 +34,7 @@ export function ExecutionDetails({ children, streaming, hasAnswer, run, events, 
       busy: true, error: null, queued: false, streaming: hasAnswer, toolEvents: events,
     }).label
     : run?.status === 'canceled' ? '已停止' : failed ? answered ? '已回答 · 部分操作未完成' : '本次未完成'
-      : recovered ? '已完成 · 已纠正读取请求' : '执行详情';
+      : recovered ? (readRecovery ? '已完成 · 已纠正读取请求' : '已完成 · 已纠正调用') : '执行详情';
   const latestError = errors[errors.length - 1]?.error
     ?? errors[errors.length - 1]?.summary
     ?? run?.nodes.find(node => node.status === 'failed')?.error;

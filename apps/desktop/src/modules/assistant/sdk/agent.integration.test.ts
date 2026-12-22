@@ -155,7 +155,10 @@ describe('production agent wiring', () => {
     expect(await agent.run()).toBe('Summary of the actual result');
     expect(execute).toHaveBeenCalledOnce();
     expect(execute.mock.calls[0][0]).toEqual({ query: 'ACL code', limit: 10 });
-    expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('TOOL_INVALID_ARGUMENTS');
+    const continuation = JSON.stringify(model.doStreamCalls[1].prompt);
+    expect(continuation).toContain('TOOL_INVALID_ARGUMENTS');
+    expect(continuation).toContain('argumentErrors');
+    expect(continuation).toContain('unexpected property');
   });
   it('forces synthesis after repeated unavailable calls instead of spending all twelve turns', async () => {
     const model = fakeModel([

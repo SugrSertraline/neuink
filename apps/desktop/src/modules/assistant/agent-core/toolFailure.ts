@@ -1,4 +1,8 @@
 /** Safe model-facing failures. Diagnostic exceptions belong at the host boundary, never here. */
+/** Bounds for the only schema-derived text allowed in a model-facing invalid-argument failure. */
+export const MAX_ARGUMENT_ERRORS = 8;
+export const MAX_ARGUMENT_ERROR_CHARS = 240;
+
 export type AgentToolNotExecutedCode =
   | 'TOOL_NOT_AVAILABLE' | 'TOOL_INVALID_ARGUMENTS' | 'TOOL_PREFLIGHT_FAILED'
   | 'TOOL_NOT_EXECUTED' | 'TOOL_APPROVAL_UNAVAILABLE' | 'TOOL_REPEAT_SKIPPED'
@@ -14,6 +18,8 @@ export type AgentToolFailure = {
   error: string;
   /** Optional host allowlisted diagnostic category, never a raw backend exception. */
   diagnostic?: string;
+  /** Safe schema-only diagnostics for `TOOL_INVALID_ARGUMENTS`; never raw argument values. */
+  argumentErrors?: string[];
   outcome: 'not_executed' | 'failed' | 'unknown';
   recovery: {
     action: 'correct_arguments' | 'use_available_tool' | 'retry_or_alternative' | 'inspect_then_report' | 'summarize';
@@ -90,8 +96,12 @@ export function isAgentToolFailure(value: unknown): value is AgentToolFailure {
   const failure = value as Partial<AgentToolFailure>;
   if (failure.ok !== false || !failure.code || !Object.prototype.hasOwnProperty.call(templates, failure.code)) return false;
   const template = templates[failure.code];
+  const argumentErrorsValid = failure.argumentErrors === undefined
+    || (Array.isArray(failure.argumentErrors) && failure.argumentErrors.length <= MAX_ARGUMENT_ERRORS
+      && failure.argumentErrors.every(value => typeof value === 'string' && value.length > 0 && value.length <= MAX_ARGUMENT_ERROR_CHARS));
   return failure.message === template.message && failure.error === template.message && failure.outcome === template.outcome
     && (failure.diagnostic === undefined || typeof failure.diagnostic === 'string')
+    && argumentErrorsValid
     && failure.recovery?.action === template.recovery.action && failure.recovery.retryable === template.recovery.retryable
     && typeof failure.recovery.writesBlocked === 'boolean'
     && (!template.recovery.writesBlocked || failure.recovery.writesBlocked);

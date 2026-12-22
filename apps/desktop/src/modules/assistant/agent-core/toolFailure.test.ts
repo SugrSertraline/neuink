@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Agent, AgentPersistenceError, AgentStoppedError, AgentToolNotExecutedError, RunBudget,
   type AgentDriver, type AgentTool, type AgentTurn } from './agent';
-import { createAgentToolFailure, isAgentToolFailure, type AgentToolFailureCode } from './toolFailure';
+import { createAgentToolFailure, isAgentToolFailure, MAX_ARGUMENT_ERROR_CHARS, type AgentToolFailureCode } from './toolFailure';
 
 const call = (name: string, error?: string) => ({ name, id: name, input: {}, ...(error === undefined ? {} : { error }) });
 const calling = (...calls: ReturnType<typeof call>[]): AgentTurn<string> => ({ text: '', messages: ['calls'], calls });
@@ -24,6 +24,14 @@ describe('safe tool failures', () => {
     });
   it.each([null, 'error', {}, { ok: false, code: 'toString' }, { ok: false, code: 'TOOL_EXECUTION_FAILED', recovery: null }])(
     'does not mistake an arbitrary result for a classified failure: %j', value => expect(isAgentToolFailure(value)).toBe(false));
+
+  it('accepts only bounded string argument diagnostics on a classified failure', () => {
+    const failure = createAgentToolFailure('TOOL_INVALID_ARGUMENTS');
+    expect(isAgentToolFailure({ ...failure, argumentErrors: ['/sub_queries: must contain at most 3 items'] })).toBe(true);
+    expect(isAgentToolFailure({ ...failure, argumentErrors: [42] })).toBe(false);
+    expect(isAgentToolFailure({ ...failure, argumentErrors: [''] })).toBe(false);
+    expect(isAgentToolFailure({ ...failure, argumentErrors: ['x'.repeat(MAX_ARGUMENT_ERROR_CHARS + 1)] })).toBe(false);
+  });
 
   it('returns unknown tools, malformed arguments, and preflight failures in order without leaking diagnostics', async () => {
     const execute = vi.fn(async () => 'ok');
@@ -98,6 +106,20 @@ describe('safe tool failures', () => {
         expect(budget.writesBlocked).toBe(false);
       });
     });
+
+  it('carries only explicitly supplied argument diagnostics and never the validator message', async () => {
+    const argumentErrors = ['/sub_queries: must contain at most 3 items'];
+    const provider = driver([calling(call('reject')), final]);
+    const agent = new Agent({ driver: provider, messages: [], budget: new RunBudget(), tools: {
+      reject: async () => { throw new AgentToolNotExecutedError('private validator details', 'TOOL_INVALID_ARGUMENTS', argumentErrors); }
+    } });
+    await agent.run();
+    expect(provider.result).toHaveBeenCalledWith(call('reject'), {
+      ...createAgentToolFailure('TOOL_INVALID_ARGUMENTS'), argumentErrors
+    }, true);
+    expect(JSON.stringify(vi.mocked(provider.result).mock.calls[0][1])).not.toContain('private validator details');
+    expect(isAgentToolFailure(vi.mocked(provider.result).mock.calls[0][1])).toBe(true);
+  });
 
   it('uses only the trusted host code for an explicit pre-effect rejection and permits the next write', async () => {
     const write = vi.fn(async () => 'created');

@@ -104,6 +104,21 @@ describe('ordinary failures stay inside the tool boundary', () => {
     }));
     expect(invokeAssistantTool).not.toHaveBeenCalled();
   });
+  it('recovers a schema-rejected diagram call after a later valid call succeeds', async () => {
+    const invalid = { ...diagramCall, args: { ...diagramCall.args, nodes: [
+      { id: 'root', label: 'Root', top_k: 8 }, { id: 'child', label: 'Child', parent_id: 'root' }
+    ] } };
+    const provider = model([{ call: invalid }, { call: diagramCall }, { text: '已生成示例结构图。' }]);
+    const result = await answerWithGroundedAgent(options());
+    expect(result.agentLoopState?.status).toBe('completed');
+    expect(result.hadRecoverableFailures).toBe(false);
+    expect(result.toolEvents).toContainEqual(expect.objectContaining({
+      toolName: 'present_diagram', status: 'error', recovered: true, failureCode: 'TOOL_INVALID_ARGUMENTS'
+    }));
+    expect(result.toolEvents).toContainEqual(expect.objectContaining({ toolName: 'present_diagram', status: 'done' }));
+    expect((result.toolEvents ?? []).filter(event => event.status === 'error' && !event.recovered)).toEqual([]);
+    expect(JSON.stringify(provider.doStreamCalls[1].prompt)).toContain('unexpected property');
+  });
   it('replays an unfinished diagram presentation from its durable checkpoint', async () => {
     const input = options(); const controller = new AbortController();
     let saved: typeof input.execution.record | undefined;
