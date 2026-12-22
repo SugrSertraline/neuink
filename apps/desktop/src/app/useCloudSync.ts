@@ -18,6 +18,21 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
     let stop: (() => void) | undefined;
     const history = new Map<string, { latest: number; problem?: string; notice?: string; conflicts?: number }>();
     const pending = new Map<string, { id: number; notice: string }>();
+    let expiryMessage: string | undefined;
+    let expiryNotice: string | undefined;
+    const expiryListener = listen<string>('cloud-account-session-expired', ({ payload }) => {
+      if (closed) return;
+      const target = currentRoot.current;
+      if (expiryNotice) toast?.dismiss(expiryNotice);
+      expiryMessage = payload;
+      expiryNotice = toast?.notify({
+        title: '云账号需要重新登录', description: payload, tone: 'danger',
+        navigation: target ? { kind: 'cloud-sync', root: target } : undefined,
+        action: target && openIssues.current ? createElement(Button, {
+          size: 'sm', variant: 'outline', onClick: () => openIssues.current?.(target),
+        }, '去登录') : undefined,
+      });
+    }).catch(() => undefined);
     void listen<{ root: string; automatic: boolean; task: CloudSyncState['task'] }>('cloud-sync-task', event => {
       if (closed) return;
       const { root: target, task } = event.payload;
@@ -73,6 +88,12 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
       if (incomplete && prior?.problem === problems) return;
       if (prior?.notice) toast?.dismiss(prior.notice);
       history.set(key, { latest: task.id });
+      if (expiryMessage && problems === expiryMessage) return;
+      if (expiryNotice && result && currentRoot.current && sameWorkspacePath(currentRoot.current, target)) {
+        toast?.dismiss(expiryNotice);
+        expiryNotice = undefined;
+        expiryMessage = undefined;
+      }
       if (incomplete && currentRoot.current && sameWorkspacePath(currentRoot.current, target)) {
         const message = problems;
         const notice = toast?.notify({ title: count ? (task.cancelled ? '同步已取消，仍有冲突待处理' : '同步已结束，有冲突待处理') : '同步需要处理', description: message, tone: 'danger',
@@ -85,6 +106,7 @@ export function useCloudSync(root: string | null, ready: boolean, onOpenIssues?:
       .catch(() => { if (!closed) toast?.notify({ title: '同步状态通知不可用，请在账户设置查看', tone: 'danger' }); });
     return () => {
       closed = true; stop?.();
+      void expiryListener.then(unlisten => unlisten?.());
       for (const item of pending.values()) toast?.dismiss(item.notice);
     };
   }, [toast]);

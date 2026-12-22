@@ -1,14 +1,44 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as events from '@tauri-apps/api/event';
+vi.mock('@tauri-apps/api/event', async load => ({
+  ...await load<typeof import('@tauri-apps/api/event')>(),
+  listen: vi.fn(async () => () => {}),
+}));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CloudAccountSettings } from './CloudAccountSettings';
 import { cloudServerAddress } from './cloudServerAddress';
 const call = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: call }));
-vi.mock('./SettingsPrimitives', () => ({ SettingsGroup: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
 vi.mock('./CloudProfileSettings', () => ({ CloudProfileSettings: () => null }));
 vi.mock('./CloudSyncControls', () => ({ CloudSyncControls: () => null }));
+vi.mock('./SettingsPrimitives', () => ({ SettingsGroup: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
 const account = { endpoint: 'https://10.0.0.1:18793/', server_id: 'saved-server', account_id: null, username: null };
+it('offers sign-in for the remembered user when an open settings page loses its session', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  let expire: (() => void) | undefined;
+  const subscription = vi.mocked(events.listen).mockImplementation(async (name, handler) => {
+    if (name === 'cloud-account-session-expired') expire = () => handler({ event: name, id: 1, payload: undefined as never });
+    return () => {};
+  });
+  let loggedIn = true;
+  call.mockImplementation(async () => ({ ...account, username: 'alice', account_id: loggedIn ? 'reader' : null }));
+  try {
+    render(<CloudAccountSettings active />);
+    await screen.findByRole('button', { name: '退出账号' });
+    loggedIn = false;
+    await act(async () => { expire!(); });
+    await screen.findByText('登录已失效，请重新登录以继续云同步。');
+    expect(screen.queryByRole('button', { name: '退出账号' })).toBeNull();
+    const connectButton = screen.queryByRole('button', { name: '连接服务器' });
+    if (connectButton) fireEvent.click(connectButton);
+    expect(await screen.findByLabelText('用户名')).toHaveProperty('value', 'alice');
+    expect(await screen.findByLabelText('密码')).toHaveProperty('value', '');
+  } finally {
+    subscription.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 afterEach(cleanup);
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); call.mockReset(); let saved = false; call.mockImplementation(async (request: { action: string }) => { if (request.action === 'connect') saved = true; return request.action === 'status' && !saved ? { ...account, endpoint: '', server_id: '' } : account; }); });
 async function connect() {

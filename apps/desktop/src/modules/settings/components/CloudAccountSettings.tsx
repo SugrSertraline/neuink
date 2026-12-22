@@ -2,6 +2,7 @@ import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import type { SettingsNavigationTarget } from '../settingsCatalog';
 import { CloudAdminPasswordReset } from './CloudAdminPasswordReset';
 import { useEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -35,6 +36,18 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
   const [logoutOpen, setLogoutOpen] = useState(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (!active || !('__TAURI_INTERNALS__' in window)) return;
+    let closed = false;
+    const subscription = listen('cloud-account-session-expired', () => {
+      if (closed) return;
+      setPassword('');
+      setLogoutOpen(false);
+      setAccount(null);
+      setReloadAttempt(value => value + 1);
+    }).catch(() => undefined);
+    return () => { closed = true; void subscription.then(stop => stop?.()); };
+  }, [active]);
   async function reload() {
     const value = await cloudAccount<CloudAccount>({ action: 'status' });
     if (mounted.current) {
@@ -96,6 +109,7 @@ export function CloudAccountSettings({ active, navigationTarget }: { active: boo
       </div> : <p role="status" className="text-xs text-muted-foreground">正在读取账户配置…</p>
         : account.account_id ? <CloudProfileSettings storageRevision={storageRevision} key={account.server_id + account.account_id} account={account} />
         : <div className="space-y-3">
+        {account.username && !editingServer && <p role="status" className="text-xs text-muted-foreground">登录已失效，请重新登录以继续云同步。</p>}
         {editingServer ? <form className="max-w-md space-y-2" onSubmit={event => { event.preventDefault(); if (!busy && account && endpoint.trim() && (!isHttp || httpConfirmed)) connect(); }}>
           <label className="block space-y-2 text-xs">服务器 IP 或地址<Input autoComplete="off" placeholder="IP 或 IP:端口" value={endpoint} disabled={busy || !account} onChange={event => { setEndpoint(event.target.value); setHttpConfirmed(false); setConnected(false); setPassword(''); setMessage(''); }} /></label>
           {isHttp && <label className="flex items-start gap-2 text-xs text-muted-foreground"><Checkbox checked={httpConfirmed} disabled={busy} onCheckedChange={value => setHttpConfirmed(value === true)} /><span>HTTP 连接不会加密账号密码和论文内容，我已了解并仍要连接。</span></label>}

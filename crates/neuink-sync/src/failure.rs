@@ -21,6 +21,22 @@ impl From<&str> for SyncFailure {
     }
 }
 impl SyncFailure {
+    pub fn login_required(&self) -> bool {
+        self.status == Some(401) && self.code.as_deref() == Some("login_required")
+    }
+
+    pub(crate) async fn from_response(mut response: reqwest::Response) -> Self {
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if chunk.len() > 8192usize.saturating_sub(body.len()) {
+                body.clear();
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Self::http(status, &body)
+    }
     pub fn is_revision_conflict(&self) -> bool {
         self.status == Some(409) && self.code.as_deref() == Some("revision_conflict")
     }
@@ -57,7 +73,9 @@ impl SyncFailure {
             (409, _) => "服务器当前状态不允许此操作，请刷新后重试",
             (408, _) => "服务器请求超时，本地资料已保留",
             (425, _) => "服务器暂时无法处理该请求，请稍后重试",
-            (401, _) => "登录已失效或账号密码不正确",
+            (401, Some("invalid_credentials")) => "账号或密码不正确",
+            (401, Some("login_required")) => "登录已失效，请重新登录",
+            (401, _) => "服务器未接受本次身份验证",
             (403, _) => "当前账号没有权限",
             (404, Some("parse_task_missing")) => "解析任务已过期或不存在，请刷新队列",
             (404, _) => "资料或接口不存在",
