@@ -7,7 +7,7 @@ import type { CloudConflict, CloudConflictNote } from '@/shared/ipc/cloudAccount
 
 const labels: Record<string, string> = {
   entry: '论文', note: '笔记', annotation: '批注', segment_note: '段落笔记', tag: '标签',
-  board: '构思画板', card: '研究卡片', translation: '译文', fold: '阅读详略', parse_snapshot: '解析快照',
+  board: '研究资料', card: '研究摘录', translation: '译文', fold: '阅读详略', parse_snapshot: '解析快照',
   reading_state: '阅读进度', user_collection: '自定义集合', title: '标题', markdown: '正文',
   name: '名称', text: '内容', content: '内容', fields: '属性', tags: '标签', description: '描述',
   updated_at: '修改时间', created_at: '创建时间', links: '链接', color: '颜色', importance: '重要性',

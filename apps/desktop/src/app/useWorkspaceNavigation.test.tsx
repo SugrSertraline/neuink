@@ -113,13 +113,13 @@ it('keeps one visible sidebar when switching panels and preserves the hidden ass
 });
 
 
-it('restores the ideation sidebar when selecting its tab, after honoring cross-pane edit guards', () => {
+it('restores the daily dashboard sidebar when selecting its tab, after honoring cross-pane edit guards', () => {
   const onSelectPage = vi.fn(), dispatch = vi.fn(), onBlockedMove = vi.fn();
-  const layout: WorkspaceSurfaceLayout = { ...initial, left: { kind: 'ideation' }, leftTabs: [{ kind: 'ideation' }] };
+  const layout: WorkspaceSurfaceLayout = { ...initial, left: { kind: 'daily-dashboard' }, leftTabs: [{ kind: 'daily-dashboard' }] };
   const { result } = renderHook(() => useWorkspaceNavigation({ layout, dispatch, prepareSplit: vi.fn(), onBlockedMove, onSelectPage }));
-  act(() => { result.current({ kind: 'ideation' }, 'left'); });
-  expect(onSelectPage).toHaveBeenCalledWith('ideation');
+  act(() => { result.current({ kind: 'daily-dashboard' }, 'left'); });
+  expect(onSelectPage).toHaveBeenCalledWith('daily-dashboard');
   onSelectPage.mockClear(); vi.mocked(hasUnsavedSurface).mockReturnValue(true);
-  act(() => { expect(result.current({ kind: 'ideation' }, 'right')).toBe(false); });
+  act(() => { expect(result.current({ kind: 'daily-dashboard' }, 'right')).toBe(false); });
   expect(onBlockedMove).toHaveBeenCalled(); expect(onSelectPage).not.toHaveBeenCalled();
 });

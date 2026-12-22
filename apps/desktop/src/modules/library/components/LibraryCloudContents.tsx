@@ -11,7 +11,7 @@ type Item = { id: string; kind: string; title: string; parent_title: string; rev
   fields: Record<string, string>; resources: { name: string; hash: string; size: number }[] };
 type Contents = { revision: number; items: Item[]; attachment_bytes: number; attachment_count: number };
 const labels: Record<string, string> = { entry: '论文', note: '笔记', annotation: '批注', tag: '标签', segment_note: '片段笔记',
-  card: '研究卡片', board: '构思', translation: '译文', fold: '阅读详略', parse_snapshot: '阅读快照' };
+  card: '研究摘录', board: '研究资料', translation: '译文', fold: '阅读详略', parse_snapshot: '阅读快照' };
 const bytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`;
 
 const PAGE_SIZE = 50;

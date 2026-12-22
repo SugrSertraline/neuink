@@ -9,7 +9,6 @@ import { useGlobalSearch } from '../hooks/useGlobalSearch';
 import { useSearchPreferences } from '../hooks/useSearchPreferences';
 import { useIndexJob } from '../indexJobs';
 import { AppearanceCommand, isAppearanceCommand } from './AppearanceCommand';
-import { IdeationCommand, isIdeationCommand } from './IdeationCommand';
 import { SearchIndexControl, type IndexProps } from './SearchIndexControl';
 import { SearchModeControl } from './SearchModeControl';
 import { SearchResultList } from './SearchResultList';
@@ -18,10 +17,9 @@ export type SearchProps = IndexProps & {
   root: string | null;
   status: 'loading' | 'ready' | 'error';
   onOpenResult: (hit: SearchHit) => void;
-  onOpenIdeation?: () => boolean;
 };
 
-export function SearchWorkspace({ root, status, onOpenSetting, onOpenIdeation, onOpenResult, index, buildStatus, onClose }:
+export function SearchWorkspace({ root, status, onOpenSetting, onOpenResult, index, buildStatus, onClose }:
   SearchProps & { onClose?: () => void }) {
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
@@ -32,9 +30,7 @@ export function SearchWorkspace({ root, status, onOpenSetting, onOpenIdeation, o
   const label = dialog ? '全局搜索' : '搜索资料';
   const ready = Boolean(root) && status === 'ready';
   const appearance = isAppearanceCommand(query);
-  const ideation = isIdeationCommand(query);
-  const command = appearance || ideation;
-  const search = command || composing ? '' : query.trim();
+  const search = appearance || composing ? '' : query.trim();
   const { revision } = useIndexJob(root);
   const bilingual = useBilingualSearchQuery(search, preferences.bilingual && ready);
   const { busy, error, results } = useGlobalSearch({
@@ -61,7 +57,7 @@ export function SearchWorkspace({ root, status, onOpenSetting, onOpenIdeation, o
           className="absolute right-0.5 top-0.5 text-muted-foreground" onKeyDown={event => event.stopPropagation()}
           onClick={() => { setQuery(''); input.current?.focus(); }}>{dialog ? '清空' : <X />}</Button>}
       </div>
-      {!command && <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5"
+      {!appearance && <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5"
         onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
         <div className="flex w-full min-w-0 flex-wrap items-center gap-1 @min-[600px]/search:w-auto @min-[600px]/search:gap-3">
           <SearchModeControl mode={mode} disabled={!ready} onModeChange={next => update({ keyword: next === 'keyword' })} />
@@ -90,8 +86,7 @@ export function SearchWorkspace({ root, status, onOpenSetting, onOpenIdeation, o
         {bilingual.failed && <p className="w-full text-xs text-muted-foreground" role="status">双语扩展暂不可用，已按原词搜索。</p>}
       </div>}
     </div>
-    {ideation ? <IdeationCommand enabled={ready && Boolean(onOpenIdeation)} onOpen={() => { if (onOpenIdeation?.()) finish(); }} />
-      : appearance ? <AppearanceCommand onExecuted={finish} />
+    {appearance ? <AppearanceCommand onExecuted={finish} />
       : <SearchResultList settingsQuery={query} onOpenSetting={openSetting} busy={busy} error={error}
           className="h-full min-h-0" hoverPreviewEnabled={preferences.preview} results={results} root={root}
           onOpenResult={hit => { onOpenResult(hit); onClose?.(); }} />}

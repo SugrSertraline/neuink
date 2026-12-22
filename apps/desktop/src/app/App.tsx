@@ -71,8 +71,6 @@ import {
   type SidePanel
 } from './activityBarState';
 import { WorkspaceTabsBar } from './WorkspaceTabsBar';
-import { IdeationProvider } from '@/modules/ideation/IdeationContext';
-import { IdeationSidebar } from '@/modules/ideation/IdeationSidebar';
 import { assistantSurfaceContext } from './assistantSurfaceContext';
 import { useBrowserTabRequests } from './useBrowserTabRequests';
 import { planWorkspaceBrowserTab } from './workspaceBrowserTabs';
@@ -1806,11 +1804,6 @@ export function App() {
         onOpenChange={setSearchDialogOpen}
         onOpenResult={openSearchResult}
         onOpenSetting={openSetting}
-        onOpenIdeation={() => {
-          if (!workspace.root || workspace.status !== 'ready') return false;
-          if (!openWorkspaceSurface({ kind: 'ideation' })) return false;
-          setSidePanel('ideation'); setSidebarOpen(true); return true;
-        }}
       />
       <LibrarySourceReviewDialog open={sourceReviewOpen} onOpenChange={setSourceReviewOpen} sync={librarySourceSync} entries={entries}
         onOpenEntry={openEntryTab}
@@ -1882,7 +1875,6 @@ export function App() {
         workspace.tags, entries, trashedEntries, markdownNoteRefreshById
       )}>
       <DailyProvider key={workspace.root} root={workspace.root} openNote={(target, title) => openWorkspaceSurface(noteSurface(target, title))} openSource={openMarkdownSourceLink}>
-      <IdeationProvider onOpenWorkspace={() => openWorkspaceSurface({ kind: 'ideation' })} root={workspace.root} entries={entries} libraryReady={workspace.status === 'ready'} onShowSidebar={() => { setSidePanel('ideation'); setSidebarOpen(true); }}>
       <main
         data-guide="reader-workspace"
         ref={observeSidebarContainer}
@@ -1940,9 +1932,6 @@ export function App() {
           onCloseSidebar={() => setSidebarOpen(false)} />
         <Profiler id="sidebar" onRender={measurePanel}>
         <WorkspaceSidebar open={sidebarOpen}>
-        <SidebarPanelSlot active={sidebarOpen && sidePanel === 'ideation'}>
-          {workspace.root && <IdeationSidebar key={workspace.root} root={workspace.root} entries={entries} onOpenEntry={openEntryTab} onOpenCards={id => openEntryContentTab(id, 'paper-cards')} onOpenSource={openMarkdownSourceLink} />}
-        </SidebarPanelSlot>
         <SidebarPanelSlot active={sidebarOpen && sidePanel === 'daily-dashboard'}><DailySidebar
           active={sidebarOpen && sidePanel === 'daily-dashboard'} entries={entries} status={workspace.status}
           onOpenEntry={openEntryTab}
@@ -2044,11 +2033,6 @@ export function App() {
             status={workspace.status}
             onOpenResult={openSearchResult}
         onOpenSetting={openSetting}
-        onOpenIdeation={() => {
-          if (!workspace.root || workspace.status !== 'ready') return false;
-          if (!openWorkspaceSurface({ kind: 'ideation' })) return false;
-          setSidePanel('ideation'); setSidebarOpen(true); return true;
-        }}
           />
         ) : null}
         <SidebarPanelSlot active={sidebarOpen && sidePanel === 'same-tag'}>
@@ -2257,7 +2241,6 @@ export function App() {
         </WorkspaceIndexContext.Provider>
         </Profiler>
       </main>
-      </IdeationProvider>
       </DailyProvider>
       </WorkspaceNotesProvider>
       </NoteReviewProvider>

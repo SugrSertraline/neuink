@@ -8,10 +8,6 @@ export const TASKS = {
   daily: ['每日建议', 'simple'],
   chat: ['助手对话与资料问答', 'complex'],
   folds: ['阅读详略生成', 'complex'],
-  cards: ['论文卡片生成', 'complex'],
-  plan: ['研究方案生成', 'complex'],
-  methods: ['研究方法推荐', 'complex'],
-  relations: ['卡片关系建议', 'complex'],
 } as const;
 
 export type ModelTask = keyof typeof TASKS;

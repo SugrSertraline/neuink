@@ -101,16 +101,16 @@ it('restores tag reading and tag detail tabs only while their tags still exist',
   expect(readWorkspaceSession('a', { ...catalog, tags: [] })).toEqual(layout());
 });
 
-it('restores a paper card tab in the correct pane', () => {
-  const value = workspaceSurfaceReducer(layout(), { type: 'open', pane: 'right', surface: { kind: 'paper-cards', entryId: 'paper' } });
-  saveWorkspaceSession('cards', value);
-  expect(readWorkspaceSession('cards', catalog)).toEqual(value);
-});
-
-it('does not restore the hidden experimental workspace, but keeps paper reading tabs', () => {
-  const value = workspaceSurfaceReducer(layout(), { type: 'open', surface: { kind: 'ideation' } });
-  saveWorkspaceSession('a', value);
+it('drops retired research tabs and pins from a previous session without losing the reader', () => {
+  localStorage.setItem('neuink.workspace.session:a', JSON.stringify({
+    version: 1, leftTabs: [{ kind: 'ideation' }, { kind: 'pdf', entryId: 'paper' }],
+    rightTabs: [{ kind: 'paper-cards', entryId: 'paper' }], leftKey: 'ideation',
+    rightKey: 'paper-cards:paper', focusedPane: 'right', pinnedTabKeys: ['ideation', 'paper-cards:paper', 'pdf:paper']
+  }));
   const restored = readWorkspaceSession('a', catalog);
-  expect([...restored.leftTabs, ...restored.rightTabs].some(tab => tab.kind === 'ideation')).toBe(false);
-  expect([...restored.leftTabs, ...restored.rightTabs].some(tab => tab.kind === 'pdf')).toBe(true);
+  expect(restored.leftTabs).toEqual([{ kind: 'pdf', entryId: 'paper' }]);
+  expect(restored.left).toEqual(restored.leftTabs[0]);
+  expect(restored.rightTabs).toEqual([]);
+  expect(restored.focusedPane).toBe('left');
+  expect(restored.pinnedTabKeys).toEqual(['pdf:paper']);
 });

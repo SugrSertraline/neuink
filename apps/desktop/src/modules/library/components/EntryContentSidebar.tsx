@@ -1,6 +1,6 @@
 import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Layers, FilePlus2, FileText, FileType, LayoutDashboard, Link2, Loader2, PanelRightOpen, Plus, ScrollText, StickyNote, Trash2 } from 'lucide-react';
+import { FilePlus2, FileText, FileType, LayoutDashboard, Link2, Loader2, PanelRightOpen, Plus, ScrollText, StickyNote, Trash2 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -290,9 +290,6 @@ export function EntryContentSidebar({
                 </Button>
               </div>
             )}
-
-            <ContentRow active={activeContentId === 'paper-cards'} icon={<Layers size={14} />} label="论文卡片" meta="方法与实例"
-              action={<OpenInRightButton onClick={() => onOpenContentInRight('paper-cards')} />} onClick={() => onSelectContent('paper-cards')} />
           </section>
 
           <section data-guide="entry-document-notes" className="min-w-0 space-y-1">

@@ -17,7 +17,6 @@ pub mod field_definitions;
 mod entry_mineru_pdf_tests;
 pub mod export;
 pub mod folding;
-pub mod ideation;
 pub mod job;
 mod llm_http;
 pub mod local_agent;

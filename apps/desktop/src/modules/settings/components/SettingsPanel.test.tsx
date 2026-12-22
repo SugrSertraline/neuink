@@ -453,6 +453,21 @@ it('omits the removed image summary model selector from default model settings',
   expect(screen.queryByText('图片索引')).toBeNull();
 });
 
+it('resets only visible task models and preserves assignments belonging to other versions', async () => {
+  const hidden = { cards: 'complex', plan: 'simple', methods: 'global', relations: 'complex' };
+  mocks.getLlmSettings.mockResolvedValueOnce({ ...llm, model_routing: {
+    simple: null, complex: null, overrides: { ...hidden, title: 'global' }
+  } });
+  render(<Harness target={{ id: 'models-task-title', nonce: 1 }} />);
+  await screen.findByRole('combobox', { name: '论文标题核对' });
+  for (const name of ['论文卡片生成', '研究方案生成', '研究方法推荐', '卡片关系建议']) {
+    expect(screen.queryByText(name)).toBeNull();
+  }
+  fireEvent.click(screen.getByRole('button', { name: '恢复按分类分配' }));
+  await waitFor(() => expect(mocks.setTaskLlmProfile).toHaveBeenLastCalledWith('assistant', 'model',
+    { simple: null, complex: null, overrides: hidden }));
+});
+
 it('saves global, category and explicit model choices without modifying the translation profile', async () => {
   mocks.getLlmSettings.mockResolvedValueOnce({ ...llm, profiles: [...llm.profiles, { ...llm.profiles[0], id: 'fast', name: '轻量连接' }] });
   render(<Harness target={{ id: 'models-task-title', nonce: 1 }} />);

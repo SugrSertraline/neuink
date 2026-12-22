@@ -4,7 +4,7 @@ import { SettingsServiceSection, SettingSelect } from './SettingsPrimitives';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
 
 const tiers = [['simple', '简单任务模型', '属性补全、标题核对、标签与搜索'],
-  ['complex', '复杂任务模型', '助手对话、阅读详略与研究分析']] as const;
+  ['complex', '复杂任务模型', '助手对话、阅读详略']] as const;
 const tasks = Object.keys(TASKS) as ModelTask[];
 
 export function modelUsage(props: SettingsPanelLayoutProps, id: string) {
@@ -23,7 +23,13 @@ export function TaskModelSetting({ props }: { props: SettingsPanelLayoutProps })
   const disabled = props.busy || !profiles.length || props.modelsUnavailable;
   const label = (id: string | null) => settings.profiles.find(p => p.id === id)?.name ?? (id ? '连接已删除' : '未配置');
   const update = (change: Partial<ModelRouting>) => onAssignmentsChange({ assistant, routing: { ...routing, ...change } });
-  const count = Object.keys(routing.overrides).length;
+  const count = tasks.filter(key => routing.overrides[key] !== undefined).length;
+  // Other clients may have additional task bindings in the same settings file.
+  const resetVisibleTasks = () => {
+    const overrides = { ...routing.overrides };
+    for (const key of tasks) delete overrides[key];
+    update({ overrides });
+  };
   const current = { assistant_profile_id: assistant, model_routing: routing };
   const missing = tasks.filter(key => !profiles.some(p => p.value === taskId(current, key)));
   const tierLabel = (tier: ModelTier) => label((tier === 'global' ? null : routing[tier]) ?? assistant);
@@ -58,7 +64,7 @@ export function TaskModelSetting({ props }: { props: SettingsPanelLayoutProps })
               update({ overrides });
             }} />;
         })}
-        <Button size="xs" variant="outline" disabled={disabled || !count} onClick={() => update({ overrides: {} })}>恢复按分类分配</Button>
+        <Button size="xs" variant="outline" disabled={disabled || !count} onClick={resetVisibleTasks}>恢复按分类分配</Button>
       </SettingsServiceSection>
     </div>
   </>;

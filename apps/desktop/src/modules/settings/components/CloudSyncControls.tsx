@@ -119,7 +119,7 @@ export function CloudSyncControls({ active, onStorageChanged }: { active: boolea
           {busy && !cloudPreview && <p role="status" className="text-xs">正在核对同步范围与云端空间…</p>}
         {preview && <>
           <p className="text-xs">云端资料库：我的资料库（默认，不可改名）</p>
-          <p className="text-xs leading-5">Zotero 等来源缓存不参与论文同步，只有明确导入的本地副本才参与。同步当前资料库中已支持的本地论文、阅读快照、笔记、批注、标签、译文、阅读详略和已确认构思。云端已有内容将下载到本机，同名论文保留各自标识；同时修改的内容可能产生冲突。确认绑定后开启自动同步，可随时暂停。</p>
+          <p className="text-xs leading-5">Zotero 等来源缓存不参与论文同步，只有明确导入的本地副本才参与。同步当前资料库中已支持的本地论文、阅读快照、笔记、批注、标签、译文、阅读详略和其他版本已确认的研究资料。云端已有内容将下载到本机，同名论文保留各自标识；同时修改的内容可能产生冲突。确认绑定后开启自动同步，可随时暂停。</p>
           <p className="text-xs leading-5">本地已验证 {preview.validated_entities} 个对象，已验证附件去重后 {(preview.validated_attachment_bytes / 1048576).toFixed(1)} MB。该值为本地估算，实际新增占用由服务器去重及历史内容决定。</p>
           {preview.entries.filter(entry => entry.issue).map(entry => <p key={entry.entry_id} className="break-words text-xs text-destructive">{entry.entry_id}：{entry.issue}</p>)}
           {cloudPreview && <div className="space-y-2 text-xs">

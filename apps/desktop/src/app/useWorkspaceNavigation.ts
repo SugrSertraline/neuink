@@ -9,7 +9,7 @@ export function useWorkspaceNavigation({ layout, dispatch, prepareSplit, onBlock
   dispatch: (action: WorkspaceSurfaceAction) => void;
   prepareSplit: (surface: WorkspaceSurface) => void;
   onBlockedMove: () => void;
-  onSelectPage: (page: 'library' | 'daily-dashboard' | 'ideation') => void;
+  onSelectPage: (page: 'library' | 'daily-dashboard') => void;
 }) {
   return useCallback((surface: WorkspaceSurface, pane?: WorkspacePaneId) => {
     const actions = workspaceSurfaceOpenActions(layout, surface, pane);
