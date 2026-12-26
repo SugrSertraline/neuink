@@ -336,8 +336,8 @@ export async function answerWithGroundedAgent({
     isFatal: (error) => error instanceof AgentLoopGuardError,
     toolErrorDiagnostic: assistantErrorDiagnostic,
     onToolError: (call, error, failure) => {
-      const event: AssistantToolTraceEvent = { id: call.id, toolName: call.name, input: call.input, status: 'error',
-        summary: failure.message, error: assistantErrorDiagnostic(error) };
+      const event: AssistantToolTraceEvent = { id: call.id, toolName: runtime.canonicalToolName(call.name),
+        input: call.input, status: 'error', summary: failure.message, error: assistantErrorDiagnostic(error) };
       if (failure.code === 'TOOL_INVALID_ARGUMENTS' && failure.outcome === 'not_executed' && failure.recovery.retryable) {
         event.failureCode = 'TOOL_INVALID_ARGUMENTS';
       }
