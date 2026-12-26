@@ -1,5 +1,14 @@
 # Neuink 开发计划
 
+## 2026-12-25　HD-SoftOR P2 诊断、文本身份与配置修复
+
+- 以 beta `185b2e8` / alpha `ff5403e` 直接推送 alpha/beta，未创建 PR。
+- P2 可靠度历史改读固定历史 3% 诊断分，与候选门控解耦；`Off`/`PoissonD2` 只影响 P3 候选打分。补充门控独立性测试。
+- tracker 现在同时记录 `visual_identity` 与由 `semantic_embedding_identity` 生成的 `text_identity`，`schema_version` 升到 2；视觉或文本模型变化都会清空在线历史，缺失身份不触发清理。
+- HdSoftor 不再受隐藏的静态 `visual_weight <= 0` 门控，文本候选按 `plan.rrf_k` 计算 RRF；移除 `WithinPaperVisualOptions.hd_softor` 死字段。
+- 验证：alpha/beta 工作树运行 `cargo test -p neuink-search`（250 项）和 `cargo test -p neuink-ipc --lib commands::search`（101 项）均通过；未重跑全量 IPC、前端构建和原生 Tauri 验收。
+- 已知限制：仍存在 entry 级与 page/figure UID 粒度差异、evidence recall 失败不回滚已提交 tracker、跨进程 tracker 文件无锁、文本 reranker 与视觉精度未纳入身份；全量 IPC 本地环境失败沿用上一条 15 项记录。
+
 ## 2026-12-25　HD-SoftOR 自然分、tracker 锁与回归测试修复
 
 - 第一轮修复：beta `fd992df` / alpha `a9e9474`；第二轮复查修复：beta `47c37dc` / alpha `e3509db`。两轮均直接推送 alpha/beta，未创建 PR。
@@ -7,7 +16,7 @@
 - 文本为空时使用视觉序，视觉为空或未就绪时使用文本序；只有两路都有分数时才更新在线历史。
 - tracker 锁或写盘失败降级为警告，未变化的 tracker 不写盘；视觉模型身份只在视觉索引成功构建后记录。统一检索通过 `run_unified_with_scorer` 将评分与持久化锁限制在打分回调内，evidence recall 在锁释放后执行；因此后续 evidence recall 失败不会回滚已提交的评分历史（上一轮 `with_tracker_result` 的回滚仅保留为通用 API 行为）。
 - 验证：在 alpha/beta 工作树运行 `cargo test -p neuink-search`（247 项）和 `cargo test -p neuink-ipc --lib commands::search`（100 项）均通过；自然分测试的期望值改为由当前 Blom 辅助函数计算，避免与 A&S/Acklam 实现切换绑定。
-- 已知限制：本轮未重跑全量 IPC、前端生产构建及原生 Tauri 验收；上一轮全量 IPC 有 15 个位于 `translation`/`pdf_parse_queue` 的本地失败（与 search 改动无关）。P2 独立历史 3% 诊断分和 entry/UID 粒度差异仍未处理；本条替代 12-09 条目中关于 P1 自动 logit 和空通道一律退回文本序的旧描述。
+- 已知限制：本轮未重跑全量 IPC、前端生产构建及原生 Tauri 验收；上一轮全量 IPC 有 15 个位于 `translation`/`pdf_parse_queue` 的本地失败（与 search 改动无关）。entry/UID 粒度差异仍未处理（P2 独立历史 3% 诊断分由上方同日条目修复）；本条替代 12-09 条目中关于 P1 自动 logit 和空通道一律退回文本序的旧描述。
 
 ## 2026-12-22　beta 同步与导入修复
 
