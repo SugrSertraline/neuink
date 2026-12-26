@@ -318,8 +318,18 @@ pub fn run_unified_with_tracker(
             let text_scores = entry_scores_from(&text_hits);
             let visual_scores =
                 parent_entry_scores(&visual_parents, plan.limits.head_units.max(1));
+            // RRF votes and visual cosine values are natural-scale, not probabilities.
+            // Passing AutoLogit here would misread RRF's sub-0.02 values as p -> 0.
             if text_scores.is_empty() || visual_scores.is_empty() {
-                (text_order.clone(), None)
+                // Do not drop the only channel that returned candidates. A pure visual
+                // query must still produce its visual routed documents and leave the
+                // adaptive tracker untouched because P1/P2 need both score lists.
+                let fallback = if text_scores.is_empty() {
+                    visual_order.clone()
+                } else {
+                    text_order.clone()
+                };
+                (fallback, None)
             } else {
                 let fusion = if let Some(tracker) = tracker.as_mut() {
                     crate::hd_softor::score_and_update(
@@ -327,6 +337,7 @@ pub fn run_unified_with_tracker(
                         &config,
                         &text_scores,
                         &visual_scores,
+                        crate::hd_softor::HdSoftorScoreMode::Natural,
                     )
                 } else {
                     let mut scratch = crate::hd_softor::OnlineHybridTracker::default();
@@ -335,6 +346,7 @@ pub fn run_unified_with_tracker(
                         &config,
                         &text_scores,
                         &visual_scores,
+                        crate::hd_softor::HdSoftorScoreMode::Natural,
                     )
                 };
                 hd_softor_weights = fusion.weights;
@@ -1311,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn hd_softor_fuses_both_channels_then_leaves_the_tracker_when_one_is_empty() {
+    fn hd_softor_fuses_both_channels_then_uses_the_remaining_channel_when_one_is_empty() {
         let mut text = ScriptedText::new(&[("a", 3.0), ("b", 1.0)]);
         let mut visual = ScriptedVisual {
             status: VisualChannelStatus::Ready,
@@ -1379,7 +1391,8 @@ mod tests {
             Some(&mut tracker),
         )
         .expect("visual only");
-        assert!(visual_only.routing.documents.is_empty());
+        assert_eq!(visual_only.routing.documents.first().map(String::as_str), Some("b"));
+        assert!(visual_only.routing.documents.contains(&"a".to_string()));
         assert_eq!(visual_only.routing.hd_softor_weights, None);
         assert_eq!(tracker.query_count(), 1);
     }
