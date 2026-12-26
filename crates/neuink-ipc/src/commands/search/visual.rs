@@ -551,9 +551,6 @@ pub fn prepare_visual_index(
     let dimensions = provider
         .dimensions()
         .ok_or_else(|| "视觉编码模型未声明输出维度。".to_string())?;
-    if let Err(error) = super::hd_softor_store::note_visual_identity(&request.root, &identity) {
-        eprintln!("hd-softor tracker did not record visual identity: {error}");
-    }
     // Page sources need a rasterizer, not a particular transport: both the local service
     // and a remote API receive images from this process.
     let include_pages = super::page_render::available();
@@ -726,6 +723,12 @@ pub fn prepare_visual_index(
             &path,
             Arc::clone(&rebuilt),
         );
+    }
+    // Only a successfully written index changes the visual-model identity. A failed
+    // prepare before this point (read, render, embed, or snapshot write) must leave
+    // the previous model's adaptive history intact.
+    if let Err(error) = super::hd_softor_store::note_visual_identity(&request.root, &identity) {
+        eprintln!("hd-softor tracker did not record visual identity: {error}");
     }
     Ok(PrepareVisualSearchIndexResponse {
         provider: provider.status().provider,
@@ -1561,6 +1564,100 @@ mod tests {
         let after_change = visual_channel(&root, provider.clone());
         assert_eq!(after_change.status_code(), VISUAL_REASON_INDEX_MISSING);
         assert!(!after_change.status().is_ready());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    struct FailingPrepareProvider;
+
+    impl VisualEmbeddingProvider for FailingPrepareProvider {
+        fn status(&self) -> neuink_search::VisualProviderStatus {
+            neuink_search::VisualProviderStatus {
+                available: true,
+                provider: "failing".to_string(),
+                model_name: Some("failing".to_string()),
+                dimensions: Some(4),
+                message: None,
+            }
+        }
+
+        fn identity(&self) -> Option<String> {
+            Some("failing-visual-cache-test".to_string())
+        }
+
+        fn dimensions(&self) -> Option<usize> {
+            Some(4)
+        }
+
+        fn embed_assets(
+            &self,
+            _assets: &[neuink_search::VisualAssetInput],
+            _on_progress: &dyn Fn(usize, usize),
+        ) -> neuink_search::SearchResult<Vec<Vec<f32>>> {
+            Err(neuink_search::SearchError::EmbeddingUnavailable(
+                "forced prepare failure".to_string(),
+            ))
+        }
+
+        fn embed_query_text(&self, _text: &str) -> neuink_search::SearchResult<Vec<f32>> {
+            Ok(vec![1.0, 0.0, 0.0, 0.0])
+        }
+    }
+
+    #[test]
+    fn failed_visual_prepare_does_not_reset_the_previous_model_history() {
+        let root = std::env::temp_dir().join(format!(
+            "neuink-visual-identity-failure-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("root");
+        let workspace = Workspace::create(&root).expect("workspace");
+        let entry = workspace.create_entry("Paper").expect("entry");
+        workspace
+            .write_mineru_output_zip(&entry.id, &zip_with_image_bytes(b"pixels-v1"))
+            .expect("zip");
+        let provider = Arc::new(FiniteProvider);
+        prepare_visual_index(
+            provider,
+            PrepareVisualSearchIndexRequest { root: root.clone() },
+        )
+        .expect("prepare");
+        let (_, warning) = crate::commands::search::hd_softor_store::with_tracker(
+            &root,
+            Some("finite-visual-cache-test"),
+            |tracker| {
+                let text = vec![
+                    ("a".to_string(), "a".to_string(), 2.0_f32),
+                    ("b".to_string(), "b".to_string(), 1.0_f32),
+                ];
+                let visual = vec![
+                    ("a".to_string(), "a".to_string(), 0.9_f32),
+                    ("b".to_string(), "b".to_string(), 0.2_f32),
+                ];
+                let _ = neuink_search::score_and_update(
+                    tracker,
+                    &neuink_config::HdSoftorSettings::default(),
+                    &text,
+                    &visual,
+                    neuink_search::HdSoftorScoreMode::Natural,
+                );
+            },
+        );
+        assert!(warning.is_none(), "seed tracker: {warning:?}");
+
+        let failed = prepare_visual_index(
+            Arc::new(FailingPrepareProvider),
+            PrepareVisualSearchIndexRequest { root: root.clone() },
+        );
+        assert!(failed.is_err());
+        let (count, warning) =
+            crate::commands::search::hd_softor_store::with_tracker(&root, None, |tracker| {
+                tracker.query_count()
+            });
+        assert!(warning.is_none(), "read tracker: {warning:?}");
+        assert_eq!(count, 1);
         std::fs::remove_dir_all(&root).ok();
     }
 

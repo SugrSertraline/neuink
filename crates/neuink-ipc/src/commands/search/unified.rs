@@ -365,10 +365,23 @@ pub(super) fn run_unified_search_with_prepared(
     };
     let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
         let identity = visual.model_identity().map(str::to_string);
-        super::hd_softor_store::with_tracker(&request.root, identity.as_deref(), |tracker| {
-            run_unified_with_tracker(&mut text, visual, &plan, &unified_request, Some(tracker))
-        })?
-        .map_err(|error| error.to_string())?
+        let (result, tracker_warning) = super::hd_softor_store::with_tracker_result(
+            &request.root,
+            identity.as_deref(),
+            |tracker| {
+                run_unified_with_tracker(
+                    &mut text,
+                    visual,
+                    &plan,
+                    &unified_request,
+                    Some(tracker),
+                )
+            },
+        );
+        if let Some(warning) = tracker_warning {
+            eprintln!("hd-softor tracker unavailable or not persisted: {warning}");
+        }
+        result.map_err(|error| error.to_string())?
     } else {
         run_unified(&mut text, visual, &plan, &unified_request).map_err(|error| error.to_string())?
     };

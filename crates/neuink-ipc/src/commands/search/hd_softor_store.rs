@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct PersistedHdSoftorTracker {
     #[serde(default)]
@@ -80,25 +80,53 @@ fn reconcile(persisted: &mut PersistedHdSoftorTracker, identity: Option<&str>) {
     }
 }
 
-/// Loads the workspace tracker, runs `body`, then writes the file back.
-/// The process cache is held for the whole call so two searches cannot
-/// interleave an update.
+/// Loads the workspace tracker, runs `body`, then writes the file back when it changed.
+/// The process cache is held for the whole call so two updates cannot interleave. The
+/// persistence warning is returned separately; a failed (Err) body rolls tracker state
+/// back and leaves the file untouched.
+pub(crate) fn with_tracker_result<T, E>(
+    root: &Path,
+    identity: Option<&str>,
+    body: impl FnOnce(&mut OnlineHybridTracker) -> Result<T, E>,
+) -> (Result<T, E>, Option<String>) {
+    let path = tracker_path(root);
+    let mut guard = match cache().lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            // A poisoned cache must not make search unavailable. Run the body on a
+            // scratch tracker and report that its state will not be persisted.
+            let mut scratch = PersistedHdSoftorTracker::default();
+            let result = body(&mut scratch.tracker);
+            return (result, Some("HD-SoftOR 历史锁不可用".to_string()));
+        }
+    };
+    let persisted = guard
+        .entry(root.to_path_buf())
+        .or_insert_with(|| load_or_empty(&path));
+    let before = persisted.clone();
+    reconcile(persisted, identity);
+    let result = body(&mut persisted.tracker);
+    let error = match &result {
+        Ok(_) if *persisted == before => None,
+        Ok(_) => atomic_write_json(&path, &*persisted).err().map(|error| error.to_string()),
+        Err(_) => {
+            // A failed search must not advance the shared online history.
+            *persisted = before;
+            None
+        }
+    };
+    (result, error)
+}
+
+/// Infallible-body convenience wrapper around [`with_tracker_result`]. The value is
+/// always returned; the second item warns when the cache could not be read or written.
 pub(crate) fn with_tracker<T>(
     root: &Path,
     identity: Option<&str>,
     body: impl FnOnce(&mut OnlineHybridTracker) -> T,
-) -> Result<T, String> {
-    let path = tracker_path(root);
-    let mut guard = cache()
-        .lock()
-        .map_err(|_| "HD-SoftOR 历史锁不可用".to_string())?;
-    let persisted = guard
-        .entry(root.to_path_buf())
-        .or_insert_with(|| load_or_empty(&path));
-    reconcile(persisted, identity);
-    let value = body(&mut persisted.tracker);
-    atomic_write_json(&path, &*persisted).map_err(|error| error.to_string())?;
-    Ok(value)
+) -> (T, Option<String>) {
+    let (result, error) = with_tracker_result(root, identity, |tracker| Ok::<T, ()>(body(tracker)));
+    (result.expect("infallible tracker body"), error)
 }
 
 /// Drops the cached tracker and deletes the file when it exists.
@@ -118,7 +146,8 @@ pub(crate) fn reset(root: &Path) -> Result<(), String> {
 /// Records the visual model that future fused queries should trust.
 /// A note that fails must not fail indexing.
 pub(crate) fn note_visual_identity(root: &Path, identity: &str) -> Result<(), String> {
-    with_tracker(root, Some(identity), |_| ())
+    let (_, error) = with_tracker(root, Some(identity), |_| ());
+    error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -139,7 +168,17 @@ fn forget_cached(root: &Path) {
 mod tests {
     use super::*;
     use neuink_config::HdSoftorSettings;
-    use neuink_search::score_and_update;
+    use neuink_search::{score_and_update, HdSoftorScoreMode};
+
+    fn tracked<T>(
+        root: &Path,
+        identity: Option<&str>,
+        body: impl FnOnce(&mut OnlineHybridTracker) -> T,
+    ) -> T {
+        let (value, warning) = with_tracker(root, identity, body);
+        assert!(warning.is_none(), "unexpected tracker warning: {warning:?}");
+        value
+    }
 
     fn pair() -> (Vec<(String, String, f32)>, Vec<(String, String, f32)>) {
         (
@@ -156,7 +195,13 @@ mod tests {
 
     fn advance(tracker: &mut OnlineHybridTracker) {
         let (text, visual) = pair();
-        let _ = score_and_update(tracker, &HdSoftorSettings::default(), &text, &visual);
+        let _ = score_and_update(
+            tracker,
+            &HdSoftorSettings::default(),
+            &text,
+            &visual,
+            HdSoftorScoreMode::Natural,
+        );
     }
 
     #[test]
@@ -164,18 +209,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let path = tracker_path(root);
-        with_tracker(root, Some("model-a"), advance).unwrap();
+        tracked(root, Some("model-a"), advance);
         assert!(path.is_file());
         forget_cached(root);
-        let count = with_tracker(root, Some("model-a"), |tracker| {
+        let count = tracked(root, Some("model-a"), |tracker| {
             let seen = tracker.query_count();
             advance(tracker);
             seen
-        })
-        .unwrap();
+        });
         assert_eq!(count, 1);
         forget_cache();
-        let count = with_tracker(root, Some("model-a"), |tracker| tracker.query_count()).unwrap();
+        let count = tracked(root, Some("model-a"), |tracker| tracker.query_count());
         assert_eq!(count, 2);
     }
 
@@ -183,20 +227,19 @@ mod tests {
     fn identity_change_resets_history_and_a_missing_identity_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        with_tracker(root, Some("model-a"), |tracker| {
+        tracked(root, Some("model-a"), |tracker| {
             advance(tracker);
             advance(tracker);
-        })
-        .unwrap();
+        });
         forget_cached(root);
-        let count = with_tracker(root, None, |tracker| tracker.query_count()).unwrap();
+        let count = tracked(root, None, |tracker| tracker.query_count());
         assert_eq!(count, 2);
         let saved: PersistedHdSoftorTracker =
             serde_json::from_slice(&std::fs::read(tracker_path(root)).unwrap()).unwrap();
         assert_eq!(saved.visual_identity, "model-a");
 
         forget_cached(root);
-        let count = with_tracker(root, Some("model-b"), |tracker| tracker.query_count()).unwrap();
+        let count = tracked(root, Some("model-b"), |tracker| tracker.query_count());
         assert_eq!(count, 0);
         let saved: PersistedHdSoftorTracker =
             serde_json::from_slice(&std::fs::read(tracker_path(root)).unwrap()).unwrap();
@@ -212,12 +255,11 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"{not json").unwrap();
         forget_cached(root);
-        let count = with_tracker(root, Some("model-a"), |tracker| {
+        let count = tracked(root, Some("model-a"), |tracker| {
             let seen = tracker.query_count();
             advance(tracker);
             seen
-        })
-        .unwrap();
+        });
         assert_eq!(count, 0);
         let saved: PersistedHdSoftorTracker =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -229,11 +271,53 @@ mod tests {
     fn reset_removes_the_file_and_a_missing_file_is_fine() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        with_tracker(root, Some("model-a"), advance).unwrap();
+        tracked(root, Some("model-a"), advance);
         reset(root).unwrap();
         assert!(!tracker_path(root).exists());
         reset(root).unwrap();
-        let count = with_tracker(root, Some("model-a"), |tracker| tracker.query_count()).unwrap();
+        let count = tracked(root, Some("model-a"), |tracker| tracker.query_count());
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn failed_search_rolls_back_online_history_and_leaves_the_file_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tracked(root, Some("model-a"), advance);
+        let path = tracker_path(root);
+        let before = std::fs::read(&path).unwrap();
+        forget_cached(root);
+        let (result, warning) = with_tracker_result(root, Some("model-a"), |tracker| {
+            advance(tracker);
+            Err::<(), &'static str>("search failed")
+        });
+        assert_eq!(result.unwrap_err(), "search failed");
+        assert!(warning.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let count = tracked(root, Some("model-a"), |tracker| tracker.query_count());
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn unchanged_tracker_does_not_create_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (count, warning) = with_tracker(root, None, |tracker| tracker.query_count());
+        assert_eq!(count, 0);
+        assert!(warning.is_none());
+        assert!(!tracker_path(root).exists());
+    }
+
+    #[test]
+    fn tracker_write_failure_keeps_the_body_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = tracker_path(root);
+        // A directory at the tracker path forces atomic_write_json to fail.
+        std::fs::create_dir_all(&path).unwrap();
+        let (result, warning) =
+            with_tracker_result::<i32, &'static str>(root, Some("model-a"), |_| Ok(7));
+        assert_eq!(result, Ok(7));
+        assert!(warning.is_some());
     }
 }
