@@ -115,7 +115,7 @@ pub enum VisualFusionPolicy {
     /// thin text head. Matches the shape the dual-channel experiment measured.
     AppendGated { gate: AppendGate },
     /// Online HD-SoftOR. Weights come from unlabeled channel history. An empty
-    /// channel keeps the text order and does not touch that history.
+    /// channel keeps the remaining channel order and does not touch that history.
     HdSoftor(neuink_config::HdSoftorSettings),
 }
 
@@ -367,7 +367,7 @@ fn run_unified_impl(
             (combined, Some(gate_open))
         }
         VisualFusionPolicy::HdSoftor(config) => {
-            let text_scores = entry_scores_from(&text_hits);
+            let text_scores = entry_scores_from_with_k(&text_hits, plan.rrf_k);
             let visual_scores =
                 parent_entry_scores(&visual_parents, plan.limits.head_units.max(1));
             // RRF votes and visual cosine values are natural-scale, not probabilities.
@@ -564,7 +564,9 @@ fn visual_vote(
         push_unique(degradations, Degradation::VisualNoAllowedEntries);
         return Ok((Vec::new(), Vec::new()));
     }
-    if plan.visual_weight <= 0.0 {
+    let visual_enabled = matches!(plan.visual_fusion, VisualFusionPolicy::HdSoftor(_))
+        || plan.visual_weight > 0.0;
+    if !visual_enabled {
         return Ok((Vec::new(), Vec::new()));
     }
     let scores = match visual.recall(
@@ -598,6 +600,13 @@ fn visual_vote(
 /// The score is the same top-3 decay used by [`entry_order_from`]: weights
 /// `1 / 0.45 / 0.25` over `60 + rank + 1`. Ties break by first rank, then id.
 pub fn entry_scores_from(hits: &[crate::SearchHit]) -> Vec<(String, String, f32)> {
+    entry_scores_from_with_k(hits, crate::DEFAULT_RRF_K)
+}
+
+fn entry_scores_from_with_k(
+    hits: &[crate::SearchHit],
+    rrf_k: f32,
+) -> Vec<(String, String, f32)> {
     let mut scores = std::collections::BTreeMap::<String, (f32, usize, usize)>::new();
     for (rank, hit) in hits.iter().enumerate() {
         let entry = hit.entry_id.to_string();
@@ -608,7 +617,7 @@ pub fn entry_scores_from(hits: &[crate::SearchHit]) -> Vec<(String, String, f32)
                 1 => 0.45_f32,
                 _ => 0.25_f32,
             };
-            state.0 += weight / (crate::DEFAULT_RRF_K + rank as f32 + 1.0);
+            state.0 += weight / (rrf_k + rank as f32 + 1.0);
             state.1 += 1;
         }
     }
@@ -1519,5 +1528,82 @@ mod tests {
             .expect("scorer called");
         assert!(recorded[score_position + 1..].contains(&"recall"));
         assert_eq!(observed, Some(HdSoftorScoreMode::Natural));
+    }
+
+    #[test]
+    fn hd_softor_ignores_the_static_visual_weight_gate() {
+        let mut text = ScriptedText::new(&[("a", 3.0)]);
+        let mut visual = ScriptedVisual {
+            status: VisualChannelStatus::Ready,
+            scores: vec![VisualScore {
+                entry_id: "b".to_string(),
+                parent_id: "images/b.jpg".to_string(),
+                region: None,
+                score: 0.95,
+                page_idx: None,
+                segment_type: None,
+            }],
+        };
+        let plan = UnifiedPlan {
+            visual_weight: 0.0,
+            visual_fusion: VisualFusionPolicy::HdSoftor(
+                neuink_config::HdSoftorSettings::default(),
+            ),
+            ..UnifiedPlan::default()
+        };
+        let output = run_unified(&mut text, &mut visual, &plan, &request("chart")).expect("run");
+        assert!(output.routing.hd_softor_weights.is_some());
+        assert!(output.routing.documents.contains(&"b".to_string()));
+    }
+
+    #[test]
+    fn hd_softor_uses_the_plan_rrf_k() {
+        use crate::hd_softor::{score_and_update, HdSoftorScoreMode, OnlineHybridTracker};
+        use neuink_config::HdSoftorSettings;
+
+        let mut text = ScriptedText::new(&[("a", 3.0), ("b", 1.0)]);
+        let mut visual = ScriptedVisual {
+            status: VisualChannelStatus::Ready,
+            scores: vec![VisualScore {
+                entry_id: "b".to_string(),
+                parent_id: "images/b.jpg".to_string(),
+                region: None,
+                score: 0.95,
+                page_idx: None,
+                segment_type: None,
+            }],
+        };
+        let plan = UnifiedPlan {
+            rrf_k: 10.0,
+            visual_fusion: VisualFusionPolicy::HdSoftor(HdSoftorSettings::default()),
+            ..UnifiedPlan::default()
+        };
+        let mut observed_scores = None;
+        let mut scorer = |config: &HdSoftorSettings,
+                          mode: HdSoftorScoreMode,
+                          text_scores: &[(String, String, f32)],
+                          visual_scores: &[(String, String, f32)]| {
+            observed_scores = Some(text_scores.to_vec());
+            let mut tracker = OnlineHybridTracker::default();
+            score_and_update(&mut tracker, config, text_scores, visual_scores, mode)
+        };
+        run_unified_with_scorer(
+            &mut text,
+            &mut visual,
+            &plan,
+            &request("chart"),
+            &mut scorer,
+        )
+        .expect("run");
+        let scores = observed_scores.expect("text scores");
+        let score = |entry: &str| {
+            scores
+                .iter()
+                .find(|(uid, _, _)| uid == entry)
+                .map(|(_, _, score)| *score)
+                .expect("entry score")
+        };
+        assert!((score("a") - 1.0 / 11.0).abs() < 1e-6);
+        assert!((score("b") - 1.0 / 12.0).abs() < 1e-6);
     }
 }

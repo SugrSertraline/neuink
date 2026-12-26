@@ -226,8 +226,6 @@ pub struct WithinPaperVisualOptions {
     /// Document-level HD-SoftOR weights `(text, visual)`. Single-paper Condition C
     /// ignores them and keeps the fixed 0.35 visual weight.
     pub hd_softor_weights: Option<(f32, f32)>,
-    /// Settings that produced `hd_softor_weights`. Condition C reads the weights only.
-    pub hd_softor: Option<neuink_config::HdSoftorSettings>,
 }
 
 impl Default for WithinPaperVisualOptions {
@@ -240,7 +238,6 @@ impl Default for WithinPaperVisualOptions {
             head_window: 10,
             ce_confidence: None,
             hd_softor_weights: None,
-            hd_softor: None,
         }
     }
 }

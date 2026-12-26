@@ -275,6 +275,34 @@ pub fn is_multidoc_stream(
     })
 }
 
+/// The fixed historical 3% diagnostic used by Stage 2b of the reference
+/// implementation. It is intentionally independent of `candidate_gate`; stage
+/// 2a may change candidate scores without changing the reliability history.
+fn legacy_diagnostic_dehub(
+    z_raw: &HashMap<String, f64>,
+    cnt: &HashMap<String, u32>,
+    sum: &HashMap<String, f64>,
+    n_md: u64,
+    is_multidoc: bool,
+) -> HashMap<String, f64> {
+    if !is_multidoc || n_md < 2 || z_raw.is_empty() {
+        return z_raw.clone();
+    }
+    let denom_q = (n_md as f64).max(20.0);
+    z_raw
+        .iter()
+        .map(|(uid, z)| {
+            let count = cnt.get(uid).copied().unwrap_or(0);
+            if count < 2 {
+                return (uid.clone(), *z);
+            }
+            let mean = (sum.get(uid).copied().unwrap_or(0.0) / f64::from(count)).max(0.0);
+            let frequency_gate = ((f64::from(count) / denom_q) / 0.03).min(1.0);
+            (uid.clone(), z - frequency_gate * mean)
+        })
+        .collect()
+}
+
 fn null_calibrated_dehub(
     z_raw: &HashMap<String, f64>,
     cnt: &HashMap<String, u32>,
@@ -504,8 +532,22 @@ pub fn score_and_update(
 
     let (raw_t, _, _) = order_stats(&z_text);
     let (raw_v, _, _) = order_stats(&z_visual);
-    let (clean_t, gap12_t, gap15_t) = order_stats(&z_text_deb);
-    let (clean_v, gap12_v, gap15_v) = order_stats(&z_visual_deb);
+    let z_text_diag = legacy_diagnostic_dehub(
+        &z_text,
+        &tracker.t_cnt,
+        &tracker.t_sum,
+        tracker.n_md,
+        is_multidoc,
+    );
+    let z_visual_diag = legacy_diagnostic_dehub(
+        &z_visual,
+        &tracker.v_cnt,
+        &tracker.v_sum,
+        tracker.n_md,
+        is_multidoc,
+    );
+    let (clean_t, gap12_t, gap15_t) = order_stats(&z_text_diag);
+    let (clean_v, gap12_v, gap15_v) = order_stats(&z_visual_diag);
     let alpha_ema = f64::from(config.ema_alpha);
     tracker.n_q = tracker.n_q.saturating_add(1);
     tracker.g12_t = ema(tracker.g12_t, gap12_t, alpha_ema);
@@ -892,5 +934,54 @@ mod tests {
             config.candidate_gate,
         );
         near(deb["hub"], 2.2);
+    }
+
+    fn reliability_history_tracker() -> OnlineHybridTracker {
+        let mut tracker = OnlineHybridTracker::default();
+        tracker.n_q = 200;
+        tracker.n_md = 200;
+        for index in 0..100 {
+            let uid = format!("p{index}");
+            tracker.t_cnt.insert(uid.clone(), 2);
+            tracker.t_sum.insert(uid.clone(), 3.2);
+            tracker.v_cnt.insert(uid.clone(), 2);
+            tracker.v_sum.insert(uid.clone(), 3.2);
+        }
+        tracker.t_cnt.insert("hub".into(), 80);
+        tracker.t_sum.insert("hub".into(), 80.0 * 1.6);
+        tracker.v_cnt.insert("hub".into(), 80);
+        tracker.v_sum.insert("hub".into(), 80.0 * 1.6);
+        tracker.total_t_occ = 280;
+        tracker.total_v_occ = 280;
+        tracker
+    }
+
+    #[test]
+    fn reliability_history_is_independent_of_candidate_gate() {
+        let base = reliability_history_tracker();
+        let mut d2 = base.clone();
+        let mut off = base;
+        let text = vec![
+            ("hub".into(), "d1".into(), 0.9_f32),
+            ("fresh".into(), "d2".into(), 0.2),
+        ];
+        let visual = vec![
+            ("hub".into(), "d1".into(), 0.8_f32),
+            ("fresh".into(), "d2".into(), 0.3),
+        ];
+        let mut cfg_d2 = HdSoftorSettings::default();
+        cfg_d2.candidate_gate = HdSoftorCandidateGate::PoissonD2;
+        let mut cfg_off = HdSoftorSettings::default();
+        cfg_off.candidate_gate = HdSoftorCandidateGate::Off;
+        score_and_update(&mut d2, &cfg_d2, &text, &visual, HdSoftorScoreMode::Natural);
+        score_and_update(&mut off, &cfg_off, &text, &visual, HdSoftorScoreMode::Natural);
+        assert_eq!(d2.g12_t, off.g12_t);
+        assert_eq!(d2.g12_v, off.g12_v);
+        assert_eq!(d2.g15_t, off.g15_t);
+        assert_eq!(d2.g15_v, off.g15_v);
+        assert_eq!(d2.raw_z1_t, off.raw_z1_t);
+        assert_eq!(d2.raw_z1_v, off.raw_z1_v);
+        assert_eq!(d2.clean_z1_t, off.clean_z1_t);
+        assert_eq!(d2.clean_z1_v, off.clean_z1_v);
     }
 }

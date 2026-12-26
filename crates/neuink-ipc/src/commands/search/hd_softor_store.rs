@@ -1,8 +1,8 @@
 //! One HD-SoftOR tracker file per workspace.
 //!
 //! The file lives at `.neuink-cache/search/hd-softor-tracker.json`. A changed
-//! visual-model identity drops the history so one model's reliability is not
-//! applied to another. A missing identity leaves the stored identity alone.
+//! visual- or text-model identity drops the history so one model's reliability
+//! is not applied to another. A missing identity leaves the stored identity alone.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use neuink_search::OnlineHybridTracker;
 use neuink_workspace::{atomic_write_json, WorkspaceLayout};
 use serde::{Deserialize, Serialize};
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +21,10 @@ struct PersistedHdSoftorTracker {
     schema_version: u32,
     #[serde(default)]
     visual_identity: String,
+    /// Semantic text-embedding identity. The tracker history is only valid for
+    /// the text score distribution that produced it.
+    #[serde(default)]
+    text_identity: String,
     #[serde(default)]
     tracker: OnlineHybridTracker,
 }
@@ -30,6 +34,7 @@ impl Default for PersistedHdSoftorTracker {
         Self {
             schema_version: SCHEMA_VERSION,
             visual_identity: String::new(),
+            text_identity: String::new(),
             tracker: OnlineHybridTracker::default(),
         }
     }
@@ -65,18 +70,33 @@ fn load_or_empty(path: &Path) -> PersistedHdSoftorTracker {
     }
 }
 
-fn reconcile(persisted: &mut PersistedHdSoftorTracker, identity: Option<&str>) {
+fn reconcile(
+    persisted: &mut PersistedHdSoftorTracker,
+    visual_identity: Option<&str>,
+    text_identity: Option<&str>,
+) {
     if persisted.schema_version != SCHEMA_VERSION {
-        let kept = std::mem::take(&mut persisted.visual_identity);
+        let kept_visual = std::mem::take(&mut persisted.visual_identity);
+        let kept_text = std::mem::take(&mut persisted.text_identity);
         *persisted = PersistedHdSoftorTracker::default();
-        persisted.visual_identity = kept;
+        persisted.visual_identity = kept_visual;
+        persisted.text_identity = kept_text;
     }
-    let Some(identity) = identity.map(str::trim).filter(|value| !value.is_empty()) else {
-        return;
-    };
-    if persisted.visual_identity != identity {
+    let mut reset = false;
+    if let Some(identity) = visual_identity.map(str::trim).filter(|value| !value.is_empty()) {
+        if persisted.visual_identity != identity {
+            persisted.visual_identity = identity.to_string();
+            reset = true;
+        }
+    }
+    if let Some(identity) = text_identity.map(str::trim).filter(|value| !value.is_empty()) {
+        if persisted.text_identity != identity {
+            persisted.text_identity = identity.to_string();
+            reset = true;
+        }
+    }
+    if reset {
         persisted.tracker = OnlineHybridTracker::default();
-        persisted.visual_identity = identity.to_string();
     }
 }
 
@@ -84,9 +104,10 @@ fn reconcile(persisted: &mut PersistedHdSoftorTracker, identity: Option<&str>) {
 /// The process cache is held for the whole call so two updates cannot interleave. The
 /// persistence warning is returned separately; a failed (Err) body rolls tracker state
 /// back and leaves the file untouched.
-pub(crate) fn with_tracker_result<T, E>(
+fn with_tracker_scope<T, E>(
     root: &Path,
-    identity: Option<&str>,
+    visual_identity: Option<&str>,
+    text_identity: Option<&str>,
     body: impl FnOnce(&mut OnlineHybridTracker) -> Result<T, E>,
 ) -> (Result<T, E>, Option<String>) {
     let path = tracker_path(root);
@@ -104,7 +125,7 @@ pub(crate) fn with_tracker_result<T, E>(
         .entry(root.to_path_buf())
         .or_insert_with(|| load_or_empty(&path));
     let before = persisted.clone();
-    reconcile(persisted, identity);
+    reconcile(persisted, visual_identity, text_identity);
     let result = body(&mut persisted.tracker);
     let error = match &result {
         Ok(_) if *persisted == before => None,
@@ -118,14 +139,36 @@ pub(crate) fn with_tracker_result<T, E>(
     (result, error)
 }
 
-/// Infallible-body convenience wrapper around [`with_tracker_result`]. The value is
-/// always returned; the second item warns when the cache could not be read or written.
+/// Visual-identity-only fallible wrapper used by tests and generic callers. The
+/// unified search passes both identities through [`with_tracker_identities`].
+pub(crate) fn with_tracker_result<T, E>(
+    root: &Path,
+    visual_identity: Option<&str>,
+    body: impl FnOnce(&mut OnlineHybridTracker) -> Result<T, E>,
+) -> (Result<T, E>, Option<String>) {
+    with_tracker_scope(root, visual_identity, None, body)
+}
+
+/// Infallible-body convenience wrapper with only a visual identity.
 pub(crate) fn with_tracker<T>(
     root: &Path,
     identity: Option<&str>,
     body: impl FnOnce(&mut OnlineHybridTracker) -> T,
 ) -> (T, Option<String>) {
     let (result, error) = with_tracker_result(root, identity, |tracker| Ok::<T, ()>(body(tracker)));
+    (result.expect("infallible tracker body"), error)
+}
+
+/// Infallible-body wrapper that reconciles both model identities before updating.
+pub(crate) fn with_tracker_identities<T>(
+    root: &Path,
+    visual_identity: Option<&str>,
+    text_identity: Option<&str>,
+    body: impl FnOnce(&mut OnlineHybridTracker) -> T,
+) -> (T, Option<String>) {
+    let (result, error) = with_tracker_scope(root, visual_identity, text_identity, |tracker| {
+        Ok::<T, ()>(body(tracker))
+    });
     (result.expect("infallible tracker body"), error)
 }
 
@@ -176,6 +219,17 @@ mod tests {
         body: impl FnOnce(&mut OnlineHybridTracker) -> T,
     ) -> T {
         let (value, warning) = with_tracker(root, identity, body);
+        assert!(warning.is_none(), "unexpected tracker warning: {warning:?}");
+        value
+    }
+
+    fn tracked_identities<T>(
+        root: &Path,
+        visual: Option<&str>,
+        text: Option<&str>,
+        body: impl FnOnce(&mut OnlineHybridTracker) -> T,
+    ) -> T {
+        let (value, warning) = with_tracker_identities(root, visual, text, body);
         assert!(warning.is_none(), "unexpected tracker warning: {warning:?}");
         value
     }
@@ -245,6 +299,43 @@ mod tests {
             serde_json::from_slice(&std::fs::read(tracker_path(root)).unwrap()).unwrap();
         assert_eq!(saved.visual_identity, "model-b");
         assert_eq!(saved.schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn text_identity_change_resets_history_without_visual_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tracked_identities(root, Some("visual-a"), Some("text-a"), |tracker| {
+            advance(tracker);
+        });
+        forget_cached(root);
+        let count =
+            tracked_identities(root, Some("visual-a"), Some("text-a"), |tracker| {
+                tracker.query_count()
+            });
+        assert_eq!(count, 1);
+        forget_cached(root);
+        let count =
+            tracked_identities(root, Some("visual-a"), Some("text-b"), |tracker| {
+                tracker.query_count()
+            });
+        assert_eq!(count, 0);
+        let saved: PersistedHdSoftorTracker =
+            serde_json::from_slice(&std::fs::read(tracker_path(root)).unwrap()).unwrap();
+        assert_eq!(saved.visual_identity, "visual-a");
+        assert_eq!(saved.text_identity, "text-b");
+
+        forget_cached(root);
+        let count =
+            tracked_identities(root, Some("visual-a"), None, |tracker| {
+                let seen = tracker.query_count();
+                advance(tracker);
+                seen
+            });
+        assert_eq!(count, 0);
+        let count =
+            tracked_identities(root, Some("visual-a"), None, |tracker| tracker.query_count());
+        assert_eq!(count, 1);
     }
 
     #[test]
