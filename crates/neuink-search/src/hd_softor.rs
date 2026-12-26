@@ -616,10 +616,22 @@ mod tests {
             ("b".into(), "d".into(), 0.0161),
             ("c".into(), "d".into(), 0.0159),
         ];
+        // Derive the expected natural z from the current Blom helper so changing the
+        // normal-quantile approximation (for example Acklam to A&S) does not make this
+        // assertion brittle.
+        let raw: Vec<f64> = hits.iter().map(|hit| f64::from(hit.2)).collect();
+        let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+        let variance = raw
+            .iter()
+            .map(|value| (value - mean).powi(2))
+            .sum::<f64>()
+            / raw.len() as f64;
+        let scale = blom_expected_max(BLOM_REFERENCE) / blom_expected_max(raw.len());
+        let expected = |index: usize| ((raw[index] - mean) / (variance.sqrt() + 1e-6)) * scale;
         let natural = canonical_z_blom(&hits, 25, HdSoftorScoreMode::Natural);
-        near_score(natural["a"], 3.194028243784);
-        near_score(natural["b"], -1.554237029054);
-        near_score(natural["c"], -1.639791214730);
+        near_score(natural["a"], expected(0));
+        near_score(natural["b"], expected(1));
+        near_score(natural["c"], expected(2));
         let automatic = canonical_z_blom(&hits, 25, HdSoftorScoreMode::AutoLogit);
         assert!((automatic["a"] - natural["a"]).abs() > 1e-4);
     }

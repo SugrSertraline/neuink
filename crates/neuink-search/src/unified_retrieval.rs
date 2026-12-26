@@ -243,6 +243,16 @@ pub fn run_unified(
     run_unified_with_tracker(text, visual, plan, request, None)
 }
 
+/// Callback used by [`run_unified_with_scorer`] for the HD-SoftOR fusion step.
+/// It runs after both channel recalls and before the evidence-recall loop.
+pub type HdSoftorScorer<'a> = dyn FnMut(
+    &neuink_config::HdSoftorSettings,
+    crate::hd_softor::HdSoftorScoreMode,
+    &[(String, String, f32)],
+    &[(String, String, f32)],
+) -> crate::hd_softor::HdSoftorFusion
+    + 'a;
+
 /// Same pipeline as [`run_unified`]. `tracker` is updated only after both
 /// channels produced scores. `None` still fuses, using a fresh prior that is
 /// not written anywhere.
@@ -252,6 +262,48 @@ pub fn run_unified_with_tracker(
     plan: &UnifiedPlan,
     request: &UnifiedRequest,
     mut tracker: Option<&mut crate::hd_softor::OnlineHybridTracker>,
+) -> SearchResult<UnifiedOutput> {
+    let mut scratch = crate::hd_softor::OnlineHybridTracker::default();
+    let mut scorer = |config: &neuink_config::HdSoftorSettings,
+                      mode: crate::hd_softor::HdSoftorScoreMode,
+                      text_scores: &[(String, String, f32)],
+                      visual_scores: &[(String, String, f32)]| {
+        let active = match tracker.as_mut() {
+            Some(tracker) => &mut **tracker,
+            None => &mut scratch,
+        };
+        crate::hd_softor::score_and_update(
+            active,
+            config,
+            text_scores,
+            visual_scores,
+            mode,
+        )
+    };
+    run_unified_impl(text, visual, plan, request, &mut scorer)
+}
+
+/// Same pipeline as [`run_unified`], with the HD-SoftOR scoring step supplied by
+/// `scorer`. The scorer runs once between the two channel recalls and the evidence
+/// recall loop when both channels produced scores; it is not called for other
+/// fusion policies or when either channel is empty. This lets callers keep a
+/// tracker lock scoped to scoring and persistence instead of evidence recall.
+pub fn run_unified_with_scorer(
+    text: &mut dyn TextRecall,
+    visual: &mut dyn VisualRecall,
+    plan: &UnifiedPlan,
+    request: &UnifiedRequest,
+    scorer: &mut HdSoftorScorer<'_>,
+) -> SearchResult<UnifiedOutput> {
+    run_unified_impl(text, visual, plan, request, scorer)
+}
+
+fn run_unified_impl(
+    text: &mut dyn TextRecall,
+    visual: &mut dyn VisualRecall,
+    plan: &UnifiedPlan,
+    request: &UnifiedRequest,
+    scorer: &mut HdSoftorScorer<'_>,
 ) -> SearchResult<UnifiedOutput> {
     let question = request.question.trim().to_string();
     if question.is_empty() {
@@ -319,7 +371,6 @@ pub fn run_unified_with_tracker(
             let visual_scores =
                 parent_entry_scores(&visual_parents, plan.limits.head_units.max(1));
             // RRF votes and visual cosine values are natural-scale, not probabilities.
-            // Passing AutoLogit here would misread RRF's sub-0.02 values as p -> 0.
             if text_scores.is_empty() || visual_scores.is_empty() {
                 // Do not drop the only channel that returned candidates. A pure visual
                 // query must still produce its visual routed documents and leave the
@@ -331,24 +382,12 @@ pub fn run_unified_with_tracker(
                 };
                 (fallback, None)
             } else {
-                let fusion = if let Some(tracker) = tracker.as_mut() {
-                    crate::hd_softor::score_and_update(
-                        *tracker,
-                        &config,
-                        &text_scores,
-                        &visual_scores,
-                        crate::hd_softor::HdSoftorScoreMode::Natural,
-                    )
-                } else {
-                    let mut scratch = crate::hd_softor::OnlineHybridTracker::default();
-                    crate::hd_softor::score_and_update(
-                        &mut scratch,
-                        &config,
-                        &text_scores,
-                        &visual_scores,
-                        crate::hd_softor::HdSoftorScoreMode::Natural,
-                    )
-                };
+                let fusion = scorer(
+                    &config,
+                    crate::hd_softor::HdSoftorScoreMode::Natural,
+                    &text_scores,
+                    &visual_scores,
+                );
                 hd_softor_weights = fusion.weights;
                 (
                     fusion.ranked.into_iter().map(|(uid, _)| uid).collect(),
@@ -1395,5 +1434,90 @@ mod tests {
         assert!(visual_only.routing.documents.contains(&"a".to_string()));
         assert_eq!(visual_only.routing.hd_softor_weights, None);
         assert_eq!(tracker.query_count(), 1);
+    }
+
+    #[test]
+    fn unified_scorer_runs_before_evidence_recall_with_natural_mode() {
+        use crate::hd_softor::{score_and_update, HdSoftorScoreMode, OnlineHybridTracker};
+        use neuink_config::HdSoftorSettings;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct OrderedText {
+            inner: ScriptedText,
+            events: Rc<RefCell<Vec<&'static str>>>,
+        }
+
+        impl TextRecall for OrderedText {
+            fn recall(
+                &mut self,
+                query: &SearchQuery,
+                window: usize,
+            ) -> SearchResult<SearchResults> {
+                self.events.borrow_mut().push("recall");
+                self.inner.recall(query, window)
+            }
+        }
+
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut text = OrderedText {
+            inner: ScriptedText::new(&[("a", 3.0), ("b", 1.0)]),
+            events: Rc::clone(&events),
+        };
+        let mut visual = ScriptedVisual {
+            status: VisualChannelStatus::Ready,
+            scores: vec![
+                VisualScore {
+                    entry_id: "b".to_string(),
+                    parent_id: "images/b.jpg".to_string(),
+                    region: None,
+                    score: 0.95,
+                    page_idx: None,
+                    segment_type: None,
+                },
+                VisualScore {
+                    entry_id: "a".to_string(),
+                    parent_id: "images/a.jpg".to_string(),
+                    region: None,
+                    score: 0.4,
+                    page_idx: None,
+                    segment_type: None,
+                },
+            ],
+        };
+        let plan = UnifiedPlan {
+            visual_fusion: VisualFusionPolicy::HdSoftor(HdSoftorSettings::default()),
+            ..UnifiedPlan::default()
+        };
+        let mut observed = None;
+        {
+            let events = Rc::clone(&events);
+            let mut scorer = |config: &HdSoftorSettings,
+                              mode: HdSoftorScoreMode,
+                              text_scores: &[(String, String, f32)],
+                              visual_scores: &[(String, String, f32)]| {
+                observed = Some(mode);
+                events.borrow_mut().push("score");
+                let mut tracker = OnlineHybridTracker::default();
+                score_and_update(&mut tracker, config, text_scores, visual_scores, mode)
+            };
+            let output = run_unified_with_scorer(
+                &mut text,
+                &mut visual,
+                &plan,
+                &request("chart"),
+                &mut scorer,
+            )
+            .expect("run with scorer");
+            assert!(output.routing.documents.contains(&"a".to_string()));
+        }
+        let recorded = events.borrow();
+        assert_eq!(recorded.first(), Some(&"recall"));
+        let score_position = recorded
+            .iter()
+            .position(|event| *event == "score")
+            .expect("scorer called");
+        assert!(recorded[score_position + 1..].contains(&"recall"));
+        assert_eq!(observed, Some(HdSoftorScoreMode::Natural));
     }
 }

@@ -15,10 +15,9 @@ use std::sync::Arc;
 
 use neuink_domain::EntryId;
 use neuink_search::{
-    finalize_candidates, recall_candidates, run_unified, run_unified_with_tracker, Degradation,
-    HybridPolicy, SearchError,
-    SearchMode, SearchQuery, SearchResults, SearchScope, UnifiedLimits, UnifiedPlan,
-    UnifiedRequest,
+    finalize_candidates, recall_candidates, run_unified, run_unified_with_scorer, Degradation,
+    HybridPolicy, SearchError, SearchMode, SearchQuery, SearchResults, SearchScope, UnifiedLimits,
+    UnifiedPlan, UnifiedRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -365,23 +364,36 @@ pub(super) fn run_unified_search_with_prepared(
     };
     let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
         let identity = visual.model_identity().map(str::to_string);
-        let (result, tracker_warning) = super::hd_softor_store::with_tracker_result(
-            &request.root,
-            identity.as_deref(),
-            |tracker| {
-                run_unified_with_tracker(
-                    &mut text,
-                    visual,
-                    &plan,
-                    &unified_request,
-                    Some(tracker),
-                )
-            },
-        );
-        if let Some(warning) = tracker_warning {
-            eprintln!("hd-softor tracker unavailable or not persisted: {warning}");
-        }
-        result.map_err(|error| error.to_string())?
+        let mut scorer = |config: &neuink_config::HdSoftorSettings,
+                          mode: neuink_search::HdSoftorScoreMode,
+                          text_scores: &[(String, String, f32)],
+                          visual_scores: &[(String, String, f32)]| {
+            let (fusion, warning) = super::hd_softor_store::with_tracker(
+                &request.root,
+                identity.as_deref(),
+                |tracker| {
+                    neuink_search::score_and_update(
+                        tracker,
+                        config,
+                        text_scores,
+                        visual_scores,
+                        mode,
+                    )
+                },
+            );
+            if let Some(warning) = warning {
+                eprintln!("hd-softor tracker unavailable or not persisted: {warning}");
+            }
+            fusion
+        };
+        neuink_search::run_unified_with_scorer(
+            &mut text,
+            visual,
+            &plan,
+            &unified_request,
+            &mut scorer,
+        )
+        .map_err(|error| error.to_string())?
     } else {
         run_unified(&mut text, visual, &plan, &unified_request).map_err(|error| error.to_string())?
     };
