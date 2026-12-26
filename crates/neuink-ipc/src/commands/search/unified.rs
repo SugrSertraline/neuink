@@ -364,13 +364,16 @@ pub(super) fn run_unified_search_with_prepared(
     };
     let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
         let identity = visual.model_identity().map(str::to_string);
+        let text_identity =
+            neuink_search::semantic_embedding_identity(prepared.provider.as_ref());
         let mut scorer = |config: &neuink_config::HdSoftorSettings,
                           mode: neuink_search::HdSoftorScoreMode,
                           text_scores: &[(String, String, f32)],
                           visual_scores: &[(String, String, f32)]| {
-            let (fusion, warning) = super::hd_softor_store::with_tracker(
+            let (fusion, warning) = super::hd_softor_store::with_tracker_identities(
                 &request.root,
                 identity.as_deref(),
+                text_identity.as_deref(),
                 |tracker| {
                     neuink_search::score_and_update(
                         tracker,
@@ -410,8 +413,6 @@ pub(super) fn run_unified_search_with_prepared(
         head_window: 10,
         ce_confidence: None,
         hd_softor_weights,
-        hd_softor: matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor)
-            .then_some(fusion.hd_softor),
     };
 
     let rerank_active =
