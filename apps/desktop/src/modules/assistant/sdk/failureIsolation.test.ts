@@ -323,6 +323,35 @@ describe('tool catalog failure isolation', () => {
     expect(restored.tools.read_segment_content).toBeUndefined();
     expect(restored.identityToolNames).toEqual(first.identityToolNames);
   });
+  it('recovers a schema-rejected MCP call under its canonical trace name', async () => {
+    const input = options();
+    input.runtimeSettings.mainAssistant.allowedMcpServerIds = ['server'];
+    input.runtimeSettings.mcpServers = [{ id: 'server', name: 'Server', command: 'unused', enabled: true,
+      description: '', allowedToolNames: ['lookup'] }];
+    input.runtimeSettings.toolPackages = [{ id: 'external', name: 'External', description: '', enabled: true,
+      kind: 'mcp', mcpServerId: 'server', permissionMode: 'allow', allowedToolIds: ['mcp.server.lookup'] }];
+    Object.assign(input, buildDirectExecution(input.runtimeSettings, 'Read'));
+    vi.mocked(listMcpTools).mockResolvedValue({ tools: [{ name: 'lookup', inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: { entry_id: { type: 'string' }, query: { type: 'string' } }, required: ['entry_id', 'query'] } }] });
+    vi.mocked(invokeMcpTool).mockResolvedValue({ output: { isError: false, content: [{ type: 'text', text: 'found' }] },
+      summary: 'Looked up.' });
+    const invalid = { name: 'mcp_server_lookup', args: { entry_id: 'entry', query: 'ranker', top_k: 5 } };
+    const valid = { name: 'mcp_server_lookup', args: { entry_id: 'entry', query: 'ranker' } };
+    const provider = model([{ call: invalid }, { call: valid }, { text: '已查询外部资料。' }]);
+    const approval = vi.fn(async () => true);
+    const result = await answerWithGroundedAgent({ ...input, requestToolApproval: approval });
+    expect(result.agentLoopState?.status).toBe('completed');
+    expect(result.hadRecoverableFailures).toBe(false);
+    expect(result.toolEvents).toContainEqual(expect.objectContaining({
+      toolName: 'mcp.server.lookup', status: 'error', failureCode: 'TOOL_INVALID_ARGUMENTS', recovered: true
+    }));
+    expect(result.toolEvents).toContainEqual(expect.objectContaining({ toolName: 'mcp.server.lookup', status: 'done' }));
+    expect(JSON.stringify(result.toolEvents)).not.toContain('mcp_server_lookup');
+    expect(JSON.stringify(provider.doStreamCalls[1].prompt)).toContain('unexpected property');
+    expect(approval).toHaveBeenCalledOnce();
+    expect(invokeMcpTool).toHaveBeenCalledOnce();
+  });
 });
 
 describe('SDK failure results reach the model through production wiring', () => {

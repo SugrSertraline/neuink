@@ -14,6 +14,7 @@ import {
 import { createImageReadTool, modelExplicitlyDisallowsImageInput } from './imageTools';
 import { PDF_TOOL_NAMES } from './pdfTools';
 import { assertResearchRetry } from './researchRecovery';
+import { resolveSearchLibraryQuestion } from './searchLibraryIntent';
 import { bindPaperSelections, resolvePaperSelections } from '../research/researchPaperSelection';
 import { loadAssistantToolCatalog } from './toolCatalog';
 import {
@@ -262,6 +263,8 @@ type AssistantToolRuntime = {
   observations: Array<{ output: unknown; toolName: string }>;
   sourceByMarker: Map<number, ConversationSourceLink>;
   toolNames: string[];
+  /** Canonical trace name for a model-exposed tool alias (MCP servers use sanitized aliases). */
+  canonicalToolName: (name: string) => string;
   tools: ToolSet;
 };
 
@@ -364,6 +367,7 @@ export async function createAssistantTools({
   };
 
   const tools: ToolSet = {};
+  const canonicalToolNames = new Map<string, string>();
   for (const event of initializationErrors) emit(event);
   const createdEntryByTitle = new Map<string, AssistantEntryMetaTarget>(restoredState?.createdEntries);
   const readNoteSnapshots = new Map<string, { markdown: string; title: string }>(restoredState?.readNotes);
@@ -588,6 +592,7 @@ export async function createAssistantTools({
     }
 
     const exposedToolName = descriptor.name.startsWith('mcp.') ? mcpModelToolName(descriptor.name) : descriptor.name;
+    canonicalToolNames.set(exposedToolName, descriptor.name);
     assertModelToolNameAvailable(tools, descriptor.name, exposedToolName);
     tools[exposedToolName] = tool<unknown, unknown>({
       // MCP declarations/annotations are not a trusted guarantee of read-only behavior.
@@ -1212,6 +1217,7 @@ export async function createAssistantTools({
     observations,
     sourceByMarker,
     toolNames,
+    canonicalToolName: name => canonicalToolNames.get(name) ?? name,
     tools
   };
 }
@@ -1246,26 +1252,6 @@ function assertToolPrerequisites(
 const CALLER_QUESTION_TYPE_SET = new Set<string>(
   QUESTION_TYPES.filter((kind) => kind !== 'dependent_multihop')
 );
-
-const SEARCH_LIBRARY_QUESTION_LIMIT = 240;
-
-/** Top-level `question`, or a stable question synthesized from `planned_tasks`. */
-function resolveSearchLibraryQuestion(object: JsonObject): string {
-  const explicit = optionalString(object.question);
-  if (explicit) return explicit;
-  const questions = (Array.isArray(object.planned_tasks) ? object.planned_tasks : []).flatMap((entry) => {
-    const question = optionalString(asObject(entry).question);
-    return question ? [question] : [];
-  });
-  if (questions.length === 0) {
-    throw new Error('question is required (or provide non-empty planned_tasks).');
-  }
-  if (questions.length === 1) return questions[0];
-  const joined = questions.slice(0, 3).join('；');
-  return joined.length > SEARCH_LIBRARY_QUESTION_LIMIT
-    ? joined.slice(0, SEARCH_LIBRARY_QUESTION_LIMIT)
-    : joined;
-}
 
 /**
  * Validates optional caller-supplied `question_types` / `planned_tasks` on `search_library`
