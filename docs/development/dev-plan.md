@@ -1,5 +1,14 @@
 # Neuink 开发计划
 
+## 2026-12-25　HD-SoftOR 自然分、tracker 锁与回归测试修复
+
+- 第一轮修复：beta `fd992df` / alpha `a9e9474`；第二轮复查修复：beta `47c37dc` / alpha `e3509db`。两轮均直接推送 alpha/beta，未创建 PR。
+- 统一检索的文本 RRF 与视觉 cosine 走 `HdSoftorScoreMode::Natural`，不再触发概率 logit；`AutoLogit` 仅保留为显式选项。P1 的旧“概率启发式自动 logit”描述不再适用于生产路径。
+- 文本为空时使用视觉序，视觉为空或未就绪时使用文本序；只有两路都有分数时才更新在线历史。
+- tracker 锁或写盘失败降级为警告，未变化的 tracker 不写盘；视觉模型身份只在视觉索引成功构建后记录。统一检索通过 `run_unified_with_scorer` 将评分与持久化锁限制在打分回调内，evidence recall 在锁释放后执行；因此后续 evidence recall 失败不会回滚已提交的评分历史（上一轮 `with_tracker_result` 的回滚仅保留为通用 API 行为）。
+- 验证：在 alpha/beta 工作树运行 `cargo test -p neuink-search`（247 项）和 `cargo test -p neuink-ipc --lib commands::search`（100 项）均通过；自然分测试的期望值改为由当前 Blom 辅助函数计算，避免与 A&S/Acklam 实现切换绑定。
+- 已知限制：本轮未重跑全量 IPC、前端生产构建及原生 Tauri 验收；上一轮全量 IPC 有 15 个位于 `translation`/`pdf_parse_queue` 的本地失败（与 search 改动无关）。P2 独立历史 3% 诊断分和 entry/UID 粒度差异仍未处理；本条替代 12-09 条目中关于 P1 自动 logit 和空通道一律退回文本序的旧描述。
+
 ## 2026-12-22　beta 同步与导入修复
 
 - 追加验证发现本机回环代理对同步客户端的公开探测返回 HTTP 502。同一服务用相同 HTTP 库直接探测返回 200。仅为明确配置的 HTTP 数字 IP 地址、且 502 的对端为本机代理时，允许公开服务发现改用原地址直连。客户端会在核对协议后复用连接，继续检查原有服务器绑定。相同端点短时记住成功路线。没有修改系统代理，不重放写请求，不改变域名或 TLS 连接策略。模拟代理、源站错误及写入失败场景和其余同步测试共通过 71 项，忽略 1 项。
