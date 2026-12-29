@@ -156,7 +156,7 @@ fn combined_import_with_matching_pdf_keeps_original_pdf_and_mineru_segments() {
 }
 
 #[test]
-fn combined_folder_import_preserves_source_tracking_and_preflight() {
+fn combined_folder_import_preserves_preflight_and_tracks_the_catalog_separately() {
     use super::entry::{
         check_mineru_zip_reading_pdf, create_from_mineru_client_result,
         CheckMineruZipReadingPdfRequest,
@@ -182,7 +182,12 @@ fn combined_folder_import_preserves_source_tracking_and_preflight() {
     assert_eq!(fs::read(workspace.layout().entry_pdf_file(&response.entry.id)).unwrap(), RESAVED);
     let source_id = blake3::hash(source.canonicalize().unwrap().to_string_lossy().as_bytes())
         .to_hex().to_string();
-    assert_eq!(workspace.mineru_matches().unwrap()[&source_id], response.entry.id);
+    assert!(!workspace.mineru_matches().unwrap().contains_key(&source_id));
+    let (catalog, created) = super::mineru::index_mineru_item(&root, &source_id, "Folder result", &source, None).unwrap();
+    assert!(created);
+    assert_ne!(catalog.id, response.entry.id);
+    assert_eq!(workspace.mineru_matches().unwrap()[&source_id], catalog.id);
+    assert!(!neuink_workspace::sync_export::is_source_cache(&root, response.entry.id.as_str()).unwrap());
 }
 
 #[test]
@@ -317,6 +322,55 @@ fn zip_only_import_keeps_extracted_origin_pdf_without_verification() {
     assert_eq!(pdf.parse.status, PdfParseStatus::Succeeded);
     fs::remove_dir_all(root).unwrap();
     fs::remove_file(zip_path).unwrap();
+}
+
+#[test]
+fn explicit_mineru_creation_is_in_the_cloud_sync_inventory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("library");
+    Workspace::create(&root).unwrap();
+    let path = write_zip(&root);
+    let response = super::entry::create_from_mineru_client_result(request(&root, path, None, None)).unwrap();
+    let inventory = neuink_workspace::sync_inventory::preview(&root).unwrap();
+    assert!(inventory.entries.iter().any(|paper| paper.entry_id == response.entry.id.as_str() && paper.issue.is_none()));
+}
+
+#[test]
+fn mineru_catalog_keeps_an_existing_local_paper_and_its_notes_syncable() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("library");
+    let workspace = Workspace::create(&root).unwrap();
+    let owned = workspace.create_entry("My annotated paper").unwrap();
+    workspace.import_pdf_bytes_with_confirmation(&owned.id, "paper.pdf", ORIGIN, None).unwrap();
+    workspace.create_note(&owned.id, "My notes").unwrap();
+    let path = write_zip(&root);
+    workspace.delete_entry(&owned.id).unwrap();
+    let blocked = super::mineru::index_mineru_item(&root, "catalog-paper", "MinerU result", &path, None).unwrap_err();
+    assert!(blocked.contains("回收站"));
+    assert!(workspace.list_entries().unwrap().is_empty());
+    workspace.restore_entry(&owned.id).unwrap();
+    let index = || super::mineru::index_mineru_item(&root, "catalog-paper", "MinerU result", &path, None).unwrap();
+    let (source, created) = index();
+    assert!(created);
+    assert_ne!(source.id, owned.id);
+    let (repeated, created) = index();
+    assert!(!created);
+    assert_eq!(repeated.id, source.id);
+    assert!(super::mineru::index_mineru_item(&root, "catalog-paper", "MinerU result", &path, Some("stale hash")).is_err());
+    assert_eq!(workspace.list_entries().unwrap().len(), 2);
+    assert!(neuink_workspace::sync_export::is_source_cache(&root, source.id.as_str()).unwrap());
+    let inventory = neuink_workspace::sync_inventory::preview(&root).unwrap();
+    assert_eq!(inventory.entries.len(), 1);
+    assert_eq!(inventory.entries[0].entry_id, owned.id.as_str());
+    assert!(inventory.files.iter().any(|file| file.path.contains("/notes/")));
+    assert_eq!(workspace.copy_source_to_local(&source.id, false).unwrap().entry_id, owned.id);
+    let explicit_copy = workspace.copy_source_to_local(&source.id, true).unwrap();
+    assert!(neuink_workspace::sync_inventory::preview(&root).unwrap().entries.iter()
+        .any(|entry| entry.entry_id == explicit_copy.entry_id.as_str() && entry.issue.is_none()));
+    workspace.delete_entry(&explicit_copy.entry_id).unwrap();
+    workspace.delete_entry(&owned.id).unwrap();
+    assert!(!index().1);
+    assert!(neuink_workspace::sync_inventory::preview(&root).unwrap().entries.is_empty());
 }
 
 #[test]

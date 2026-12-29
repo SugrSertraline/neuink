@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useRef } from "react";
 import { useReadingSession } from '../../parallel-reading/ReadingSessionContext';
 
 import { useToast } from "@/shared/hooks/useToast";
 import { formatSourceLinkClipboardMarker } from "@/shared/lib/sourceLinkClipboard";
 import type { SourceLink, SourceSegment } from "@/shared/types/domain";
 
-import type { MarkdownNoteTarget, SourceClipboardItem } from "../../types";
+import type { MarkdownNoteTarget } from "../../types";
 
 type UsePdfSourceLinkActionsOptions = {
   activeTarget: MarkdownNoteTarget | null;
@@ -17,7 +17,6 @@ type UsePdfSourceLinkActionsOptions = {
     sourceEntryId: string,
     segmentUid: string,
   ) => Promise<SourceLink>;
-  onEnsureNotePaneOpen: () => void;
   onQueuePendingSourceLinkInsertion: (
     entryId: string,
     noteId: string,
@@ -30,23 +29,20 @@ export function usePdfSourceLinkActions({
   entryId,
   entryTitle,
   onCreateMarkdownSourceLink,
-  onEnsureNotePaneOpen,
   onQueuePendingSourceLinkInsertion,
 }: UsePdfSourceLinkActionsOptions) {
   const { notify } = useToast();
   const session = useReadingSession();
-  const [clipboard, setClipboard] = useState<SourceClipboardItem | null>(null);
-  const [busySegmentUid, setBusySegmentUid] = useState<string | null>(null);
+  const inserting = useRef(false);
 
   const createAndQueue = async (sourceEntryId: string, segmentUid: string) => {
-    if ((!activeTarget && !session?.note) || busySegmentUid) {
+    if ((!activeTarget && !session?.note) || inserting.current) {
       return;
     }
-    setBusySegmentUid(segmentUid);
+    inserting.current = true;
     try {
       if (session?.note) { await session.note.onAddSource(sourceEntryId, segmentUid); return; }
       if (!activeTarget) return;
-      onEnsureNotePaneOpen();
       const link = await onCreateMarkdownSourceLink(
         activeTarget.entryId,
         activeTarget.noteId,
@@ -65,7 +61,7 @@ export function usePdfSourceLinkActions({
         description: caught instanceof Error ? caught.message : String(caught),
       });
     } finally {
-      setBusySegmentUid(null);
+      inserting.current = false;
     }
   };
 
@@ -75,14 +71,6 @@ export function usePdfSourceLinkActions({
 
   const copy = async (segment: SourceSegment) => {
     const snapshotText = segment.markdown ?? segment.text;
-    setClipboard({
-      pageIdx: segment.page_idx,
-      segmentUid: segment.uid,
-      sourceEntryId: entryId,
-      sourceEntryTitle: entryTitle,
-      snapshotText,
-    });
-
     const clipboardText = buildCopiedSourceText(
       entryTitle,
       segment.page_idx,
@@ -91,9 +79,10 @@ export function usePdfSourceLinkActions({
       snapshotText,
     );
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(clipboardText);
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        throw new Error("当前环境不支持系统剪贴板。");
       }
+      await navigator.clipboard.writeText(clipboardText);
       notify({
         tone: "success",
         title: "来源已复制",
@@ -136,19 +125,10 @@ export function usePdfSourceLinkActions({
     }
   };
 
-  const insertCopied = async () => {
-    if (!clipboard) {
-      return;
-    }
-    await createAndQueue(clipboard.sourceEntryId, clipboard.segmentUid);
-  };
-
   return {
-    clipboard,
     copy,
     copyContent,
     createFromSegment,
-    insertCopied,
   };
 }
 

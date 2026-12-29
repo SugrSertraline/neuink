@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { DailySnapshot, DailyState } from '@/shared/types/daily';
 
 export function dailyCommand<T>(root: string, action: Record<string, unknown>): Promise<T> {

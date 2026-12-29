@@ -14,6 +14,16 @@ vi.mock('./MermaidDiagramPreview', () => ({
 describe('SourceSnapshotPreview', () => {
   afterEach(() => cleanup());
 
+  it('keeps the section number in a title without disturbing ordered lists', () => {
+    const markdown = '1. **Introduction**';
+    const view = render(<SourceSnapshotPreview markdown={markdown} segmentType="heading" />);
+    expect(view.container.textContent).toBe('1. Introduction');
+    expect(view.container.querySelector('ol')).toBeNull();
+    expect(view.container.querySelector('strong')?.textContent).toBe('Introduction');
+    view.rerender(<SourceSnapshotPreview markdown={markdown} segmentType="list" />);
+    expect(view.container.querySelector('ol li')?.textContent).toBe('Introduction');
+  });
+
   it('renders the reported effective and maximum processing rates as complete formulas', () => {
     const markdown = String.raw`\mu_{s}^{e f f} ( t )由其最大潜在加工速率$$\mu _ { s , \mathrm { m a x } }`;
     const { container } = render(<SourceSnapshotPreview markdown={markdown} />);

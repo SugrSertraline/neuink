@@ -5,6 +5,7 @@
  * Modified for NeuInk's model provider, segment identifiers, and validation.
  */
 import { runJsonModelTask } from '@/modules/assistant/sdk/modelTasks';
+import { withReaderModelSlot } from '@/shared/ipc/readerModelQueue';
 import type { LlmProfile } from '@/shared/ipc/assistantApi';
 
 import type { FoldInput } from './foldInput';
@@ -33,15 +34,15 @@ export async function generateFoldBatch({
   signal?: AbortSignal;
 }): Promise<ValidatedFoldBatch> {
   if (batch.length === 0) return { results: [], failedSegmentUids: [] };
-  const output = await runJsonModelTask({
+  const output = await withReaderModelSlot(profile, signal, abortSignal => runJsonModelTask({
     settings: profile,
     name: 'paragraph_reading_levels',
     description: 'Faithful reading levels and validated source sentence indices for each input paragraph.',
-    abortSignal: signal,
+    abortSignal,
     timeoutMs: 120_000,
     system: FOLD_SYSTEM_PROMPT,
     prompt: buildFoldPrompt(batch, context)
-  });
+  }));
   const units = output && typeof output === 'object' && 'units' in output && Array.isArray(output.units) ? output.units : [];
   const segments = units.flatMap((value: unknown) => {
     if (!value || typeof value !== 'object') return [];

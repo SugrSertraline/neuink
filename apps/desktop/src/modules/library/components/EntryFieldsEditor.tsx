@@ -1,4 +1,6 @@
+import { useVenueDraft } from './useVenueDraft';
 import { Plus, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FieldDefinitionsDialog, useFieldDefinitions } from './FieldDefinitionsDialog';
+import { casYearField, displayFieldValue, isRatingDisplayName } from './venueRatings';
 import type { FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 
 export type EntryFieldDraft = {
@@ -20,7 +23,7 @@ export function EntryFieldsEditor({
   emptyText = '暂无额外属性。',
   fields,
   label = '属性',
-  onFieldsChange, workspaceRoot, scopeKey, ownerId
+  onFieldsChange: commit, workspaceRoot, scopeKey, ownerId
 }: {
   workspaceRoot?: string | null;
   scopeKey?: string;
@@ -33,8 +36,10 @@ export function EntryFieldsEditor({
   onFieldsChange: (fields: EntryFieldDraft[]) => void;
 }) {
   const { definitions, error, loading, retry } = useFieldDefinitions(workspaceRoot);
-  const defaultNames = new Set(['出版类型', '期刊／会议名称', '发表年份', 'DOI', '收录情况', 'JCR 分区', 'CCF 等级', '评价年份', '评价来源']);
-  const emptyDefaults = definitions.filter(d => !d.hidden && defaultNames.has(d.name) && !fields.some(f => f.key === d.name));
+  const { change: onFieldsChange, status } = useVenueDraft(workspaceRoot, definitions, fields, commit, !!disabled || loading || !!error);
+  const defaultNames = new Set(['出版类型', '期刊／会议名称', '发表年份', 'DOI', 'ISSN', '收录情况', '中科院分区', '中科院分区年份', 'JCR 分区', 'CCF 等级', '评价年份', '评价来源']);
+  const defaults = definitions.filter(d => !d.hidden && defaultNames.has(d.name));
+  const extra = fields.filter(field => !defaults.some(d => d.name === field.key));
   const available = definitions.filter(d => !d.hidden && !defaultNames.has(d.name) && !fields.some(f => f.key === d.name));
   const updateField = (id: string, patch: Partial<EntryFieldDraft>) => {
     onFieldsChange(
@@ -68,14 +73,21 @@ export function EntryFieldsEditor({
       {error && <p role="alert" className="text-xs text-destructive">{error} <Button size="xs" variant="outline" onClick={retry}>重试读取</Button></p>}
 
       <div className="grid gap-2">
-        {emptyDefaults.map(definition => <div key={definition.name} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] items-center gap-2">
-          <span className="px-3 text-sm">{definition.name}</span>
-          <FieldValue field={{ id: definition.name, key: definition.name, value: '' }} definition={definition} disabled={disabled} onChange={value => {
-            if (value) onFieldsChange([...fields, { id: `${Date.now()}-${fields.length}`, key: definition.name, value }]);
-          }} />
-          <span aria-hidden="true" className="size-8" />
-        </div>)}
-        {fields.map((field) => (
+        {status}
+        {defaults.map(definition => {
+          const field = fields.find(f => f.key === definition.name);
+          return <div key={definition.name} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] items-center gap-2">
+            <span className="px-3 text-sm">{definition.name}</span>
+            <FieldValue field={field ?? { id: definition.name, key: definition.name, value: '' }} definition={definition} disabled={disabled}
+              onChange={value => {
+                if (field) updateField(field.id, { value });
+                else if (value) onFieldsChange([...fields, { id: 'default-' + definition.name, key: definition.name, value }]);
+              }} />
+            {field?.value ? <Button type="button" size="icon-sm" variant="outline" disabled={disabled} aria-label={'清空' + definition.name}
+              onClick={() => onFieldsChange(fields.filter(f => f !== field))}><X size={13} aria-hidden /></Button> : <span aria-hidden className="size-8" />}
+          </div>;
+        })}
+        {extra.map((field) => (
           <div
             className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] gap-2"
             key={field.id}
@@ -99,7 +111,7 @@ export function EntryFieldsEditor({
             </Button>
           </div>
         ))}
-        {fields.length === 0 && emptyDefaults.length === 0 ? (
+        {fields.length === 0 && defaults.length === 0 ? (
           <div className="rounded-lg border border-dashed bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
             {emptyText}
           </div>
@@ -110,8 +122,15 @@ export function EntryFieldsEditor({
 }
 
 /** Library-wide definitions determine which values can be edited on an entry. */
-export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFieldsChange }: { workspaceRoot: string | null; fields: EntryFieldDraft[]; disabled?: boolean; onFieldsChange: (fields: EntryFieldDraft[]) => void }) {
+export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFieldsChange: commit, renderActions }: {
+  workspaceRoot: string | null;
+  fields: EntryFieldDraft[];
+  disabled?: boolean;
+  onFieldsChange: (fields: EntryFieldDraft[]) => void;
+  renderActions?: (definitions: FieldDefinition[], disabled: boolean) => ReactNode;
+}) {
   const { definitions, error, loading, retry } = useFieldDefinitions(workspaceRoot);
+  const { change: onFieldsChange, status } = useVenueDraft(workspaceRoot, definitions, fields, commit, !!disabled || loading || !!error);
   const visible = definitions.filter(item => !item.hidden);
   const legacy = fields.filter(field => !definitions.some(item => item.name === field.key));
   const change = (name: string, value: string) => {
@@ -119,11 +138,46 @@ export function EntryDefinedFieldValues({ workspaceRoot, fields, disabled, onFie
     if (existing) onFieldsChange(fields.map(field => field.id === existing.id ? { ...field, value } : field));
     else if (value) onFieldsChange([...fields, { id: `${Date.now()}-${fields.length}`, key: name, value }]);
   };
-  return <section className="grid gap-2" aria-label="条目属性"><Label>属性值</Label>
+  const blocked = Boolean(disabled || loading || error);
+  const rating = (name: string) => isRatingDisplayName(name) || [casYearField, '评价来源', '评价年份'].includes(name);
+  const groups = [
+    { title: '条目属性', items: visible.filter(item => !rating(item.name)) },
+    { title: '期刊与会议评级', items: visible.filter(item => rating(item.name)) },
+  ];
+  return <section className="@container grid min-w-0 gap-3 border-t pt-4" aria-label="条目属性">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-medium">条目属性</h2>
+      {renderActions && <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {renderActions(definitions, blocked)}
+      </div>}
+    </div>
     {loading && <p role="status" className="text-xs text-muted-foreground">正在读取属性…</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error} <Button size="xs" variant="outline" onClick={retry}>重试读取</Button></p>}
-    {visible.map(definition => { const field = fields.find(item => item.key === definition.name) ?? { id: definition.name, key: definition.name, value: '' }; return <div key={definition.name} className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] items-center gap-2"><span className="px-3 text-sm">{definition.name}</span><FieldValue field={field} definition={definition} disabled={disabled || loading || Boolean(error)} onChange={value => change(definition.name, value)} /></div>; })}
-    {legacy.length > 0 && <p className="text-xs text-muted-foreground">此条目保留了未纳入属性管理的历史字段，保存时不会删除。</p>}
+    {!loading && !error && groups.map((group, index) => group.items.length > 0 && <div key={group.title} className="grid min-w-0 gap-3">
+      {index > 0 && <h3 className="mt-1 border-t pt-4 text-sm font-medium">{group.title}</h3>}
+      {index > 0 && status}
+      <div className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-3 @min-[38rem]:grid-cols-2">
+        {group.items.map(definition => {
+          const field = fields.find(item => item.key === definition.name) ?? { id: definition.name, key: definition.name, value: '' };
+          const clearable = definition.kind === 'select' || definition.kind === 'boolean' || definition.kind === 'multi_select';
+          return <div key={definition.name} className="grid min-w-0 content-start gap-1.5 [&>[data-slot=select-trigger]]:w-full [&>[role=group]]:rounded-md [&>[role=group]]:border [&>[role=group]]:border-input [&>[role=group]]:bg-muted [&>[role=group]]:px-2.5 [&>[role=group]]:py-1.5">
+            <div className="flex min-h-5 items-center justify-between gap-2">
+              <span className="min-w-0 text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">{definition.name}</span>
+              {clearable && field.value && <Button size="icon-xs" variant="ghost" type="button" disabled={blocked}
+                aria-label={`清空${definition.name}`} title={`清空${definition.name}`} className="size-5" onClick={() => change(definition.name, '')}><X size={12} /></Button>}
+            </div>
+            <FieldValue field={field} definition={definition} disabled={blocked} onChange={value => change(definition.name, value)} />
+          </div>;
+        })}
+      </div>
+    </div>)}
+    {!loading && !error && !visible.length && <p className="text-xs text-muted-foreground">可在条目库的“属性管理”中启用需要填写的属性。</p>}
+    {!loading && !error && legacy.length > 0 && <div className="grid gap-2 border-t pt-3">
+      <h3 className="text-sm font-medium">历史属性 <span className="text-xs font-normal text-muted-foreground">仅查看，保存时保留</span></h3>
+      <dl className="grid min-w-0 gap-2 text-sm">{legacy.map(field => <div key={field.id} className="grid grid-cols-[minmax(4rem,28%)_1fr] gap-2 [overflow-wrap:anywhere]">
+        <dt className="text-muted-foreground">{field.key}</dt><dd>{displayFieldValue(field.value)}</dd>
+      </div>)}</dl>
+    </div>}
   </section>;
 }
 
@@ -159,9 +213,9 @@ export function FieldValue({ field, definition, disabled, onChange }: { field: E
   if (definition?.kind === 'multi_select') {
     let selected: string[];
     try { const value: unknown = JSON.parse(field.value || '[]'); if (!Array.isArray(value) || !value.every(v => typeof v === 'string')) throw new Error(); selected = value; }
-    catch { return <Input disabled={disabled} placeholder="属性值" value={field.value} onChange={event => onChange(event.target.value)} />; }
+    catch { return <Input aria-label={field.key ? `${field.key}的值` : undefined} disabled={disabled} placeholder="属性值" value={field.value} onChange={event => onChange(event.target.value)} />; }
     const options = [...new Set([...definition.options, ...selected])];
-    return <div className="flex flex-wrap gap-2">{options.map(value => <label key={value} className="flex items-center gap-1 text-xs"><Checkbox disabled={disabled} checked={selected.includes(value)} onCheckedChange={checked => { const next = checked === true ? [...selected, value] : selected.filter(v => v !== value); onChange(next.length ? JSON.stringify(next) : ''); }} />{value}</label>)}</div>;
+    return <div role="group" aria-label={`${field.key}的值`} className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">{options.map(value => <label key={value} className="flex min-w-0 items-center gap-1 text-xs [overflow-wrap:anywhere]"><Checkbox disabled={disabled} checked={selected.includes(value)} onCheckedChange={checked => { const next = checked === true ? [...selected, value] : selected.filter(v => v !== value); onChange(next.length ? JSON.stringify(next) : ''); }} />{value}</label>)}</div>;
   }
   const legacyNumber = definition?.kind === 'number' && field.value !== '' && !Number.isFinite(Number(field.value));
   if (definition?.kind === 'date') {
@@ -170,5 +224,5 @@ export function FieldValue({ field, definition, disabled, onChange }: { field: E
     const valid = precision === 'month' ? /^\d{4}-(0[1-9]|1[0-2])$/.test(field.value) : /^\d{4}-\d{2}-\d{2}$/.test(field.value) && !Number.isNaN(new Date(`${field.value}T00:00:00Z`).getTime()) && new Date(`${field.value}T00:00:00Z`).toISOString().slice(0, 10) === field.value;
     return <Input disabled={disabled} type={field.value && !valid ? 'text' : precision === 'month' ? 'month' : 'date'} placeholder="属性值" aria-label={`${field.key}的值`} value={field.value} onChange={event => onChange(event.target.value)} />;
   }
-  return <Input disabled={disabled} type={legacyNumber ? 'text' : definition?.kind === 'number' ? 'number' : 'text'} placeholder="属性值" step={definition?.kind === 'number' ? 'any' : undefined} value={field.value} onChange={event => onChange(event.target.value)} />;
+  return <Input aria-label={field.key ? `${field.key}的值` : undefined} disabled={disabled} type={legacyNumber ? 'text' : definition?.kind === 'number' ? 'number' : 'text'} placeholder="属性值" step={definition?.kind === 'number' ? 'any' : undefined} value={field.value} onChange={event => onChange(event.target.value)} />;
 }

@@ -24,8 +24,8 @@ function ui(value: ConversationMessage, streaming = false, onOpenSource = vi.fn(
   return <TooltipProvider><PaperAnswerContent message={value} content={value.content} sources={value.source_links} discovered={discovered}
     streaming={streaming} onOpenSource={onOpenSource} renderMarkdown={text => <p>{text}</p>} /></TooltipProvider>;
 }
-async function expand(view: ReturnType<typeof render>) {
-  fireEvent.click(view.container.querySelector('summary')!);
+async function openCandidates(view: ReturnType<typeof render>) {
+  fireEvent.click(view.getByRole('button', { name: /^(检索候选|其他检索结果)（/ }));
   await waitFor(() => expect(view.queryByLabelText('本页检索候选')).toBeTruthy());
 }
 function observe(case_id: string, actual: unknown) { console.log('STEP4_JSON ' + JSON.stringify({ case_id, actual })); }
@@ -33,11 +33,11 @@ function observe(case_id: string, actual: unknown) { console.log('STEP4_JSON ' +
 it.each([0, 1, 20, 21, 47, 100])('keeps %i source records intact and only mounts one candidate page', async count => {
   const data = message(count), before = JSON.stringify(data);
   const view = render(ui(data));
-  expect(view.container.querySelectorAll('article')).toHaveLength(0);
-  if (count === 0) expect(view.container.querySelector('summary')).toBeNull();
+  expect(view.queryAllByRole('article')).toHaveLength(0);
+  if (count === 0) expect(view.queryByRole('button', { name: /^(检索候选|其他检索结果)（/ })).toBeNull();
   else {
-    await expand(view);
-    expect(view.container.querySelectorAll('article')).toHaveLength(Math.min(count, 20));
+    await openCandidates(view);
+    expect(view.queryAllByRole('article')).toHaveLength(Math.min(count, 20));
     expect(view.queryByRole('navigation', { name: '候选分页' }) !== null).toBe(count > 20);
     if (count > 20) expect(view.getByRole('button', { name: '上一页候选' })).toHaveProperty('disabled', true);
   }
@@ -52,7 +52,7 @@ it('excludes recommendations, preserves order and makes the exact version on the
   const view = render(ui(data));
   expect(within(view.getByRole('region', { name: '推荐论文' })).getAllByRole('article')).toHaveLength(2);
   expect(view.getByText('其他检索结果（45）')).toBeTruthy();
-  await expand(view);
+  await openCandidates(view);
   const urls: string[] = [];
   for (let page = 0; page < 3; page++) {
     urls.push(...within(view.getByLabelText('本页检索候选')).getAllByRole('article').map(row => row.querySelector('a')!.href));
@@ -67,7 +67,7 @@ it('excludes recommendations, preserves order and makes the exact version on the
 });
 
 it('clamps a shrinking list without resurrecting the old page when results grow again', async () => {
-  const view = render(ui(message(47))); await expand(view);
+  const view = render(ui(message(47))); await openCandidates(view);
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }));
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }));
   view.rerender(ui(message(21)));
@@ -79,30 +79,30 @@ it('clamps a shrinking list without resurrecting the old page when results grow 
   view.rerender(ui(message(0)));
   expect(view.queryByLabelText('本页检索候选')).toBeNull();
   view.rerender(ui(message(47)));
-  expect(view.container.querySelectorAll('article')).toHaveLength(0);
-  await expand(view);
+  expect(view.queryAllByRole('article')).toHaveLength(0);
+  await openCandidates(view);
   expect(view.getByRole('status', { name: '候选页码' }).textContent?.trim()).toBe('1 / 3');
   observe('T-STEP4-CLAMP', { pages: ['3/3', '2/2', '2/3'], zero_then_restore: 'collapsed, then 1/3' });
 });
 
-it('preserves the page across collapse but resets on message or conversation changes', async () => {
-  const view = render(ui(message(47))); await expand(view);
+it('preserves the page across dialog close but resets on message or conversation changes', async () => {
+  const view = render(ui(message(47))); await openCandidates(view);
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }));
-  fireEvent.click(view.container.querySelector('summary')!);
+  fireEvent.click(view.getByRole('button', { name: '关闭对话框' }));
   await waitFor(() => expect(view.queryByLabelText('本页检索候选')).toBeNull());
-  await expand(view);
+  await openCandidates(view);
   expect(view.getByRole('status', { name: '候选页码' }).textContent?.trim()).toBe('2 / 3');
   for (const identity of [{ message_id: 'new-message' }, { conversation_id: 'other-chat' }]) {
     view.rerender(ui({ ...message(47), ...identity }));
-    expect(view.container.querySelectorAll('article')).toHaveLength(0);
-    await expand(view);
+    expect(view.queryAllByRole('article')).toHaveLength(0);
+    await openCandidates(view);
     expect(view.getByRole('status', { name: '候选页码' }).textContent?.trim()).toBe('1 / 3');
   }
   observe('T-STEP4-IDENTITY', { collapse_preserved_page: 2, new_message_page: 1, new_conversation_page: 1 });
 });
 
 it('preserves a valid page for metadata changes and appended results', async () => {
-  const view = render(ui(message(47))); await expand(view);
+  const view = render(ui(message(47))); await openCandidates(view);
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }));
   const updated = message(60);
   if (updated.parts?.[0].type === 'tool-result') updated.parts[0].researchPapers![20].title = 'Updated exact paper';
@@ -116,7 +116,7 @@ it('never passes candidate array indexes into the recommendation reason renderer
   const markdown = vi.fn((text: string) => <p>{text}</p>);
   const view = render(<TooltipProvider><PaperAnswerContent message={data} content={data.content} sources={[]} discovered={[]}
     streaming={false} onOpenSource={() => {}} renderMarkdown={markdown} /></TooltipProvider>);
-  await expand(view);
+  await openCandidates(view);
   const actual = { markdown_inputs: markdown.mock.calls.map(([text]) => text),
     unexpected_numeric_text: within(view.getByLabelText('本页检索候选')).queryAllByText(/^\d+$/).map(node => node.textContent) };
   observe('T-STEP4-NO-ROW-INDEX', actual);
@@ -128,13 +128,13 @@ it('shows no candidates during streaming and keeps invalid recommendation errors
   const incomplete = message(21, '```neuink-papers\n{"items":');
   const view = render(ui(incomplete, true));
   expect(view.getByRole('status').textContent).toContain('正在整理');
-  expect(view.container.querySelector('summary')).toBeNull();
+  expect(view.queryByRole('button', { name: /^(检索候选|其他检索结果)（/ })).toBeNull();
   view.rerender(ui(incomplete));
   expect(view.getByRole('alert').textContent).toContain('格式不完整');
-  await expand(view);
-  expect(view.container.querySelectorAll('article')).toHaveLength(20);
+  await openCandidates(view);
+  expect(view.queryAllByRole('article')).toHaveLength(20);
   view.rerender(ui(message(21), true));
-  expect(view.container.querySelector('summary')).toBeNull();
+  expect(view.queryByRole('button', { name: /^(检索候选|其他检索结果)（/ })).toBeNull();
   expect(invoke).not.toHaveBeenCalled();
   observe('T-STEP4-STREAMING', { streaming_candidates: 0, incomplete_finished_alert: true, candidate_first_page: 20, native_calls: 0 });
 });
@@ -143,22 +143,23 @@ it('paginates mixed providers with deduplication and opens the selected Sciverse
   const sources: ConversationSourceLink[] = [1, 2, 3].map(n => ({ provider: 'sciverse', doc_id: `remote-${n}`, title: `Remote ${n}`, quote: 'Evidence' }));
   const data = { ...message(19), source_links: sources };
   const onOpen = vi.fn(), view = render(ui(data, false, onOpen, sources));
-  await expand(view);
+  await openCandidates(view);
   expect(view.getByText('检索候选（22）')).toBeTruthy();
-  expect(view.container.querySelectorAll('article')).toHaveLength(20);
+  expect(view.queryAllByRole('article')).toHaveLength(20);
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }));
   const last = within(view.getByLabelText('本页检索候选')).getAllByRole('article');
   expect(last).toHaveLength(2);
   fireEvent.click(within(last[1]).getByRole('button', { name: '查看' }));
   expect(onOpen).toHaveBeenCalledExactlyOnceWith(sources[2]);
+  expect(view.queryByRole('dialog')).toBeNull();
   expect(invoke).not.toHaveBeenCalled();
   observe('T-STEP4-MIXED', { research: 19, sciverse: 3, deduplicated_total: 22, pages: [20, 2], viewed_doc_id: 'remote-3', native_calls: 0 });
 });
 
 it('reveals the candidate heading and starts keyboard browsing on the new page without stealing pointer focus', async () => {
-  const view = render(ui(message(47))); await expand(view);
-  const summary = view.container.querySelector('summary')!;
-  const scroll = vi.fn(); summary.scrollIntoView = scroll;
+  const view = render(ui(message(47))); await openCandidates(view);
+  const intro = view.getByText(/候选不等于推荐/);
+  const scroll = vi.fn(); intro.scrollIntoView = scroll;
   fireEvent.click(view.getByRole('button', { name: '下一页候选' }), { detail: 0 });
   expect(document.activeElement?.getAttribute('href')).toBe(papers(47)[20].url);
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start', inline: 'nearest', behavior: 'instant' });

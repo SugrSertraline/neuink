@@ -1,5 +1,7 @@
+import { useTabVisible } from './RetainedReaderTab';
 import { AlertCircle, Loader2 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
+import { ToastContext, type ToastContextValue } from '@/shared/hooks/useToast';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -8,6 +10,25 @@ import { applyTitleConsistency, confirmTitleConsistency, inspectTitleConsistency
 import { reviewTitleConsistency, type TitleReview } from './titleConsistencyModel';
 
 const TITLE_REVIEW_UPDATED = 'neuink:title-review-updated';
+
+// PDF and overview can inspect the same paper simultaneously. Dismissal stays effective
+// across tab switches even after the transient toast has expired.
+const notices = new WeakMap<ToastContextValue, Map<string, { revision: string; id: string }>>();
+function updateTitleNotice(toast: ToastContextValue | null, root: string, entryId: string,
+  inspection: TitleConsistency, review: TitleReview | null) {
+  if (!toast) return;
+  const key = JSON.stringify([root, entryId]);
+  const revision = JSON.stringify([inspection.source_revision, inspection.entry_title, inspection.pdf_file_name]);
+  const seen = notices.get(toast) ?? new Map<string, { revision: string; id: string }>();
+  const previous = seen.get(key);
+  if (previous && previous.revision === revision && review?.status === 'mismatch') return;
+  if (previous) { toast.dismiss(previous.id); seen.delete(key); }
+  if (review?.status !== 'mismatch') return;
+  const id = toast.notify({ tone: 'info', title: '论文标题需要核对', description: review.suggestedTitle,
+    navigation: { kind: 'entry-title', root, entryId } });
+  seen.set(key, { revision, id });
+  notices.set(toast, seen);
+}
 
 export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed, root, reloadKey, onRefreshEntries }: {
   entryId: string;
@@ -18,6 +39,11 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
   reloadKey: number;
   onRefreshEntries: () => Promise<void>;
 }) {
+  const visible = useTabVisible();
+  const toast = useContext(ToastContext);
+  const [visited, setVisited] = useState(visible);
+  if (visible && !visited) setVisited(true);
+  const [model, setModel] = useState('');
   const [inspection, setInspection] = useState<TitleConsistency | null>(null);
   const [review, setReview] = useState<TitleReview | null>(null);
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
@@ -44,30 +70,32 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
   useEffect(() => {
     let cancelled = false;
     setInspection(null);
+    setModel('');
     setReview(null);
     setUnavailableReason(null);
     setError(null);
-    if (!root || !parsed || !pdfFileName) { setLoading(false); return; }
+    if (!visited || !root || !parsed || !pdfFileName) { setLoading(false); return; }
     setLoading(true);
-    void inspectTitleConsistency(root, entryId).then(async result => {
+    void Promise.resolve().then(() => cancelled ? null : inspectTitleConsistency(root, entryId)).then(async result => {
       if (cancelled) return;
       setInspection(result);
       if (!result) { setUnavailableReason('当前 PDF 的解析状态已变化，暂时无法核对标题。'); return; }
-      if (result.confirmed) { setOpen(false); return; }
+      if (result.confirmed) { updateTitleNotice(toast, root, entryId, result, null); setOpen(false); return; }
       if (result.evidence.length === 0) {
         setReview({ status: 'uncertain', reason: 'PDF 首页没有可用于核对标题的解析文字，请查看原文后确认。' });
         return;
       }
-      const nextReview = await reviewTitleConsistency(result, retry > 0);
+      const nextReview = await reviewTitleConsistency(result, retry > 0, label => { if (!cancelled) setModel(label); });
       if (cancelled) return;
       setReview(nextReview);
+      updateTitleNotice(toast, root, entryId, result, nextReview);
       if (!nextReview) setOpen(false);
       setChangeEntry(nextReview?.status === 'mismatch' && nextReview.entryMismatch);
       setChangePdf(nextReview?.status === 'mismatch' && nextReview.pdfMismatch);
     }).catch(caught => { if (!cancelled) setError({ stage: 'check', message: caught instanceof Error ? caught.message : String(caught) }); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [root, entryId, entryTitle, pdfFileName, parsed, reloadKey, retry]);
+  }, [visited, root, entryId, entryTitle, pdfFileName, parsed, reloadKey, retry, toast]);
 
   const hasMismatch = review?.status === 'mismatch';
   if (loading) return <span role="status" aria-label="正在核对论文标题" title="正在核对论文标题" className="ml-1 inline-flex shrink-0 self-center text-muted-foreground">
@@ -82,6 +110,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
     let saved = false;
     try {
       await applyTitleConsistency(root, entryId, inspection, review.suggestedTitle, changeEntry, changePdf);
+      updateTitleNotice(toast, root, entryId, inspection, null);
       saved = true;
       await onRefreshEntries();
       setOpen(false);
@@ -89,6 +118,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
     } catch (caught) {
       if (saved) {
         setInspection(null);
+    setModel('');
         setReview(null);
       }
       setError({ stage: saved ? 'refresh' : 'save', message: caught instanceof Error ? caught.message : String(caught) });
@@ -103,6 +133,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
     setError(null);
     try {
       await confirmTitleConsistency(root, entryId, inspection);
+      updateTitleNotice(toast, root, entryId, inspection, null);
       setInspection({ ...inspection, confirmed: true });
       setReview(null);
       setOpen(false);
@@ -123,7 +154,7 @@ export function EntryTitleConsistency({ entryId, entryTitle, pdfFileName, parsed
       <DialogContent layout="bounded">
         <DialogHeader>
           <DialogTitle>核对论文标题</DialogTitle>
-          <DialogDescription>助手模型根据 PDF 首页解析文字提出建议。请核对原文，再决定是否修改。</DialogDescription>
+          <DialogDescription>{model === '本地核对' ? '已根据 PDF 首页原文核对名称。' : `${model || '标题核对模型'} 根据 PDF 首页解析文字提出建议。`}请核对原文，再决定是否修改。</DialogDescription>
         </DialogHeader>
         <DialogBody className="grid content-start gap-3 pr-1 text-sm">
         {inspection && review?.status === 'mismatch' ? <div className="grid gap-3">

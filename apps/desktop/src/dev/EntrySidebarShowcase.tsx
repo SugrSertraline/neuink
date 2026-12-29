@@ -178,7 +178,7 @@ function SidebarShowcase() {
           if (!surface) return null;
           const target = surface ? surfaceNoteTarget(surface) : null;
           return <section key={pane} aria-label={`${pane === 'left' ? '左' : '右'}侧内容`} data-preview-surface={surfaceKey(surface)} className="min-h-0 min-w-0 overflow-hidden border-l bg-card" onClick={() => dispatch({ type: 'focus', pane })}>
-            {surface?.kind === 'entry-overview' ? <EntryOverview key={surfaceKey(surface)} entry={showcaseEntries.find(item => item.id === surface.entryId) ?? entry} tags={tags} workspaceRoot={root} sourceBacklinksBySegmentUid={{}} onUpdateEntry={updateEntry}
+            {surface?.kind === 'entry-overview' ? <EntryOverview key={surfaceKey(surface)} entry={showcaseEntries.find(item => item.id === surface.entryId) ?? entry} tags={tags} workspaceRoot={root} onUpdateEntry={updateEntry}
               onCreatePdfVersion={asyncNoop} onAttachPdf={asyncNoop} onImportMineruClientResult={asyncNoop}
               onApplyEntryTagPaths={(id, paths) => { const original = showcaseEntries.find(item => item.id === id)!; updateEntry(id, { title: original.title, fields: original.fields, tagPaths: [...new Set([...original.tags, ...paths])] }); }}
               onOpenContent={id => dispatch({ type: 'open', pane, surface: entryContentSurface(surface.entryId, id, surface.contextTagId) })} />

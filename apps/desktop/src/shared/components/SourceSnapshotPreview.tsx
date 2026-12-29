@@ -346,7 +346,8 @@ function SourceSnapshotPreviewImpl({
         ]}
         remarkPlugins={[remarkGfm, remarkMath]}
       >
-        {normalized}
+        {/* A numbered section such as "1. Introduction" is a heading, not a list item. */}
+        {segmentType === 'heading' ? normalized.replace(/^(\d+)([.)])(?=[ \t])/, '$1\\$2') : normalized}
         </ReactMarkdown>
       </MarkdownPreviewErrorBoundary>
     </div>

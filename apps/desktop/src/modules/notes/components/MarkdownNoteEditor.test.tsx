@@ -15,11 +15,37 @@ vi.mock('@/shared/ipc/zoteroApi', () => zoteroApi);
 afterEach(cleanup);
 afterEach(() => { vi.clearAllMocks(); });
 beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] });
   Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() });
 });
 
 describe('MarkdownNoteEditor dirty state', () => {
+  it('isolates Markdown tokenizers when switching between notes', async () => {
+    const show = async (id: string) => {
+      const result = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
+        <MarkdownNoteEditor entryId="switch" noteId={id} fallbackTitle="Switch"
+          onLoadNote={async () => ({ note_id: id, title: 'Switch',
+            markdown: '## ' + id + '\n\n- [x] Done\n  - [ ] Pending\n\n- Ordinary', links: [], revision: '1' })}
+          onSaveNote={vi.fn()} />
+      </ToastContext.Provider>);
+      await waitFor(() => expect(result.container.querySelector('.tiptap h2')?.textContent).toBe(id));
+      const editor = result.container.querySelector<HTMLElement & { editor: import('@tiptap/core').Editor }>('.tiptap')!.editor;
+      const parser = editor.markdown!.instance;
+      expect(editor.getMarkdown()).toContain('[x] Done');
+      expect(editor.getMarkdown()).toContain('[ ] Pending');
+      expect(result.container.querySelector('.tiptap ul:not([data-type])')?.textContent).toContain('Ordinary');
+      const blocks = parser.defaults.extensions?.block?.length;
+      result.unmount();
+      return { parser, blocks };
+    };
+    const first = await show('first');
+    const second = await show('second');
+    expect(first.blocks).toBeGreaterThan(0);
+    expect(second.blocks).toBe(first.blocks);
+    expect(second.parser).not.toBe(first.parser);
+  });
+
   it('keeps a Zotero note local until the user previews and confirms an overwrite', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     zoteroApi.getZoteroNoteOrigin.mockResolvedValue({ note_key: 'ABCDEFGH', local_modified: true });
@@ -99,7 +125,33 @@ describe('MarkdownNoteEditor dirty state', () => {
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0][2]).toEqual([link]);
     expect(save.mock.calls[0][1].match(/\[\^sl-split\]/g)).toHaveLength(1);
+    expect(result.container.querySelector('[data-source-link-anchor-id="sl-split"] .source-link-chip')).toBeTruthy();
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
   });
+  it('keeps the same editor and one PDF crop when the parent recreates callbacks and owner objects', async () => {
+    const inserted = vi.fn();
+    const props = {
+      entryId: 'image-owner', noteId: 'images', fallbackTitle: 'Figures',
+      onLoadNote: async () => ({ note_id: 'images', title: 'Figures', markdown: 'Body', links: [], revision: '1' }),
+      onSaveNote: vi.fn(), onNoteImageInserted: inserted
+    };
+    const view = (show: boolean) => (
+      <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}>
+        <MarkdownNoteEditor {...props} noteOwner={{ kind: 'entry', entry_id: 'image-owner' }}
+          noteImageToInsert={show ? { id: 'pdf-1', markdownPath: 'assets/chart.png', alt: 'Figure' } : null} />
+      </ToastContext.Provider>
+    );
+    const result = render(view(false));
+    await result.findByText('已保存');
+    const root = result.container.querySelector('.tiptap');
+    result.rerender(view(true));
+    await waitFor(() => expect(inserted).toHaveBeenCalledWith('pdf-1'));
+    result.rerender(view(true));
+    expect(result.container.querySelector('.tiptap')).toBe(root);
+    expect(root?.querySelectorAll('[data-note-image] img')).toHaveLength(1);
+    expect(inserted).toHaveBeenCalledTimes(1);
+  });
+
   it('includes embedded note drafts in parent close protection and truly discards a failed draft', async () => {
     const save = vi.fn().mockRejectedValue(new Error('disk unavailable'));
     const result = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast') }}><MarkdownNoteEditor
@@ -107,7 +159,7 @@ describe('MarkdownNoteEditor dirty state', () => {
       editorScopeKey="tag-reading:scope-test/note:embedded" fallbackTitle="Saved title"
       onLoadNote={async () => ({ note_id: 'embedded', title: 'Saved title', markdown: 'Saved body', links: [], revision: 'base' })}
       onSaveNote={save} /></ToastContext.Provider>);
-    await waitFor(() => expect(result.getByText(/自动保存/)).toBeTruthy());
+    await waitFor(() => expect(result.getByTitle(/自动保存/)).toBeTruthy());
     fireEvent.click(result.getByRole('button', { name: 'Saved title' }));
     fireEvent.change(result.getByRole('textbox', { name: '文档笔记标题' }), { target: { value: 'Unsaved title' } });
     expect(hasUnsavedSegmentEditors('tag-reading:scope-test')).toBe(true);
@@ -156,7 +208,7 @@ describe('MarkdownNoteEditor dirty state', () => {
     );
 
     await waitFor(() => {
-      expect(result.getByText(/自动保存/)).toBeTruthy();
+      expect(result.getByTitle(/自动保存/)).toBeTruthy();
     });
     await new Promise((resolve) => window.setTimeout(resolve, 30));
 
@@ -191,7 +243,7 @@ describe('MarkdownNoteEditor dirty state', () => {
       </ToastContext.Provider>
     );
 
-    await waitFor(() => expect(result.getAllByText(/自动保存/)).toHaveLength(2));
+    await waitFor(() => expect(result.getAllByTitle(/自动保存/)).toHaveLength(2));
     const editors = result.container.querySelectorAll<HTMLElement>('.tiptap');
     expect(editors).toHaveLength(2);
     fireEvent.keyDown(editors[0]!, { ctrlKey: true, key: 's' });
@@ -216,6 +268,52 @@ describe('MarkdownNoteEditor dirty state', () => {
     await waitFor(() => expect(result.getByText('重新加载')).toBeTruthy());
     expect(result.container.querySelector('.tiptap')?.getAttribute('contenteditable')).toBe('false');
     expect(result.getByTitle('保存（Ctrl/Cmd + S）')).toHaveProperty('disabled', true);
+  });
+
+  it('does not infer a conflict from a save error mentioning the retained draft', async () => {
+    const load = vi.fn().mockResolvedValue({ links: [], markdown: 'Draft', note_id: 'write-error', revision: 'v1', title: 'Draft note' });
+    const save = vi.fn().mockRejectedValue(new Error('磁盘空间不足，当前草稿仍保留'));
+    const result = render(
+      <ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn(() => 'toast-1') }}>
+        <MarkdownNoteEditor entryId="entry-write" fallbackTitle="Draft note" noteId="write-error"
+          onLoadNote={load} onSaveNote={save} />
+      </ToastContext.Provider>
+    );
+    await result.findByTitle(/自动保存/);
+    fireEvent.keyDown(result.container.querySelector<HTMLElement>('.tiptap')!, { ctrlKey: true, key: 's' });
+    await result.findByText('保存失败');
+    expect(result.queryByText('版本冲突')).toBeNull();
+    expect(result.queryByRole('button', { name: '重试读取新版本' })).toBeNull();
+  });
+
+  it('keeps the conflict status and retries reading the other version without another write', async () => {
+    const initial = { links: [], markdown: 'Draft', note_id: 'retry-conflict', revision: 'v1', title: 'Draft note' };
+    const load = vi.fn().mockResolvedValueOnce(initial).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ...initial, markdown: 'External edit', revision: 'v2' });
+    const save = vi.fn().mockRejectedValue(new Error('note changed after it was opened'));
+    const notify = vi.fn(() => 'toast-1');
+    const result = render(
+      <ToastContext.Provider value={{ dismiss: vi.fn(), notify }}>
+        <MarkdownNoteEditor entryId="entry-retry" fallbackTitle="Draft note" noteId="retry-conflict"
+          onLoadNote={load} onSaveNote={save} />
+      </ToastContext.Provider>
+    );
+    await result.findByTitle(/自动保存/);
+    const editor = result.container.querySelector<HTMLElement>('.tiptap')!;
+    fireEvent.keyDown(editor, { ctrlKey: true, key: 's' });
+    const retry = await result.findByRole('button', { name: '重试读取新版本' });
+    expect(result.getByText('版本冲突')).toBeTruthy();
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: '版本冲突' }));
+    fireEvent.keyDown(editor, { ctrlKey: true, key: 's' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await result.findByLabelText('笔记版本冲突');
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(result.getByText('版本冲突')).toBeTruthy();
+    expect(result.getByTitle('自动保存已暂停')).toBeTruthy();
+    expect(result.queryByText('保存失败')).toBeNull();
+    expect(editor.textContent).toBe('Draft');
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it('sends the loaded revision when saving and explains stale-write conflicts', async () => {
@@ -257,7 +355,7 @@ describe('MarkdownNoteEditor dirty state', () => {
       </ToastContext.Provider>
     );
 
-    await waitFor(() => expect(result.getByText(/自动保存/)).toBeTruthy());
+    await waitFor(() => expect(result.getByTitle(/自动保存/)).toBeTruthy());
     const editor = result.container.querySelector<HTMLElement>('.tiptap');
     expect(editor).toBeTruthy();
     fireEvent.keyDown(editor!, { ctrlKey: true, key: 's' });
@@ -271,7 +369,7 @@ describe('MarkdownNoteEditor dirty state', () => {
       );
       expect(
         result.getByTitle(
-          '笔记已在其他位置被修改。当前草稿仍保留，请先通过“文件操作 → 另存为”备份，再重新打开笔记处理冲突。'
+          '笔记已在其他位置修改。当前草稿已保留，请比较两个版本后再选择。'
         )
       ).toBeTruthy();
       expect(result.getByText('版本冲突')).toBeTruthy();
@@ -282,6 +380,7 @@ describe('MarkdownNoteEditor dirty state', () => {
     fireEvent.click(result.getByText('比较两版内容'));
     expect(result.getByText('Changed on disk')).toBeTruthy();
     expect(result.getAllByText('Current body')).toHaveLength(2);
+    fireEvent.click(result.getByRole('button', { name: '关闭对话框' }));
 
     fireEvent.click(result.getByRole('button', { name: /用当前草稿覆盖/ }));
     await waitFor(() => {

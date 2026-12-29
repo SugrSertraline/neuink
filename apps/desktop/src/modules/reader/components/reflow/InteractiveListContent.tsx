@@ -7,6 +7,7 @@ import { useToast } from '@/shared/hooks/useToast';
 import { listItemSegments, listItemTexts } from '@/shared/lib/listItemSegments';
 import type { SourceSegment } from '@/shared/types/domain';
 import { PaperTextPreview } from '../navigation/PaperReferences';
+import { useReflowComponentPreferences } from './ReflowComponentPreferencesContext';
 import { warmReflowPreviewAssets, type ReflowPreviewPointerState } from './ReflowSourcePreview';
 import type { TranslatedSegment } from '@/shared/ipc/workspaceApi';
 import { cn } from '@/lib/utils';
@@ -43,7 +44,8 @@ export function InteractiveListContent({ entryId, hoverPreviewEnabled, onPreview
       notify({ title: '列表项已复制', tone: 'success', durationMs: 1400 });
     } catch { notify({ title: '复制列表项失败', tone: 'danger', durationMs: 1800 }); }
   };
-  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} flush markdown={markdown}
+  const { imageClickToOpen } = useReflowComponentPreferences();
+  const preview = (markdown: string) => <PaperTextPreview allowScroll={false} imageDetailEnabled={imageClickToOpen} flush markdown={markdown}
     relatedImagePath={relatedImagePath} segmentType="list" sourceEntryId={entryId || null}
     showMermaidDiagrams workspaceRoot={workspaceRoot} />;
   if (!items.length) return preview(segment.markdown ?? segment.text);
@@ -56,6 +58,7 @@ export function InteractiveListContent({ entryId, hoverPreviewEnabled, onPreview
       const key = `${translated ? 'translation' : 'source'}:${item.uid}`;
       return <div key={key} role="listitem" tabIndex={0}
         data-reflow-list-item={item.uid} data-reading-selection-source={item.uid}
+        data-reading-selection-origin={translated ? 'derived' : undefined}
         className={cn('group/list-item grid min-w-0 grid-cols-[minmax(0,1fr)_1.75rem] items-start gap-2 rounded-sm px-2 py-1.5 transition-colors hover:bg-muted/70 focus-visible:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           interaction.activeUid === item.uid && 'bg-primary/5', interaction.flashUid === item.uid && 'segment-navigation-highlight',
           interaction.dragUid === item.uid && 'bg-primary/15')}

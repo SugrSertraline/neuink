@@ -4,11 +4,11 @@ import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
-import TaskList from '@tiptap/extension-task-list';
 import Color from '@tiptap/extension-color';
 import Highlight from '@tiptap/extension-highlight';
 import type { Editor } from '@tiptap/core';
-import { Markdown } from '@tiptap/markdown';
+import { NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { NoteMarkdown, NoteTaskList } from '../editor/NoteMarkdown';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import Placeholder from '@tiptap/extension-placeholder';
 import UnderlineExtension from '@tiptap/extension-underline';
@@ -19,7 +19,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
+import { PointerPreview } from '@/components/ui/pointer-preview';
+import { noteOwnerKey } from '@/shared/lib/noteOwner';
 import { useToast } from '@/shared/hooks/useToast';
 import { EditRecoveryNotice } from '@/shared/components/EditRecoveryNotice';
 import { getZoteroNoteOrigin, type ZoteroNoteOrigin } from '@/shared/ipc/zoteroApi';
@@ -33,6 +34,7 @@ import { MathMarkdownInputRules } from '../editor/MathMarkdownInputRules';
 import { MermaidDiagram } from '../editor/MermaidDiagram';
 import { EditableBlockMath, EditableInlineMath } from '../editor/EditableMathNodes';
 import { MarkdownTextStyle } from '../editor/MarkdownTextStyle';
+import { copyNoteImage } from '../editor/noteImageClipboard';
 import { NoteImage } from '../editor/NoteImage';
 import {
   SourceLinkNode,
@@ -41,16 +43,17 @@ import {
 import { TableDeletionShortcuts } from '../editor/TableDeletionShortcuts';
 import { sanitizePastedNoteHtml } from '../editor/pasteSanitizer';
 import { insertStructuredMarkdownPaste } from '../editor/structuredMarkdownPaste';
-import { MarkdownInsertMenu } from './MarkdownInsertMenu';
+import { canTriggerSlashMenu, MarkdownInsertMenu } from './MarkdownInsertMenu';
 import { MarkdownNoteConflictPanel } from './MarkdownNoteConflictPanel';
 import { MarkdownNoteHeader } from './MarkdownNoteHeader';
 import { MarkdownNoteToolbar } from './MarkdownNoteToolbar';
 import { NoteOutlineSidebar } from './NoteOutlineSidebar';
 import { SourceLinksPanel } from './SourceLinksPanel';
 import { NoteSourcesProvider } from '../NoteSourcesContext';
+import { useNoteImageDrop } from './useNoteImageDrop';
 import { useMarkdownBlockDrag } from './useMarkdownBlockDrag';
 import {
-  firstImageFromClipboard,
+  imagesFromTransfer,
   insertNoteImageIntoEditor,
   useMarkdownNoteImages
 } from './useMarkdownNoteImages';
@@ -66,8 +69,8 @@ import {
 type InsertMenuState = {
   from: number;
   left: number;
-  mode: 'context' | 'slash' | 'toolbar';
-  shouldDeleteTrigger: boolean;
+  mode: 'slash' | 'toolbar';
+  quickActions?: string[];
   top: number;
 };
 
@@ -143,14 +146,17 @@ export function MarkdownNoteEditor({
     () => false
   );
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
-  const openSlashInsertMenuRef = useRef<(view: Editor['view']) => boolean>(() => false);
   const editorBusyRef = useRef(false);
   const {
     imageImporting,
-    pasteImageBusyRef,
-    savePastedImage,
+    insertImages,
     selectAndInsertImage
   } = useMarkdownNoteImages({ entryId, noteOwner, noteId, notify, workspaceRoot });
+  // Recreating Tiptap for equivalent owner objects or new toast callbacks
+  // loses the selection and may detach a view while a PDF crop is arriving.
+  const imageActions = useRef({ insertImages, notify });
+  imageActions.current = { insertImages, notify };
+  const ownerKey = noteOwner ? noteOwnerKey(noteOwner) : entryId;
 
   useEffect(() => {
     onOpenSourceLinkRef.current = onOpenSourceLink;
@@ -175,7 +181,7 @@ export function MarkdownNoteEditor({
         autolink: true,
         openOnClick: false
       }),
-      TaskList.configure({
+      NoteTaskList.configure({
         HTMLAttributes: {
           class: 'not-prose ml-0 list-none space-y-1 pl-0'
         }
@@ -191,19 +197,19 @@ export function MarkdownNoteEditor({
         resizable: false,
         HTMLAttributes: {
           class:
-            'my-4 w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-sm shadow-sm'
+            'my-4 w-full overflow-hidden rounded-xl border border-border bg-card text-sm shadow-sm'
         }
       }),
       TableRow,
       TableHeader.configure({
         HTMLAttributes: {
           class:
-            'border border-slate-200 bg-slate-100/90 px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-700'
+            'border border-border bg-muted px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-foreground'
         }
       }),
       TableCell.configure({
         HTMLAttributes: {
-          class: 'border border-slate-200 px-3 py-2 align-top'
+          class: 'border border-border px-3 py-2 align-top'
         }
       }),
       TableDeletionShortcuts,
@@ -229,7 +235,7 @@ export function MarkdownNoteEditor({
       }),
       MathMarkdownInputRules,
       MermaidDiagram,
-      Markdown,
+      NoteMarkdown,
       MarkdownTextStyle,
       Color.configure({ types: ['textStyle'] }),
       Highlight.configure({ multicolor: true }),
@@ -256,30 +262,58 @@ export function MarkdownNoteEditor({
     editorProps: {
       attributes: {
         class:
-          'min-h-[520px] w-full min-w-0 max-w-none break-words [overflow-wrap:anywhere] rounded-md border bg-white py-3 pr-4 pl-10 text-sm leading-6 outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 [&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_blockquote]:border-l-4 [&_blockquote]:border-primary/40 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_h1]:mb-3 [&_h1]:mt-1 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_hr]:my-4 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-dashed [&_hr]:border-slate-300 [&_img]:mx-auto [&_img]:h-auto [&_img]:max-w-full [&_ol]:ml-5 [&_ol]:list-decimal [&_pre]:my-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:my-4 [&_tbody_tr:nth-child(even)]:bg-slate-50/80 [&_td]:min-w-28 [&_th]:min-w-28 [&_ul:not([data-type=taskList])]:ml-5 [&_ul:not([data-type=taskList])]:list-disc [&_ul[data-type=taskList]_li]:items-start [&_ul[data-type=taskList]_li>label]:pt-0.5 [&_ul[data-type=taskList]_li>div]:min-w-0 [&_ul[data-type=taskList]_p]:m-0'
+          'min-h-[520px] w-full min-w-0 max-w-none break-words [overflow-wrap:anywhere] rounded-md border bg-card py-3 pr-4 pl-10 text-sm leading-6 outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 [&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_blockquote]:border-l-4 [&_blockquote]:border-primary/40 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_h1]:mb-3 [&_h1]:mt-1 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-semibold [&_hr]:my-4 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-dashed [&_hr]:border-border [&_img]:mx-auto [&_img]:h-auto [&_img]:max-w-full [&_ol]:ml-5 [&_ol]:list-decimal [&_pre]:my-2 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:my-4 [&_tbody_tr:nth-child(even)]:bg-muted [&_td]:min-w-28 [&_th]:min-w-28 [&_ul:not([data-type=taskList])]:ml-5 [&_ul:not([data-type=taskList])]:list-disc [&_ul[data-type=taskList]_li]:items-start [&_ul[data-type=taskList]_li>label]:pt-0.5 [&_ul[data-type=taskList]_li>div]:min-w-0 [&_ul[data-type=taskList]_p]:m-0'
+      },
+      handleDOMEvents: {
+        mouseup: (view, event) => {
+          // Paste or typing can arrive before selectionchange. Trust a real
+          // text caret on mouseup, leaving native ranges and widgets alone.
+          if (event.button !== 0 || event.shiftKey || view.composing ||
+              (event.target instanceof Element && event.target.closest('[contenteditable="false"]'))) return false;
+          const { selection } = view.state;
+          const caret = view.dom.ownerDocument.getSelection();
+          if (!caret?.isCollapsed || !caret.focusNode || !view.dom.contains(caret.focusNode)) return false;
+          const pos = view.posAtDOM(caret.focusNode, caret.focusOffset);
+          if (selection.empty && selection.from === pos) return false;
+          if (pos >= 0 && pos <= view.state.doc.content.size && view.state.doc.resolve(pos).parent.inlineContent) {
+            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
+          }
+          return false;
+        },
+        copy: (view, event) => {
+          const { selection } = view.state;
+          if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'image') return false;
+          const container = view.nodeDOM(selection.from);
+          const image = container instanceof HTMLElement && container.querySelector('img');
+          if (!image || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') return false;
+          event.preventDefault();
+          void copyNoteImage(image, imageActions.current.notify);
+          return true;
+        }
       },
       handleKeyDown: (view, event) => {
-        if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
-          return false;
-        }
-        return openSlashInsertMenuRef.current(view);
+        if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey ||
+            event.isComposing || view.composing || editorBusyRef.current || !canTriggerSlashMenu(view.state)) return false;
+        const { from } = view.state.selection;
+        window.requestAnimationFrame(() => {
+          if (view.isDestroyed || editorBusyRef.current || !view.hasFocus()) return;
+          const { selection, doc } = view.state;
+          if (!selection.empty || selection.from !== from + 1 || doc.textBetween(from, from + 1) !== '/') return;
+          const coords = view.coordsAtPos(selection.from);
+          setInsertMenu({ from, left: coords.left, mode: 'slash', top: coords.bottom + 6 });
+        });
+        return false;
       },
       handlePaste: (_view, event) => {
-        if (editorBusyRef.current || pasteSourceLinkBusyRef.current || pasteImageBusyRef.current) {
+        if (editorBusyRef.current || pasteSourceLinkBusyRef.current) {
           return false;
         }
 
         const targetEditor = editorRef.current;
-        const pastedImage = firstImageFromClipboard(event.clipboardData);
-        if (pastedImage && workspaceRoot && targetEditor) {
+        const images = imagesFromTransfer(event.clipboardData);
+        if (images.length && workspaceRoot && targetEditor) {
           event.preventDefault();
-          void savePastedImage(targetEditor, pastedImage).catch((caught) => {
-            notify({
-              tone: 'danger',
-              title: '图片粘贴失败',
-              description: caught instanceof Error ? caught.message : String(caught)
-            });
-          });
+          void imageActions.current.insertImages(targetEditor, images);
           return true;
         }
 
@@ -304,9 +338,8 @@ export function MarkdownNoteEditor({
         return false;
       },
       transformPastedHTML: sanitizePastedNoteHtml
-    },
-    onUpdate: () => markEditorDirtyRef.current()
-  }, [entryId, noteId, noteOwner, savePastedImage, workspaceRoot]);
+    }
+  }, [entryId, noteId, ownerKey, workspaceRoot]);
 
   const {
     acceptRemoteConflict,
@@ -316,6 +349,7 @@ export function MarkdownNoteEditor({
     cancelTitleEdit,
     changeVersion,
     conflict,
+    conflictReadFailed,
     dirty,
     draftTitle,
     error,
@@ -366,10 +400,14 @@ export function MarkdownNoteEditor({
     return () => onWritableChange?.(false);
   }, [canEdit, loading, loadFailed, onWritableChange]);
 
+  useNoteImageDrop(editorScrollRef, editor, loading || loadFailed || !canEdit || !workspaceRoot, insertImages, notify);
+
   const {
     dragHandle,
     dragState,
     handleBlockPointerDown,
+    handleImagePointerDown,
+    onPreviewReady,
     handleEditorMouseLeave,
     handleEditorMouseMove,
     handleEditorScroll: handleBlockDragScroll
@@ -415,79 +453,6 @@ export function MarkdownNoteEditor({
     tableContextMenuRef
   } = useMarkdownTableContextMenu({ canEdit, editor, loadFailed });
 
-  const pasteFromClipboard = async () => {
-    const targetEditor = editorRef.current;
-    if (
-      !targetEditor ||
-      editorBusyRef.current ||
-      pasteSourceLinkBusyRef.current ||
-      pasteImageBusyRef.current
-    ) {
-      return;
-    }
-    if (!navigator.clipboard?.readText) {
-      notify({ tone: 'danger', title: '当前环境不支持读取剪贴板' });
-      return;
-    }
-
-    try {
-      let text = '';
-      let html: string | null = null;
-      if (navigator.clipboard.read) {
-        try {
-          const items = await navigator.clipboard.read();
-          const imageItem = items.find((item) => item.types.some((type) => type.startsWith('image/')));
-          if (imageItem) {
-            const imageType = imageItem.types.find((type) => type.startsWith('image/'))!;
-            try {
-              const blob = await imageItem.getType(imageType);
-              await savePastedImage(
-                targetEditor,
-                new File([blob], `pasted-image.${imageType.split('/')[1] || 'png'}`, { type: imageType })
-              );
-            } catch (caught) {
-              notify({
-                tone: 'danger',
-                title: '图片粘贴失败',
-                description: caught instanceof Error ? caught.message : String(caught),
-              });
-            }
-            return;
-          }
-          const textItem = items.find((item) => item.types.includes('text/plain'));
-          if (textItem) {
-            text = await (await textItem.getType('text/plain')).text();
-          }
-          const htmlItem = items.find((item) => item.types.includes('text/html'));
-          if (htmlItem) {
-            html = await (await htmlItem.getType('text/html')).text();
-          }
-        } catch {
-          // Some WebView builds allow readText() but not the richer read() API.
-        }
-      }
-      if (!text) {
-        text = await navigator.clipboard.readText();
-      }
-      if (!text && !html) {
-        return;
-      }
-      if (pasteSourceLinkHandlerRef.current(targetEditor, text)) {
-        return;
-      }
-      if (insertStructuredMarkdownPaste(targetEditor, text, html)) {
-        return;
-      }
-      targetEditor.chain().focus().insertContent(text).run();
-    } catch (caught) {
-      notify({
-        tone: 'danger',
-        title: '粘贴失败',
-        description: caught instanceof Error ? caught.message : String(caught),
-      });
-    }
-  };
-
   useEffect(() => {
     onNoteImageInsertedRef.current = onNoteImageInserted;
   }, [onNoteImageInserted]);
@@ -496,30 +461,9 @@ export function MarkdownNoteEditor({
     editorBusyRef.current = loading || loadFailed || !canEdit;
   }, [canEdit, loadFailed, loading]);
 
-  useEffect(() => {
-    openSlashInsertMenuRef.current = (view) => {
-      if (editorBusyRef.current) {
-        return false;
-      }
-
-      window.requestAnimationFrame(() => {
-        const { from } = view.state.selection;
-        const coords = view.coordsAtPos(from);
-        setInsertMenu({
-          from: Math.max(0, from - 1),
-          left: coords.left,
-          mode: 'slash',
-          shouldDeleteTrigger: true,
-          top: coords.bottom + 6
-        });
-      });
-      return false;
-    };
-  }, []);
-
-  const closeInsertMenu = () => {
+  const closeInsertMenu = (restoreFocus = true) => {
     setInsertMenu(null);
-    editor?.commands.focus();
+    if (restoreFocus) editor?.commands.focus();
   };
 
   const openInsertMenuFromButton = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -527,15 +471,18 @@ export function MarkdownNoteEditor({
       return;
     }
 
+    if (insertMenu) return closeInsertMenu();
     const buttonRect = event.currentTarget.getBoundingClientRect();
+    // The menu is portalled outside the toolbar's container queries. Read its visible
+    // shortcuts only when opening, including when image tools replace text tools.
+    const buttons = event.currentTarget.closest('[data-note-editor-toolbar]')?.querySelectorAll<HTMLElement>('[data-note-quick]');
     setInsertMenu({
       from: editor.state.selection.from,
-      left: buttonRect.left,
+      left: buttonRect.right,
       mode: 'toolbar',
-      shouldDeleteTrigger: false,
+      quickActions: Array.from(buttons ?? []).filter(button => button.getClientRects().length).map(button => button.dataset.noteQuick!),
       top: buttonRect.bottom + 6
     });
-    editor.commands.focus();
   };
 
   useEffect(() => {
@@ -546,18 +493,24 @@ export function MarkdownNoteEditor({
       return;
     }
 
-    const inserted = runInsertionOnce(`image:${noteImageToInsert.id}`, () => insertNoteImageIntoEditor(editor, noteImageToInsert.markdownPath, noteImageToInsert.alt));
-    handledNoteImageId.current = noteImageToInsert.id;
-    if (!inserted) return;
-    notify({
-      tone: 'success',
-      title: '片段图片已插入',
-      description: noteImageToInsert.markdownPath
+    // Mounting a React image node view during a React effect would force
+    // a nested flush. Deliver once the current render has committed.
+    let canceled = false;
+    queueMicrotask(() => {
+      if (canceled || editor.isDestroyed || !editor.isEditable || editorRef.current !== editor) return;
+      const { id, markdownPath, alt } = noteImageToInsert;
+      const inserted = runInsertionOnce(`image:${id}`, () => insertNoteImageIntoEditor(editor, markdownPath, alt));
+      handledNoteImageId.current = id;
+      if (!inserted) return;
+      notify({ tone: 'success', title: '片段图片已插入', description: markdownPath });
+      onNoteImageInsertedRef.current?.(id);
     });
-    onNoteImageInsertedRef.current?.(noteImageToInsert.id);
+    return () => { canceled = true; };
   }, [canEdit, editor, loadFailed, loading, noteImageToInsert, notify, runInsertionOnce]);
 
+  const hasSaveConflict = Boolean(conflict || conflictReadFailed);
   const manualSave = () => {
+    if (hasSaveConflict) return;
     if (zoteroOrigin && workspaceRoot) {
       setZoteroSaveOpen(true);
     } else void save();
@@ -601,8 +554,9 @@ export function MarkdownNoteEditor({
     >
       <NoteOutlineSidebar editor={editor} scrollRef={editorScrollRef} disabled={loading || loadFailed} />
       <section
+        data-note-image-owner=""
         className={cn(
-          'markdown-note-main grid min-h-0 min-w-0 grid-cols-1 gap-3',
+          'markdown-note-main grid min-h-0 min-w-0 grid-cols-1 gap-1.5',
           conflict
             ? 'grid-rows-[auto_auto_minmax(0,1fr)]'
             : 'grid-rows-[auto_minmax(0,1fr)]'
@@ -620,11 +574,12 @@ export function MarkdownNoteEditor({
           draftTitle={draftTitle}
           entryTitle={entryTitle}
           error={error}
+          hasSaveConflict={hasSaveConflict}
+          conflictReadFailed={conflictReadFailed}
           fileAction={fileAction}
           loadFailed={loadFailed}
           loading={loading}
           saving={saving}
-          sourceCount={noteLinks.length}
           zoteroSource={Boolean(zoteroOrigin)}
           title={title}
           titleEditing={titleEditing}
@@ -638,7 +593,7 @@ export function MarkdownNoteEditor({
           onRevealFile={() => void revealMarkdownFile()}
           onSave={manualSave}
           onSaveAs={() => void saveMarkdownAs()}
-          onExport={() => noteOwner?.kind === 'daily' ? void saveMarkdownAs() : setExportOpen(true)}
+          onExport={noteOwner?.kind === 'daily' ? undefined : () => setExportOpen(true)}
           onStartTitleEdit={startTitleEditing}
           onTakeOver={takeOverEditing}
           onUndo={() => editor?.chain().focus().undo().run()}
@@ -671,12 +626,8 @@ export function MarkdownNoteEditor({
             editor={editor}
             imageBusy={imageImporting}
             imageDisabled={!workspaceRoot}
-            insertAt={insertMenu?.from ?? null}
-            insertMenuAnchor={
-              insertMenu?.mode === 'toolbar' ? { left: insertMenu.left, top: insertMenu.top } : null
-            }
+            insertMenuOpen={Boolean(insertMenu)}
             sourcePanelOpen={sourcePanelOpen}
-            onCloseInsertMenu={closeInsertMenu}
             onInsertImage={() => void selectAndInsertImage(editor)}
             onOpenInsertMenu={openInsertMenuFromButton}
             onToggleSourcePanel={() => setSourcePanelOpen((open) => !open)}
@@ -696,6 +647,7 @@ export function MarkdownNoteEditor({
             ref={editorScrollRef}
             className="markdown-note-scroll relative w-full min-h-0 min-w-0 max-w-full overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
             onContextMenu={handleEditorContextMenu}
+            onPointerDownCapture={handleImagePointerDown}
             onMouseDownCapture={handleEditorMouseDownCapture}
             onMouseLeave={handleEditorMouseLeave}
             onMouseMove={handleEditorMouseMove}
@@ -704,23 +656,17 @@ export function MarkdownNoteEditor({
               setInsertMenu(null);
             }}
           >
-                <MarkdownInsertMenu
-                  anchor={
-                    insertMenu && insertMenu.mode !== 'toolbar'
-                      ? { left: insertMenu.left, top: insertMenu.top }
-                      : null
-                  }
+                {insertMenu && <MarkdownInsertMenu
+                  anchor={insertMenu}
                   disabled={loading || loadFailed || !canEdit}
                   editor={editor}
                   imageDisabled={!workspaceRoot}
                   imageBusy={imageImporting}
-                  insertAt={insertMenu?.from ?? null}
-                  contextMenu={insertMenu?.mode === 'context'}
-                  onPaste={() => void pasteFromClipboard()}
-                  shouldDeleteTrigger
+                  insertAt={insertMenu.from}
+                  shouldDeleteTrigger={insertMenu.mode === 'slash'}
                   onClose={closeInsertMenu}
                   onInsertImage={() => void selectAndInsertImage(editor)}
-                />
+                />}
                 {dragHandle && !dragState && !loading && canEdit && !loadFailed ? (
                   <div
                     className="pointer-events-none absolute z-10 border border-primary/10 bg-primary/[0.025] shadow-[0_1px_6px_rgba(15,23,42,0.04)] transition-[top] duration-100"
@@ -735,29 +681,25 @@ export function MarkdownNoteEditor({
                 {dragState?.dropAllowed ? (
                   <>
                     <div
-                      className="pointer-events-none absolute z-10 border border-dashed border-primary/25 bg-primary/[0.035] shadow-[0_1px_8px_rgba(15,23,42,0.05)] transition-[top] duration-75"
-                      style={{
-                        height: dragHandle?.height ?? dragState.blockHeight,
-                        left: dragState.previewLeft,
-                        top: dragState.previewTop,
-                        width: dragState.previewWidth
-                      }}
-                    />
-                    <div
-                      className="pointer-events-none absolute left-0 right-0 z-20 h-0.5 bg-primary transition-[top] duration-75"
+                      className="pointer-events-none absolute inset-x-1 z-20 h-0.5 rounded-full bg-primary"
                       style={{ top: dragState.lineTop }}
                     />
+                    <PointerPreview anchor={dragState.anchor} width={156} onMoveReady={onPreviewReady}
+                      inert aria-hidden="true" className="flex items-center gap-2 p-1.5 text-xs">
+                      {dragState.image ? <img src={dragState.image} alt="" className="h-9 w-12 rounded object-contain" /> : <GripVertical className="size-3 shrink-0" />}
+                      <span className="truncate">{dragState.label}</span>
+                    </PointerPreview>
                   </>
                 ) : null}
                 {dragHandle && !loading && canEdit && !loadFailed ? (
                   <button
                     aria-label="拖动排序当前块"
                     className={cn(
-                      'absolute left-2.5 z-20 flex size-6 cursor-grab select-none touch-none items-center justify-center rounded-md border border-transparent bg-background/80 text-muted-foreground/75 transition hover:border-slate-200 hover:bg-background hover:text-foreground',
-                      dragState && 'cursor-grabbing scale-105 border-slate-200 bg-background text-foreground shadow-sm'
+                      'absolute left-2.5 z-20 flex size-6 cursor-grab select-none touch-none items-center justify-center rounded-md border border-transparent bg-background/80 text-muted-foreground/75 transition hover:border-border hover:bg-background hover:text-foreground',
+                      dragState && 'cursor-grabbing scale-105 border-border bg-background text-foreground shadow-sm'
                     )}
                     data-block-drag-handle="true"
-                    style={{ top: dragState ? dragState.handleTop : dragHandle.top }}
+                    style={{ top: dragState ? dragState.lineTop - 12 : dragHandle.top }}
                     type="button"
                     onPointerDown={handleBlockPointerDown}
                   >

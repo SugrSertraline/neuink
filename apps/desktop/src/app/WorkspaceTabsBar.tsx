@@ -1,3 +1,5 @@
+import { useClickBurst } from '@/shared/hooks/useClickBurst';
+import { workspacePagePanel } from './activityBarState';
 import { LibraryTabHoverSwitch, type LibraryTabNavigation } from './LibraryTabHoverSwitch';
 import { ArrowLeftRight, ChevronDown, Link2, PanelRight, Pin, Plus, X } from 'lucide-react';
 import {
@@ -13,6 +15,7 @@ import {
 import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -54,6 +57,7 @@ type WorkspaceTabsBarProps = {
   readingLinkMode?: ReadingLinkMode;
   onReadingLinkModeChange?: (mode: ReadingLinkMode) => void;
   onNewTab?: () => void;
+  trailingAction?: ReactNode;
   entries: Array<{ id: string; title: string; pdfFileName?: string | null }>;
   layout: WorkspaceSurfaceLayout;
   onAddToAssistantContext?: (surface: WorkspaceSurface) => void;
@@ -74,6 +78,7 @@ export function WorkspaceTabsBar({
   readingLinkMode = 'scroll',
   onReadingLinkModeChange,
   onNewTab,
+  trailingAction,
   entries,
   layout,
   onAddToAssistantContext,
@@ -140,10 +145,15 @@ export function WorkspaceTabsBar({
     });
   };
 
+  const repeatedTab = useClickBurst();
   const selectTab = (pane: WorkspacePaneId, surface: WorkspaceSurface) => {
-    if (!suppressNextTabClickRef.current) {
-      onSelect(pane, surface);
-    }
+    if (suppressNextTabClickRef.current) return;
+    const key = surfaceKey(surface);
+    const active = layout[pane];
+    // Reselecting a page can restore its sidebar even if its tab is still focused.
+    if (repeatedTab(pane + ':' + key) && !workspacePagePanel(surface.kind)
+      && layout.focusedPane === pane && active && surfaceKey(active) === key) return;
+    onSelect(pane, surface);
   };
 
   useEffect(() => {
@@ -191,6 +201,8 @@ export function WorkspaceTabsBar({
       return { index, pane };
     };
 
+    let dragFrame: number | null = null;
+    let latestMove: PointerEvent;
     const handlePointerMove = (event: PointerEvent) => {
       if (event.pointerId !== pointerDrag.pointerId) {
         return;
@@ -202,6 +214,13 @@ export function WorkspaceTabsBar({
       event.preventDefault();
       if (!pointerDrag.dragging) captureRef.current?.element.setPointerCapture?.(event.pointerId);
       setPointerDrag((current) => current && !current.dragging ? { ...current, dragging: true } : current);
+      latestMove = event;
+      if (!pointerDrag.dragging) paintDrag();
+      else if (dragFrame === null) dragFrame = window.requestAnimationFrame(paintDrag);
+    };
+    const paintDrag = () => {
+      dragFrame = null;
+      const event = latestMove;
       setDragCursor({ x: event.clientX, y: event.clientY });
       const offsetX = event.clientX - pointerDrag.startX;
       const offsetY = event.clientY - pointerDrag.startY;
@@ -260,6 +279,7 @@ export function WorkspaceTabsBar({
     window.addEventListener('blur', cancelPointerDrag);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      if (dragFrame !== null) window.cancelAnimationFrame(dragFrame);
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });
       window.removeEventListener('pointerup', finishPointerDrag, { capture: true });
       window.removeEventListener('pointercancel', cancelPointerDrag, { capture: true });
@@ -333,7 +353,7 @@ export function WorkspaceTabsBar({
           />
         ) : null}
       </div>
-      {split || onNewTab ? (
+      {split || onNewTab || trailingAction ? (
         <div className="workspace-tabsbar-actions">
           {onNewTab ? <Button aria-label="新建标签" title="新建标签" size="icon-sm" variant="ghost" type="button" onClick={onNewTab}><Plus size={16} /></Button> : null}
           {pairRelation === 'reader-sync' && onReadingLinkModeChange ? (
@@ -365,6 +385,7 @@ export function WorkspaceTabsBar({
           >
             <ArrowLeftRight size={13} aria-hidden="true" />
           </Button> : null}
+          {trailingAction}
         </div>
       ) : null}
       {!split && dragActive ? (

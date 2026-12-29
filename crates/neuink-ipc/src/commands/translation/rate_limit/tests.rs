@@ -88,6 +88,63 @@ fn server(
 }
 
 #[tokio::test]
+async fn api_queue_is_shared_by_model_and_service_but_not_other_credentials() {
+    let profile: LlmProfile = serde_json::from_value(json!({
+        "id":"one", "name":"one", "base_url":"https://reader-queue.test/v1/",
+        "api_key":"fixture", "model":"first"
+    })).unwrap();
+    let model = RateLimitGate::for_profile(&profile);
+    let service = RateLimitGate::for_api("https://reader-queue.test/v1/chat/completions", "fixture");
+    let other = RateLimitGate::for_api("https://reader-queue.test/v1", "other");
+    assert!(Arc::ptr_eq(&model, &service));
+    let global = RequestScheduler::new(2);
+    let first = model.acquire(&global, false, |_| {}).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(15),
+        service.acquire(&global, false, |_| {})).await.is_err());
+    let independent = tokio::time::timeout(Duration::from_millis(100),
+        other.acquire(&global, false, |_| {})).await.unwrap().unwrap();
+    drop(first);
+    // A canceled waiter never consumes the next slot.
+    let next = tokio::time::timeout(Duration::from_secs(1),
+        service.acquire(&global, true, |_| {})).await.unwrap().unwrap();
+    drop((independent, next));
+}
+
+#[tokio::test(start_paused = true)]
+async fn simultaneous_document_requests_are_serial_through_body_consumption() {
+    let gate = RateLimitGate::for_api("https://documents.test/v1", "shared");
+    let global = RequestScheduler::new(4);
+    let tasks = (0..6).map(|_| async {
+        let _slot = gate.acquire(&global, false, |_| {}).await.unwrap();
+        let start = Instant::now();
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        (start, Instant::now())
+    });
+    let mut intervals = futures_util::future::join_all(tasks).await;
+    intervals.sort_unstable();
+    assert!(intervals.windows(2).all(|pair| pair[0].1 <= pair[1].0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn service_cooldown_survives_the_request_and_spaces_new_tasks() {
+    let endpoint = "https://reader-service.test/translate";
+    let gate = RateLimitGate::for_api(endpoint, "fixture");
+    let global = RequestScheduler::new(2);
+    let first = gate.acquire(&global, false, |_| {}).await.unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(RETRY_AFTER, "5".parse().unwrap());
+    first.rate_limited(&headers);
+    drop((gate, first));
+    let start = Instant::now();
+    let next = RateLimitGate::for_api(endpoint, "fixture");
+    drop(next.acquire(&global, false, |_| {}).await.unwrap());
+    assert!(start.elapsed() >= Duration::from_secs(5));
+    let after = Instant::now();
+    drop(next.acquire(&global, false, |_| {}).await.unwrap());
+    assert!(after.elapsed() >= Duration::from_secs(1));
+}
+
+#[tokio::test]
 async fn streaming_429_waits_for_retry_after_then_retries_the_same_request() {
     let (client, server) = server(vec![429, 200], Some("1"));
     assert_eq!(

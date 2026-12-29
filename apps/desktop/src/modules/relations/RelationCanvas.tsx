@@ -5,10 +5,12 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { PointerPreview } from '@/components/ui/pointer-preview';
 import { useReaderPreviewVisible } from '@/components/ui/hover-interactions';
 import { RelationIcon, relationNodeLabel } from './RelationIcon';
-import { visibleLabels, type NodeProjection } from './relationSceneData';
+import { branchToken, visibleLabels, type NodeProjection } from './relationSceneData';
 import { useRelationScene } from './useRelationScene';
+import { useRelationSemanticZoom } from './useRelationSemanticZoom';
 import { useRelationHover } from './useRelationHover';
 import type { RelationGraph } from './relationGraph';
+import { directionPath, positionLabels } from './relationOverlay';
 import { relationLabels } from './relationDescriptions';
 import { RelationObjectPicker } from './RelationObjectPicker';
 
@@ -18,35 +20,28 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
 }) {
   const viewport = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), anchor = useRef<HTMLSpanElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>()), positions = useRef(new Map<string, NodeProjection>());
-  const { hoveredId, setCanvas, setLabel, setFocus, clear: clearHover } = useRelationHover();
+  const { hoveredId, setCanvas, setLabel, setFocus, clear: clearHover, beginDrag, zooming } = useRelationHover();
   const [detailsVisible, setDetailsVisible] = useState(true);
   const selectNode = useCallback((id: string | null) => { if (id) setDetailsVisible(true); onSelect(id); }, [onSelect]);
   const mode = useRef('spatial');
   const hovered = graph.nodes.find(node => node.id === hoveredId);
   const selected = graph.nodes.find(node => node.id === selectedId);
-  const relationships = useMemo(() => relationLabels(graph, selectedId), [graph, selectedId]);
-  const previewVisible = useReaderPreviewVisible(hoveredId ?? '');
+  const focusId = selectedId ?? hoveredId;
+  const relationships = useMemo(() => relationLabels(graph, focusId), [graph, focusId]);
+  const directions = useRef(new Map<string, { path: SVGPathElement; from: string; to: string }>());
+  const previewVisible = useReaderPreviewVisible(hoveredId, 100);
   const selection = useRef(selectedId); selection.current = selectedId;
   const hover = useRef(hoveredId); hover.current = hoveredId;
-  const project = useCallback((points: NodeProjection[]) => {
+  const { enabled: semantic, setEnabled: setSemantic, labels, update } = useRelationSemanticZoom(graph);
+  const project = useCallback((points: NodeProjection[], zoom?: number) => {
+    if (mode.current === 'spatial') update(points, hover.current, zoom);
     positions.current = new Map(points.map(point => [point.id, point]));
-    const occupied: { x: number; y: number; width: number; height: number }[] = [];
-    const ranked = [...buttons.current].sort(([a, elA], [b, elB]) =>
-      Number(b === selection.current || b === hover.current) - Number(a === selection.current || a === hover.current)
-      || Number(elB.dataset.kind === 'tag') - Number(elA.dataset.kind === 'tag'));
-    for (const [id, button] of ranked) {
-      const point = positions.current.get(id);
-      const viewportWidth = viewport.current?.clientWidth ?? 1000;
-      const planar = mode.current === 'planar';
-      const labelWidth = planar ? Math.max(76, Math.min(190, (viewportWidth - (viewportWidth >= 880 ? 340 : 0)) / 4.5 - 24)) : 192;
-      button.style.maxWidth = `${Math.max(48, Math.min(labelWidth, viewportWidth - (point?.x ?? 0) - 25))}px`;
-      const width = button.offsetWidth || 140;
-      const height = button.offsetHeight || 28;
-      const collides = point && occupied.some(box => Math.abs(box.y - point.y) < (height + box.height) / 2 + 4 && point.x + 13 < box.x + box.width && point.x + 13 + width > box.x);
-      const shown = point?.visible && (!collides || id === selection.current || id === hover.current);
-      button.style.visibility = shown ? 'visible' : 'hidden';
-      if (shown && point) occupied.push({ x: point.x + 13, y: point.y, width, height });
-      if (point) { button.style.left = point.x + 'px'; button.style.top = point.y + 'px'; button.style.opacity = String(point.depth); }
+    const bounds = { width: viewport.current?.clientWidth || 1000, height: viewport.current?.clientHeight || 720 };
+    const boxes = positionLabels(buttons.current, positions.current, bounds, mode.current === 'planar', selection.current, hover.current);
+    for (const { path, from, to } of directions.current.values()) {
+      const a = positions.current.get(from), b = positions.current.get(to);
+      const readable = points.length <= 45 || (boxes.has(from) && boxes.has(to));
+      path.setAttribute('d', readable && a?.visible && b?.visible ? directionPath(a, b, boxes) : '');
     }
     const point = positions.current.get(selection.current ?? '');
     if (anchor.current && viewport.current) {
@@ -55,30 +50,41 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
       anchor.current.style.left = (planar ? Math.max(24, viewport.current.clientWidth - 380) : Math.max(24, Math.min(viewport.current.clientWidth - 24, point?.x ?? viewport.current.clientWidth / 2))) + 'px';
       anchor.current.style.top = (planar ? wide ? 62 : Math.max(72, viewport.current.clientHeight - 196) : Math.max(24, Math.min(viewport.current.clientHeight - 24, point?.y ?? viewport.current.clientHeight / 2))) + 'px';
     }
-  }, []);
+  }, [update]);
   const { scene, status, view, retry } = useRelationScene({ host, viewport, graph, active, selectedId, hoveredId, onProject: project, onHover: setCanvas, onSelect: selectNode });
   const transitioning = view.mode === 'entering' || view.mode === 'leaving';
   const planar = view.mode === 'planar';
   const labelIds = useMemo(() => planar && view.ids ? new Set(view.ids)
-    : new Set([...visibleLabels(graph, selectedId, hoveredId), ...(view.ids ?? [])]), [graph, selectedId, hoveredId, planar, view.ids]);
+    : semantic && labels && view.mode === 'spatial' && !selectedId ? labels.ids
+    : new Set([...visibleLabels(graph, selectedId, hoveredId), ...(view.ids ?? [])]), [graph, selectedId, hoveredId, planar, view.ids, view.mode, semantic, labels]);
+  const directEdges = useMemo(() => !focusId ? [] : graph.edges.filter(edge =>
+    (edge.from === focusId || edge.to === focusId) && labelIds.has(edge.from) && labelIds.has(edge.to)),
+  [focusId, graph, labelIds]);
   mode.current = view.mode;
-  useEffect(() => { project([...positions.current.values()]); }, [selectedId, labelIds, project, status, view.mode]);
+  useEffect(() => { project([...positions.current.values()]); }, [selectedId, labelIds, directEdges, project, status, view.mode]);
   useEffect(() => { setDetailsVisible(true); }, [selectedId]);
   useEffect(() => {
     const element = viewport.current;
     const wheel = (event: WheelEvent) => {
       if (!(event.target as Element).closest('.relation-labels')) return;
-      event.preventDefault(); clearHover();
+      event.preventDefault();
       scene.current?.zoom(Math.exp(Math.max(-.3, Math.min(.3, event.deltaY * (event.deltaMode === 1 ? .025 : .0015)))));
     };
+    element?.addEventListener('wheel', zooming, { capture: true, passive: true });
     element?.addEventListener('wheel', wheel, { passive: false });
-    return () => element?.removeEventListener('wheel', wheel);
-  }, [scene, clearHover]);
+    return () => {
+      element?.removeEventListener('wheel', zooming, true);
+      element?.removeEventListener('wheel', wheel);
+    };
+  }, [scene, zooming]);
   useEffect(() => { clearHover(); }, [graph, selectedId, clearHover]);
   useEffect(() => { if (!active) clearHover(); }, [active, clearHover]);
   const point = positions.current.get(hoveredId ?? ''), rect = viewport.current?.getBoundingClientRect();
   const scale = rect && viewport.current?.offsetWidth ? rect.width / viewport.current.offsetWidth : 1;
-  const hoverAnchor = point && rect ? { x: rect.left + point.x * scale, top: rect.top + point.y * scale, bottom: rect.top + point.y * scale + 12 } : null;
+  const hoverAnchor = point && rect ? rect.width / scale >= 900
+    ? { x: point.x * scale < rect.width / 2 ? rect.right - 302 * scale : rect.left + 8 * scale,
+        top: rect.top + 52 * scale, bottom: rect.top + 52 * scale }
+    : { x: rect.left + point.x * scale, top: rect.top + point.y * scale, bottom: rect.top + point.y * scale + 12 } : null;
   return <div className="relation-stage relative min-h-0 min-w-0 flex-1 overflow-hidden" data-presentation={view.mode}
     onKeyDown={event => {
       if (event.defaultPrevented || event.key !== 'Escape' || !selectedId || (event.target as Element).closest('input,[role="menu"]')) return;
@@ -86,7 +92,7 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
       if (detailsVisible) setDetailsVisible(false); else onSelect(null);
     }}>
     <div ref={viewport} className="relation-viewport absolute inset-0 overflow-hidden outline-none" aria-label="关系图画布" aria-busy={transitioning} tabIndex={0}
-      onPointerLeave={() => { setLabel(null); setCanvas(null); }}
+      onPointerDownCapture={beginDrag} onPointerLeave={() => setLabel(null)}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         const arrows: Record<string, [number, number]> = { ArrowLeft: [-.12, 0], ArrowRight: [.12, 0], ArrowUp: [0, -.12], ArrowDown: [0, .12] };
@@ -96,18 +102,24 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
         if (event.key === 'Home') { event.preventDefault(); scene.current?.fit(); }
       }}>
       <div ref={host} className="relation-webgl absolute left-0 top-0" />
+      {!transitioning && directEdges.length > 0 && <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full">
+        {directEdges.map(({ id, kind, from, to }) => <path key={id} data-relation-kind={kind} className="relation-direction"
+          ref={path => { if (path) directions.current.set(id, { path, from, to }); else directions.current.delete(id); }} />)}
+      </svg>}
       <div className="relation-labels pointer-events-none absolute inset-0 overflow-hidden">
         {status === 'ready' ? graph.nodes.filter(node => labelIds.has(node.id)).map(node => <button key={node.id} type="button"
           ref={element => { if (element) buttons.current.set(node.id, element); else buttons.current.delete(node.id); }}
+          data-neighbor={relationships.has(node.id) || undefined}
           data-relation-node={node.id} data-kind={node.kind} data-hovered={node.id === hoveredId || undefined} aria-label={relationNodeLabel(node)} aria-pressed={node.id === selectedId}
-          className="relation-node-label pointer-events-auto absolute flex items-center rounded px-1.5 py-1 text-xs"
+          className="relation-node-label pointer-events-auto absolute left-0 top-0 flex items-center rounded px-1.5 py-1 text-xs"
           disabled={transitioning}
-          title={relationNodeLabel(node)}
-          style={{ visibility: 'hidden' }} onClick={() => selectNode(node.id)}
-          onPointerEnter={() => setLabel(node.id)} onPointerLeave={() => setLabel(null)}
-          onFocus={() => setFocus(node.id)} onBlur={() => setFocus(null)}>
+          style={{ visibility: 'hidden', '--branch-color': node.branch !== undefined ? `var(${branchToken(node.branch)})` : undefined } as CSSProperties}
+          onClick={() => selectNode(node.id)}
+          onPointerEnter={event => { if (!event.buttons && event.pointerType !== 'touch') setLabel(node.id); }}
+          onPointerLeave={() => setLabel(null)}
+          onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setFocus(node.id); }} onBlur={() => setFocus(null)}>
           <RelationIcon kind={node.kind} /><span className="min-w-0 text-left"><span className="block truncate">{node.title}</span>
-            {planar ? <span className="relation-node-caption block truncate">{node.id === selectedId ? '当前对象' : relationships.get(node.id)}</span> : null}</span>
+            {planar || relationships.has(node.id) ? <span className="relation-node-caption block truncate">{node.id === selectedId ? '当前对象' : relationships.get(node.id)}</span> : null}</span>
         </button>) : null}
       </div>
       <Popover open={Boolean(selectedId && renderDetails && detailsVisible && active && (planar || status === 'error' || !graph.nodes.some(node => node.id === selectedId)))} onOpenChange={setDetailsVisible}>
@@ -131,6 +143,9 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
     <div className="relation-map-controls ml-auto flex items-center gap-0.5 rounded-md border bg-popover p-1 shadow-sm">
       {selectedId ? <Button size="sm" variant="ghost" aria-pressed={detailsVisible} onClick={() => setDetailsVisible(value => !value)}><Info size={14} />详情</Button> : null}
       <RelationObjectPicker nodes={graph.nodes} active={active} onSelect={selectNode} />
+      {!selectedId && <Button size="sm" variant={semantic ? 'secondary' : 'ghost'} aria-pressed={semantic} aria-label="语义缩放"
+        title="随缩放依次显示研究方向、论文、笔记标签" disabled={status !== 'ready' || transitioning}
+        onClick={() => setSemantic(!semantic)}>{semantic ? '语义 · ' + (labels?.level ?? '方向') : '语义缩放'}</Button>}
       <span className="mx-1 h-4 border-l" />
       <Button size="icon-sm" variant="ghost" title="缩小" aria-label="缩小关系图" disabled={status !== 'ready' || transitioning} onClick={() => scene.current?.zoom(1.2)}><Minus size={14} /></Button>
       <Button size="icon-sm" variant="ghost" title="放大" aria-label="放大关系图" disabled={status !== 'ready' || transitioning} onClick={() => scene.current?.zoom(.83)}><Plus size={14} /></Button>
@@ -142,7 +157,7 @@ export function RelationCanvas({ graph, selectedId, active = true, onSelect, ren
     </div></div> : null}
     <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
       <span className="rounded bg-card px-2 py-1">{planar ? `拖动平移 · 滚轮缩放 · Esc 收起详情 / 返回总览${view.total > view.shown ? ` · 显示 ${view.shown}/${view.total} 个关联，完整列表见详情` : ''}` : '拖动旋转 · 右键拖动平移 · 滚轮缩放'}</span>
-      <span className="flex gap-3 rounded bg-card px-2 py-1"><span className="relation-legend-tag">● 标签</span><span className="relation-legend-entry">▰ 条目</span><span className="relation-legend-note">◆ 笔记</span></span>
+      <span className="relation-shape-legend flex gap-3 rounded bg-card px-2 py-1"><span>按标签分支着色</span><span className="relation-legend-tag">● 标签</span><span className="relation-legend-entry">▰ 条目</span><span className="relation-legend-note">◆ 笔记</span></span>
     </div>
     {hovered && hoverAnchor && previewVisible && !selectedId && active ? <PointerPreview anchor={hoverAnchor} width={280} role="tooltip">
       <div className="space-y-1 p-1"><div className="flex items-center gap-1.5 text-xs font-medium"><RelationIcon kind={hovered.kind} />{hovered.title}</div>

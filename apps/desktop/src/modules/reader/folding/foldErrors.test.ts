@@ -16,7 +16,7 @@ it.each([
   [new Error('模型返回的内容不是有效 JSON'), '不是有效 JSON'],
   [new Error('fetch failed'), '无法连接'],
   [new FoldGenerationError('save'), '保存失败'],
-  [new FoldGenerationError('configuration'), '配置助手模型'],
+  [new FoldGenerationError('configuration'), '配置阅读详略模型'],
   [new FoldGenerationError('validation'), '未通过原文校验'],
   [Object.assign(new Error('private content'), { name: 'ModelContextLimitError' }), '上下文长度'],
 ])('preserves an actionable safe failure category: %s', (error, expected) => {

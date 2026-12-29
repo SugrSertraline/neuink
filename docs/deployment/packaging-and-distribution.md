@@ -13,11 +13,16 @@
 
 ```powershell
 npm install
-node apps/desktop/scripts/embedding-resources.cjs
 npm --workspace apps/desktop run prepare:browser-reader
 npm run desktop:build
 npm --workspace apps/desktop run tauri -- build
 ```
+
+依赖安装后，`@neuink/desktop` 的 `postinstall` 会自动执行
+`node apps/desktop/scripts/embedding-resources.cjs`：按 `embedding-lock.json`
+从 Hugging Face 固定 revision 下载 embedding 模型并逐文件校验 SHA256，已存在且
+校验一致的文件不会重复下载。离线或下载失败时 `npm install` 会报错终止；可先
+联网重试，或手动运行同一命令补齐后再构建。
 
 前端构建执行 TypeScript 检查和 Vite build。Tauri 配置位于：
 

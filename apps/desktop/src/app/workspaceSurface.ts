@@ -108,9 +108,10 @@ export function workspaceSurfaceReducer(
     case 'reset':
       return initialWorkspaceSurfaceLayout;
     case 'focus':
-      return action.pane === 'right' && !state.right ? state : { ...state, focusedPane: action.pane };
+      return action.pane === state.focusedPane || (action.pane === 'right' && !state.right) ? state : { ...state, focusedPane: action.pane };
     case 'open': {
       if (action.surface.kind === 'empty') return state;
+      if (state[state.focusedPane] === action.surface && (!action.pane || action.pane === state.focusedPane)) return state;
       const pane = state.leftTabs.length ? action.pane ?? state.focusedPane : 'left';
       const otherPane = pane === 'left' ? 'right' : 'left';
       const otherTabs = otherPane === 'left' ? state.leftTabs : state.rightTabs;
@@ -369,8 +370,10 @@ export function surfaceContentKey(surface: WorkspaceSurface) {
   }
 }
 
-export function defaultEntryContentId(entry: Pick<LibraryEntry, 'pdfFileName'>, openPdfByDefault = true) {
-  return openPdfByDefault && entry.pdfFileName ? 'pdf' : 'overview';
+export function defaultEntryContentId(entry: Pick<LibraryEntry, 'pdfFileName'> & Partial<Pick<LibraryEntry, 'status'>>,
+  openPdfByDefault = true) {
+  if (!openPdfByDefault || !entry.pdfFileName) return 'overview';
+  return 'pdf';
 }
 
 export function entryContentSurface(entryId: string, contentId: string, contextTagId?: string): WorkspaceSurface {

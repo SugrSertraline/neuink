@@ -214,9 +214,42 @@ it('keeps tag search, edit and directory navigation independent from the panel c
   expect(onOpenTagDetails).toHaveBeenCalledWith('research');
 });
 
+it.each(['overview', 'pdf', 'reflow'])('keeps the paper summary available in %s without a second editor', activeContentId => {
+  const selectedEntry = { ...entry, createdAt: '2026-10-22T12:00:00', tags: ['研究', '研究/优化', '仿真', '交通'],
+    fields: { '作者': '陈宁、张文', '发表年份': '2025', '期刊／会议名称': '软件学报', 'CCF 等级': 'A', '收录情况': '["SCIE","EI"]',
+      '阅读状态': '精读中', description: '详细描述留在概览中' } };
+  const view = renderSidebar({ entryExplorerOpen: true, activeContentId, selectedEntry });
+  const summary = within(view.getByRole('group', { name: '条目摘要' }));
+  expect(summary.getByText('陈宁、张文')).toBeTruthy();
+  expect(summary.getByText('2025 · 软件学报')).toBeTruthy();
+  expect(summary.getByText('CCF A · SCIE、EI')).toBeTruthy();
+  expect(summary.getByText('已解析')).toBeTruthy();
+  expect(summary.getByText('精读中')).toBeTruthy();
+  expect(summary.getByText(/添加$/)).toBeTruthy();
+  expect(summary.getByRole('button', { name: '查看全部 3 个标签' }).getAttribute('aria-description')).toBe('研究/优化；仿真；交通');
+  expect(summary.queryByText(selectedEntry.fields.description)).toBeNull();
+  expect(summary.queryByRole('textbox')).toBeNull();
+  expect(view.getByText('文档笔记 · 0')).toBeTruthy();
+});
+
+it('uses the description for sparse entries and omits missing dates, tags and reading progress', () => {
+  const selectedEntry = { ...entry, createdAt: 'invalid', fields: { 描述: '按时间顺序对比实验结果。' }, status: 'Parsing' as const };
+  const view = renderSidebar({ entryExplorerOpen: true, activeContentId: 'pdf', selectedEntry });
+  const summary = view.getByRole('group', { name: '条目摘要' });
+  expect(summary.textContent).toBe('可视分析论文按时间顺序对比实验结果。解析中');
+  expect(within(summary).queryByRole('progressbar')).toBeNull();
+});
+
+it('leaves a single edit action in the overview while keeping the reading navigation', () => {
+  const view = renderSidebar({ entryExplorerOpen: true, activeContentId: 'overview', selectedEntry: entry, onEditEntry: vi.fn() });
+  expect(view.queryByRole('button', { name: '编辑条目' })).toBeNull();
+  expect(view.queryByText('暂无属性')).toBeNull();
+  expect(view.getByText('阅读内容')).toBeTruthy();
+});
+
 it('opens the selected entry editor from the details header', () => {
   const onEditEntry = vi.fn();
-  const view = renderSidebar({ entryExplorerOpen: true, selectedEntry: entry, onEditEntry });
+  const view = renderSidebar({ entryExplorerOpen: true, activeContentId: 'pdf', selectedEntry: entry, onEditEntry });
   const button = view.getByRole('button', { name: '编辑条目' });
   expect(button.closest('.side-head')).toBeTruthy();
   fireEvent.click(button);

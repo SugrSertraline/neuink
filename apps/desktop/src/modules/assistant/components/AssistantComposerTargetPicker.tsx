@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export type ComposerPickerKind = 'tag' | 'entry' | 'pdf' | 'note';
@@ -51,8 +51,8 @@ export function AssistantComposerTargetPicker<T>({ items, disabled, onSelect, on
           {option.label}
         </Button>)}
       </div>
-      <Input ref={inputRef} aria-label="搜索所选类型" placeholder={`搜索${kinds.find(option => option.kind === kind)?.label}`} value={query}
-        onChange={event => { setQuery(event.target.value); virtualizer.scrollToOffset(0); }} />
+      <SearchInput inputRef={inputRef} label="搜索所选类型" placeholder={`搜索${kinds.find(option => option.kind === kind)?.label}`} value={query}
+        onValueChange={value => { setQuery(value); virtualizer.scrollToOffset(0); }} />
       <div ref={scrollRef} className="h-56 min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]" role="listbox" aria-label="可选内容">
         {matches.length ? <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map(row => {

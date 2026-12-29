@@ -146,7 +146,7 @@ pub async fn translate_paragraph<R: Runtime>(
         return Err("逐句翻译仅支持正文段落。".into());
     }
     let source = source_text(&segment);
-    if source.trim().is_empty() || source.chars().count() > MAX_PARAGRAPH_CHARS {
+    if !super::has_translation_text(&source) || source.chars().count() > MAX_PARAGRAPH_CHARS {
         return Err("请选择非空且不超过 200000 字符的正文片段。".into());
     }
     // Incremental requests may reuse the document translation, but never stale source text.

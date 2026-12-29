@@ -27,12 +27,11 @@ function view(entryId = 'entry-1') {
   </ToastContext.Provider>;
 }
 async function openPreview() {
-  const summary = await screen.findByText('查看 2 项内容检查结果');
-  fireEvent.click(summary);
+  const results = await screen.findByRole('region', { name: '内容检查结果' });
   const trigger = screen.getByRole('button', { name: '预览第 2 页的第 1 项检查内容' });
   trigger.focus();
   fireEvent.click(trigger);
-  return { trigger, details: summary.closest('details')! };
+  return { trigger, results };
 }
 beforeAll(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -50,9 +49,9 @@ afterEach(cleanup);
 describe('paper export inspection preview', () => {
   it('loads only on click, opens an image, and returns to the expanded inspection with focus', async () => {
     render(view());
-    await screen.findByText('查看 2 项内容检查结果');
+    await screen.findByText('内容检查结果（2）');
     expect(mocks.preview).not.toHaveBeenCalled();
-    const { trigger, details } = await openPreview();
+    const { trigger, results } = await openPreview();
     await screen.findByText('图注保留');
     expect(mocks.preview).toHaveBeenCalledWith({ root: 'C:/library', entry_id: 'entry-1', kind: 'source',
       options: DEFAULT_EXPORT_OPTIONS, expected_fingerprint: 'inspected', segment_uid: 's1' });
@@ -64,7 +63,7 @@ describe('paper export inspection preview', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '检查内容预览' })).toBeNull());
     expect(screen.getByRole('dialog', { name: '导出论文内容' })).toBeTruthy();
-    expect(details.open).toBe(true);
+    expect(screen.getByRole('region', { name: '内容检查结果' })).toBe(results);
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(mocks.close).not.toHaveBeenCalled();
     expect(mocks.export).not.toHaveBeenCalled();

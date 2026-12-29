@@ -8,7 +8,7 @@ use super::{
 };
 
 #[test]
-fn creates_entry_from_result_directory() {
+fn creating_from_a_result_directory_keeps_the_paper_syncable() {
     let root = tempfile::tempdir().unwrap();
     let workspace_root = root.path().join("workspace");
     let workspace = neuink_workspace::Workspace::create(&workspace_root).unwrap();
@@ -38,7 +38,11 @@ fn creates_entry_from_result_directory() {
         "Hello MinerU"
     );
     assert!(result.entry.pdf.is_some());
-    assert_eq!(workspace.mineru_matches().unwrap()[&source_id], result.entry.id);
+    assert!(!workspace.mineru_matches().unwrap().contains_key(&source_id));
+    let inventory = neuink_workspace::sync_inventory::preview(workspace.layout().root()).unwrap();
+    assert!(inventory.entries.iter().any(|paper| {
+        paper.entry_id == result.entry.id.as_str() && paper.issue.is_none()
+    }));
 }
 
 #[test]

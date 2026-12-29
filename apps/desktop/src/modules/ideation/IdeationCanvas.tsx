@@ -2,7 +2,6 @@ import { addLineBridges } from './lineBridges';
 import { PopoverAnchor } from '@/components/ui/popover';
 import { CardTypeLabel } from './CardTypeLabel';
 import { PaperCardBody } from './PaperCardBody';
-import { compactCardLabels } from './cardPresentation';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from 'react';
 import { GitFork, GripVertical, Link2, LockKeyhole, Minus, Eye, Plus, Scan, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -23,7 +22,7 @@ const initialView = { x: 0, y: 0, scale: 1 };
 type Gesture = { pointer: number; startX: number; startY: number; nodeId?: string; x: number; y: number; uiScale: number; originalView: IdeationViewport };
 
 /** Canvas owns pan, zoom and movement; only completed gestures are persisted. No scrolling surface. */
-export function IdeationCanvas({ nodes, links, slots = [], activeSlot, viewport, selectedNodeId, selectedLinkId, connecting, onSelectNode, onEditNode, onRemoveNode, onSelectLink, onConnect, onCancelConnect, onMove, onViewport, onDropCard, onBrowse, onClearSelection, onSelectSlot, onCreateProblem, routes, layoutVersion, onArrange, workspaceRoot, boardId, branchSourceId, showBranchPopover, onRequestBranch, onOpenBranches, onCanvasWidth, onWriteSlot, onDeleteSlot }: {
+export function IdeationCanvas({ nodes, links, slots = [], activeSlot, viewport, selectedNodeId, selectedLinkId, connecting, onSelectNode, onEditNode, onRemoveNode, onSelectLink, onConnect, onCancelConnect, onMove, onDropCard, onBrowse, onClearSelection, onSelectSlot, onCreateProblem, routes, layoutVersion, onArrange, workspaceRoot, boardId, branchSourceId, showBranchPopover, onRequestBranch, onOpenBranches, onCanvasWidth, onWriteSlot, onDeleteSlot }: {
   onDeleteSlot?: (slot: BranchSlot) => void;
   onWriteSlot?: (slot: BranchSlot) => void;
   onCanvasWidth: (width: number) => void;

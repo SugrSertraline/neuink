@@ -7,31 +7,63 @@ import { ViewportOverlay } from './viewport-overlay';
 export type PreviewAnchor = { x: number; right?: number; top: number; bottom: number };
 const MARGIN = 12;
 const GAP = 8;
+// The PDF drag grip and record button sit immediately outside the block.
+const BLOCK_SIDE_GAP = 36 + GAP;
 
-/** A PDF block is selectable content, so an interactive preview must stay outside it. */
-export function placeBlockPreview(anchor: PreviewAnchor & { right: number }, size: { width: number; height: number }, viewport: { width: number; height: number }) {
-  const width = Math.max(0, viewport.width - MARGIN * 2);
-  const height = Math.max(0, viewport.height - MARGIN * 2);
-  const preferredWidth = Math.min(size.width, width);
-  const minimumWidth = Math.min(240, preferredWidth);
-  const minimumHeight = Math.min(80, size.height);
+type Rect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+export type PreviewArea = { bounds: Rect; avoid: Rect[] };
+
+/** Keep the interactive surface in its own reading pane, clear of the block and controls. */
+export function placeBlockPreview(anchor: PreviewAnchor & { right: number }, size: { width: number; height: number },
+  viewport: { width: number; height: number }, area?: PreviewArea | null) {
+  const left = Math.max(0, area?.bounds.left ?? 0) + MARGIN;
+  const right = Math.min(viewport.width, area?.bounds.right ?? viewport.width) - MARGIN;
+  const top = Math.max(0, area?.bounds.top ?? 0) + MARGIN;
+  const bottom = Math.min(viewport.height, area?.bounds.bottom ?? viewport.height) - MARGIN;
+  const width = Math.min(size.width, right - left);
+  const minWidth = Math.min(240, width);
+  const minHeight = Math.min(80, size.height);
+  const pane = { left, right, top, bottom };
   const spaces = [
-    { side: 'below', left: MARGIN, top: Math.max(MARGIN, anchor.bottom + GAP), width, height: viewport.height - MARGIN - Math.max(MARGIN, anchor.bottom + GAP) },
-    { side: 'above', left: MARGIN, top: MARGIN, width, height: Math.min(viewport.height - MARGIN, anchor.top - GAP) - MARGIN },
-    { side: 'right', left: Math.max(MARGIN, anchor.right + GAP), top: MARGIN, width: viewport.width - MARGIN - Math.max(MARGIN, anchor.right + GAP), height },
-    { side: 'left', left: MARGIN, top: MARGIN, width: Math.min(viewport.width - MARGIN, anchor.x - GAP) - MARGIN, height },
-  ].map(space => ({ ...space, width: Math.min(preferredWidth, space.width) }))
-    .filter(space => space.width >= minimumWidth && space.height >= minimumHeight && space.width > 0 && space.height > 0)
-    .sort((a, b) => b.width * Math.min(size.height, b.height) - a.width * Math.min(size.height, a.height));
-  const space = spaces[0];
+    { ...pane, side: 'below', top: Math.max(top, anchor.bottom + GAP, anchor.top + BLOCK_SIDE_GAP) },
+    { ...pane, side: 'above', bottom: Math.min(bottom, anchor.top - GAP) },
+    { ...pane, side: 'right', left: Math.max(left, anchor.right + BLOCK_SIDE_GAP) },
+    { ...pane, side: 'left', right: Math.min(right, anchor.x - BLOCK_SIDE_GAP) },
+  ];
+  const fits = (r: Rect) => r.right > r.left && r.bottom > r.top &&
+    r.right - r.left >= minWidth && r.bottom - r.top >= minHeight;
+  const score = (r: Rect) => {
+    // Prefer keeping the pointer path short over jumping past another row of controls.
+    const distance = Math.max(0, anchor.x - r.right, r.left - anchor.right, anchor.top - r.bottom, r.top - anchor.bottom);
+    const visibleArea = Math.min(width, r.right - r.left) * Math.min(size.height, r.bottom - r.top);
+    return visibleArea / (1 + distance / Math.max(1, size.height));
+  };
+  const best = (a: Rect, b: Rect) => score(b) - score(a);
+  // Keep just one free rectangle per side so adding many notes never multiplies the search.
+  let free = spaces.filter(fits);
+  for (const obstacle of area?.avoid ?? []) {
+    free = free.flatMap(r => {
+      if (obstacle.right + GAP <= r.left || obstacle.left - GAP >= r.right ||
+          obstacle.bottom + GAP <= r.top || obstacle.top - GAP >= r.bottom) return [r];
+      return [
+        { ...r, left: obstacle.right + GAP },
+        { ...r, right: obstacle.left - GAP },
+        { ...r, top: obstacle.bottom + GAP },
+        { ...r, bottom: obstacle.top - GAP },
+      ].filter(fits).sort(best).slice(0, 1);
+    });
+  }
+  const space = free.sort(best)[0];
   if (!space) return null;
-  const shownHeight = Math.min(size.height, space.height);
+  const shownWidth = Math.min(width, space.right - space.left);
+  const maxHeight = space.bottom - space.top;
+  const shownHeight = Math.min(size.height, maxHeight);
   return {
-    side: space.side, width: space.width, maxHeight: space.height,
-    left: space.side === 'left' ? Math.min(viewport.width - MARGIN, anchor.x - GAP) - space.width
-      : space.side === 'right' ? space.left : clamp(anchor.x, MARGIN, viewport.width - MARGIN - space.width),
-    top: space.side === 'above' ? space.top + space.height - shownHeight
-      : space.side === 'below' ? space.top : clamp(anchor.top, MARGIN, viewport.height - MARGIN - shownHeight),
+    side: space.side, width: shownWidth, maxHeight, minTop: space.top, bottom: space.bottom,
+    left: space.side === 'left' ? space.right - shownWidth : space.side === 'right' ? space.left
+      : clamp(anchor.x, space.left, space.right - shownWidth),
+    top: space.side === 'above' ? space.bottom - shownHeight
+      : space.side === 'below' ? space.top : clamp(anchor.top, space.top, space.bottom - shownHeight),
   };
 }
 
@@ -55,12 +87,15 @@ function clamp(value: number, min: number, max: number) { return Math.max(min, M
  * Pointer movement updates only this DOM node, never a whole PDF/reflow document.
  */
 export function PointerPreview({
-  anchor, width, maxHeight, interactive = false, onMoveReady, className, children, ...props
+  anchor, width, maxHeight, interactive = false, getScrollFallback, getBlockArea, onMoveReady, inert, className, children, ...props
 }: Omit<ComponentProps<'div'>, 'style'> & {
   anchor: PreviewAnchor;
   width: number;
   maxHeight?: number;
   interactive?: boolean;
+  inert?: boolean;
+  getScrollFallback?: () => HTMLElement | null;
+  getBlockArea?: () => PreviewArea | null;
   onMoveReady?: (move: (anchor: PreviewAnchor) => void) => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -70,6 +105,8 @@ export function PointerPreview({
   widthRef.current = width;
   const maxHeightRef = useRef(maxHeight);
   maxHeightRef.current = maxHeight;
+  const blockAreaRef = useRef(getBlockArea);
+  blockAreaRef.current = getBlockArea;
   const repositionRef = useRef(() => {});
 
   useLayoutEffect(() => {
@@ -89,7 +126,13 @@ export function PointerPreview({
       const logical = { x: (physical.x - rect.left) / scale, top: (physical.top - rect.top) / scale, bottom: (physical.bottom - rect.top) / scale };
       if (physical.right !== undefined) {
         const anchor = { ...logical, right: (physical.right - rect.left) / scale };
-        const space = placeBlockPreview(anchor, { width: nextWidth, height: surface.getBoundingClientRect().height / scale }, bounds);
+        const area = blockAreaRef.current?.();
+        const convert = (r: Rect) => ({
+          left: (r.left - rect.left) / scale, right: (r.right - rect.left) / scale,
+          top: (r.top - rect.top) / scale, bottom: (r.bottom - rect.top) / scale,
+        });
+        const space = placeBlockPreview(anchor, { width: nextWidth, height: surface.getBoundingClientRect().height / scale },
+          bounds, area && { bounds: convert(area.bounds), avoid: area.avoid.map(convert) });
         // A block filling the viewport has no safe hover surface. Its explicit
         // context menu remains available; never cover its text with a hit target.
         if (!space) { surface.hidden = true; return; }
@@ -97,8 +140,8 @@ export function PointerPreview({
         surface.style.maxHeight = `${Math.min(space.maxHeight, maxHeightRef.current ?? Infinity)}px`;
         const height = surface.getBoundingClientRect().height / scale;
         surface.style.left = `${space.left}px`;
-        surface.style.top = `${space.side === 'above' ? Math.min(bounds.height - MARGIN, anchor.top - GAP) - height
-          : space.side === 'below' ? space.top : clamp(anchor.top, MARGIN, bounds.height - MARGIN - height)}px`;
+        surface.style.top = `${space.side === 'above' ? space.bottom - height
+          : space.side === 'below' ? space.top : clamp(anchor.top, space.minTop, space.bottom - height)}px`;
         return;
       }
       const position = placePointerPreview(logical, { width: nextWidth, height: surface.getBoundingClientRect().height / scale }, bounds);
@@ -124,6 +167,28 @@ export function PointerPreview({
   }, [onMoveReady]);
 
   useLayoutEffect(() => { anchorRef.current = anchor; repositionRef.current(); }, [anchor, width, maxHeight]);
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!interactive || !surface) return;
+    const scrollPreview = (event: WheelEvent) => {
+      if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey
+        || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !event.deltaY) return;
+      const scrollOwner = surface.scrollHeight > surface.clientHeight ? surface : getScrollFallback?.();
+      if (!scrollOwner) return;
+      const limit = scrollOwner.scrollHeight - scrollOwner.clientHeight;
+      if (limit <= 0) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollOwner.clientHeight : 1;
+      // This portal owns vertical scrolling while the pointer is inside the card.
+      event.preventDefault();
+      event.stopPropagation();
+      scrollOwner.scrollTop = clamp(scrollOwner.scrollTop + event.deltaY * unit, 0, limit);
+    };
+    surface.addEventListener('wheel', scrollPreview, { passive: false });
+    return () => surface.removeEventListener('wheel', scrollPreview);
+  }, [getScrollFallback, interactive]);
+  useLayoutEffect(() => {
+    surfaceRef.current?.toggleAttribute('inert', Boolean(inert));
+  }, [inert]);
   if (typeof document === 'undefined') return null;
   return createPortal(<ViewportOverlay enabled layer="reader-preview" ref={viewportRef} interactive={interactive}>
     <div {...props} ref={surfaceRef} data-slot="pointer-preview" data-hover-surface="true"

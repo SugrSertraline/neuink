@@ -1,4 +1,4 @@
-use super::{authenticated, scheduler, tasks, Account};
+use super::{credentials, scheduler, tasks, Account};
 use neuink_sync::SyncClient;
 use neuink_workspace::Workspace;
 use serde_json::{json, Value};
@@ -30,8 +30,12 @@ pub(super) async fn run<R: Runtime>(
     {
         return Err("当前账号与此资料库绑定不一致".into());
     }
-    let generation = scheduler::generation(&root)?;
+    // A rejected concurrent manual run must not invalidate the active run's backoff.
     let mut running = tasks::begin(root.clone())?;
+    if !automatic {
+        scheduler::reset(&root)?;
+    }
+    let generation = scheduler::generation(&root)?;
     let _ = app.emit(
         "cloud-sync-task",
         json!({"root":root, "automatic":automatic, "task":tasks::status(&root)?}),
@@ -51,7 +55,7 @@ pub(super) async fn run<R: Runtime>(
         biased;
         _ = running.cancellation.changed() => (Err("已取消本次同步".into()), true),
         result = async {
-            let session = authenticated(account, &client).await?;
+            let (session, client) = credentials::session_client(app, account, &client).await?;
             drop(guard);
             if !automatic || neuink_sync::workspace_sync::local_audit_due(&workspace) {
                 neuink_sync::workspace_sync::invalidate_local_observation(&workspace)?;

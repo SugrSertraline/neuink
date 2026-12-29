@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWorkspace } from './useWorkspace';
 
 const api = vi.hoisted(() => ({ openDevWorkspace: vi.fn(), switchWorkspaceRoot: vi.fn(),
+  purgeEntry: vi.fn(), purgeTrashItem: vi.fn(), emptyEntryTrash: vi.fn(),
   listAnnotations: vi.fn(), listTrashItems: vi.fn(), listEntries: vi.fn(), listTrashedEntries: vi.fn() }));
 vi.mock('../ipc/workspaceApi', async original => ({ ...await original<typeof import('../ipc/workspaceApi')>(), ...api }));
 vi.mock('../ipc/tagReadingApi', () => ({
@@ -23,7 +24,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   api.openDevWorkspace.mockResolvedValue(workspace('A'));
   api.switchWorkspaceRoot.mockImplementation(async root => workspace(root));
-  api.listAnnotations.mockImplementation(async root => [{ id: `annotation-${root}` }]);
   api.listTrashItems.mockImplementation(async root => [{ id: `trash-${root}` }]);
   api.listEntries.mockImplementation(async root => [entry(root)]);
   api.listTrashedEntries.mockResolvedValue([]);
@@ -31,24 +31,55 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('workspace request ownership', () => {
-  it('does not publish old annotations or trash after switching libraries', async () => {
-    const annotations = deferred<unknown[]>(), trash = deferred<unknown[]>();
-    api.listAnnotations.mockImplementation(root => root === 'A' ? annotations.promise : Promise.resolve([{ id: 'annotation-B' }]));
+  it('removes committed trash rows immediately, merging repeated reads and keeping refresh failures separate', async () => {
+    api.openDevWorkspace.mockResolvedValue({ ...workspace('A'), trashed_entries: [entry('old')] });
+    api.listTrashItems.mockResolvedValueOnce([
+      { entry_id: 'old', kind: 'entry' }, { entry_id: 'old', kind: 'annotation', trash_id: 'child' },
+      { entry_id: 'A', kind: 'highlight', trash_id: 'first' }, { entry_id: 'A', kind: 'annotation', trash_id: 'second' }
+    ]).mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(useWorkspace);
+    await waitFor(() => expect(result.current.trashItems).toHaveLength(4));
+    await act(async () => {
+      await result.current.purgeWorkspaceEntry('old');
+      await result.current.purgeWorkspaceTrashItem('A', 'first');
+    });
+    expect(result.current.trashedEntries).toEqual([]);
+    expect(result.current.trashItems.map(row => row.trash_id)).toEqual(['second']);
+    await act(async () => { await result.current.emptyWorkspaceEntryTrash('A'); });
+    expect(result.current.trashItems).toEqual([]);
+    await waitFor(() => expect(result.current.error).toContain('删除已完成'));
+    expect(api.listTrashItems).toHaveBeenCalledTimes(2);
+    expect(api.purgeEntry).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a late deletion from a previous workspace', async () => {
+    const pending = deferred<void>();
+    api.purgeEntry.mockReturnValue(pending.promise);
+    const { result } = renderHook(useWorkspace);
+    await waitFor(() => expect(result.current.root).toBe('A'));
+    const purge = result.current.purgeWorkspaceEntry('old');
+    await act(() => result.current.switchWorkspaceRoot('B'));
+    await act(async () => { pending.resolve(); await purge; });
+    expect(result.current.trashItems).toEqual([{ id: 'trash-B' }]);
+    expect(api.listTrashItems).toHaveBeenCalledTimes(2);
+  });
+  it('skips the unused annotation catalog and does not publish old trash after switching libraries', async () => {
+    const trash = deferred<unknown[]>();
     api.listTrashItems.mockImplementation(root => root === 'A' ? trash.promise : Promise.resolve([{ id: 'trash-B' }]));
     const { result } = renderHook(useWorkspace);
     await waitFor(() => expect(result.current.root).toBe('A'));
     await act(() => result.current.switchWorkspaceRoot('B'));
-    await act(async () => { annotations.resolve([{ id: 'annotation-A' }]); trash.resolve([{ id: 'trash-A' }]); });
-    expect(result.current.annotationRecords).toEqual([{ id: 'annotation-B' }]);
+    await act(async () => { trash.resolve([{ id: 'trash-A' }]); });
+    expect(api.listAnnotations).not.toHaveBeenCalled();
     expect(result.current.trashItems).toEqual([{ id: 'trash-B' }]);
   });
   it('does not display an error from an abandoned library', async () => {
-    const annotations = deferred<unknown[]>();
-    api.listAnnotations.mockImplementation(root => root === 'A' ? annotations.promise : Promise.resolve([]));
+    const trash = deferred<unknown[]>();
+    api.listTrashItems.mockImplementation(root => root === 'A' ? trash.promise : Promise.resolve([]));
     const { result } = renderHook(useWorkspace);
     await waitFor(() => expect(result.current.root).toBe('A'));
     await act(() => result.current.switchWorkspaceRoot('B'));
-    await act(async () => annotations.reject(new Error('A is unavailable')));
+    await act(async () => trash.reject(new Error('A is unavailable')));
     expect(result.current.error).toBeNull();
     expect(result.current.status).toBe('ready');
   });
@@ -87,23 +118,22 @@ describe('workspace request ownership', () => {
   });
   it('does not revive a response from a previous visit to the same library', async () => {
     const old = deferred<unknown[]>();
-    api.listAnnotations.mockReturnValueOnce(old.promise);
+    api.listTrashItems.mockReturnValueOnce(old.promise);
     const { result } = renderHook(useWorkspace);
     await waitFor(() => expect(result.current.root).toBe('A'));
     await act(() => result.current.switchWorkspaceRoot('B'));
     await act(() => result.current.switchWorkspaceRoot('A'));
     await act(async () => old.resolve([{ id: 'old-visit-A' }]));
-    expect(result.current.annotationRecords).toEqual([{ id: 'annotation-A' }]);
+    expect(result.current.trashItems).toEqual([{ id: 'trash-A' }]);
   });
-  it('lets a manual refresh supersede the pending initial catalog reads', async () => {
-    const oldAnnotations = deferred<unknown[]>(), oldTrash = deferred<unknown[]>();
-    api.listAnnotations.mockReturnValueOnce(oldAnnotations.promise);
+  it('lets a manual refresh supersede the pending initial trash read', async () => {
+    const oldTrash = deferred<unknown[]>();
     api.listTrashItems.mockReturnValueOnce(oldTrash.promise);
     const { result } = renderHook(useWorkspace);
     await waitFor(() => expect(result.current.root).toBe('A'));
-    await act(async () => { await result.current.refreshAnnotationCatalog(); await result.current.refreshTrashItems(); });
-    await act(async () => { oldAnnotations.resolve([{ id: 'stale' }]); oldTrash.resolve([{ id: 'stale' }]); });
-    expect(result.current.annotationRecords).toEqual([{ id: 'annotation-A' }]);
+    await act(async () => { await result.current.refreshTrashItems(); });
+    await act(async () => { oldTrash.resolve([{ id: 'stale' }]); });
+    expect(api.listAnnotations).not.toHaveBeenCalled();
     expect(result.current.trashItems).toEqual([{ id: 'trash-A' }]);
   });
 });

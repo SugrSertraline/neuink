@@ -33,9 +33,9 @@ pub(super) fn observe_with_progress(
     super::local_change_stamp(workspace)?;
     let audit = candidates::begin(workspace, binding)?;
     if audit { neuink_workspace::sync_export::invalidate_incremental_cache(workspace.layout().root()).map_err(|e| e.to_string())?; }
-    let events = workspace.pending_content_events().map_err(|e| e.to_string())?;
+    let events = workspace.pending_content_targets().map_err(|e| e.to_string())?;
     let mut affected = BTreeSet::new();
-    for event in &events { affected.extend(event.affected_entities().map_err(|e| e.to_string())?); }
+    for event in &events { affected.extend(event.entities.iter().cloned()); }
     let mut documents = BTreeMap::new();
     for document in neuink_workspace::sync_export::export_collections(workspace.layout().root()).map_err(|e| e.to_string())? {
         documents.insert(document.entity_id.clone(), document);
@@ -165,8 +165,7 @@ pub(super) fn observe_with_progress(
     }
     // Files are staged and observations committed before save-event handoff.
     for event in events.into_iter().filter(|_| stage) {
-        let affected = event.affected_entities().map_err(|e| e.to_string())?;
-        if !affected.is_empty() && affected.is_subset(&scan.ready) {
+        if !event.entities.is_empty() && event.entities.is_subset(&scan.ready) {
             workspace
                 .acknowledge_content_event(binding, &event.event_id)
                 .map_err(|e| e.to_string())?;
@@ -235,6 +234,40 @@ mod tests {
                 "translated_text": text, "status": "translated", "error": null, "updated_at": "2026-01-01T00:00:00Z"}]
         })).unwrap();
         workspace.write_entry_translation(&paper.entry_id, &value).unwrap();
+    }
+
+    #[test]
+    fn repeated_translation_saves_freeze_only_latest_content_per_paper() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::create(dir.path()).unwrap();
+        let binding = super::super::test_support::binding();
+        // Create the fixtures before binding so only translation saves enter the journal.
+        let papers: Vec<_> = (0..3).map(|_| paper_fixture::paper(&workspace)).collect();
+        workspace.bind_sync(&binding).unwrap();
+        for revision in 0..12 {
+            for paper in &papers {
+                save_translation(&workspace, paper, &format!("saved revision {revision}"));
+            }
+        }
+        let before = workspace.pending_content_targets().unwrap();
+        assert_eq!(before.len(), 36);
+        let mut replica = super::super::test_support::replica(&workspace, &binding);
+        let scan = observe(&workspace, &mut replica, &binding, true).unwrap();
+        assert!(scan.failures.is_empty(), "{:?}", scan.failures);
+        assert!(workspace.pending_content_targets().unwrap().is_empty());
+        let pending = replica.pending().unwrap();
+        for paper in papers {
+            let id = format!("translation:{}", paper.entry_id);
+            let mut uploads = pending.iter().filter(|op| op.object_id == id);
+            let neuink_sync_protocol::Mutation::Put { content } = &uploads.next().unwrap().mutation else {
+                panic!("expected translation put")
+            };
+            assert!(uploads.next().is_none());
+            let document = wire::decode(content).unwrap();
+            let resource = document.resources.iter().find(|r| r.name == "translation.json").unwrap();
+            let bytes = workspace.read_sync_resource(&binding, resource).unwrap();
+            assert!(String::from_utf8(bytes).unwrap().contains("saved revision 11"));
+        }
     }
 
     #[test]

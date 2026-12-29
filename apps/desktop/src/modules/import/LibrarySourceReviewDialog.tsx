@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useDialogCompletion } from '@/shared/hooks/useDialogCompletion';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
 import type { LibrarySourceChange, LibrarySourceSync } from './useLibrarySourceSync';
@@ -16,6 +17,19 @@ export function LibrarySourceReviewDialog({ open, onOpenChange, sync, entries, o
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const complete = useDialogCompletion(onOpenChange);
+  const needsReview = Boolean(sync.error || sync.truncated || sync.issues.length || sync.changes.some(change => !change.fingerprint));
+  const acknowledge = (change: LibrarySourceChange) => {
+    if (busyId || !change.fingerprint) return;
+    try {
+      sync.acknowledge(change);
+    } catch {
+      setActionError('核对记录保存失败，请重试。');
+      return;
+    }
+    setActionError(null);
+    if (sync.changes.length === 1 && !needsReview && !sync.running) complete('来源更新已核对');
+  };
   const entryById = new Map(entries.map(entry => [entry.id, entry]));
   const run = async (id: string, action: () => Promise<void>) => {
     setBusyId(id); setActionError(null);
@@ -36,9 +50,9 @@ export function LibrarySourceReviewDialog({ open, onOpenChange, sync, entries, o
         {!sync.running && sync.changes.length === 0 && sync.issues.length === 0 && !sync.error && <p className="py-6 text-center text-sm text-muted-foreground">已检查，没有需要处理的来源变化。</p>}
         {sync.changes.length > 0 && <section className="space-y-2" aria-label="已更新的来源论文">
           <p className="text-xs font-medium">{sync.changes.length} 篇来源内容有更新</p>
-          {sync.changes.map((change, index) => <SourceChangeRow key={`${change.source}:${change.entryId}:${index}`} change={change} entry={entryById.get(change.entryId)} busy={busyId === change.entryId}
+          {sync.changes.map((change, index) => <SourceChangeRow key={`${change.source}:${change.entryId}:${index}`} change={change} entry={entryById.get(change.entryId)} busy={Boolean(busyId)}
             onOpen={() => { onOpenChange(false); onOpenEntry(change.entryId); }}
-            onAcknowledge={() => sync.acknowledge(change)}
+            onAcknowledge={() => acknowledge(change)}
             onApplyTitle={() => run(change.entryId, () => onApplyTitle(change.entryId, change.sourceTitle))}
             onApplyField={(key, value) => run(change.entryId, () => onApplyField(change.entryId, key, value))}
             onApplyPdfName={name => run(change.entryId, () => onApplyPdfName(change.entryId, name))} />)}
@@ -54,7 +68,10 @@ export function LibrarySourceReviewDialog({ open, onOpenChange, sync, entries, o
         </section>}
         {actionError && <p role="alert" className="text-xs text-destructive">{actionError}</p>}
       </DialogBody>
-      <DialogFooter><Button variant="outline" onClick={sync.refresh} disabled={sync.running}>重新检查</Button><Button onClick={() => onOpenChange(false)}>完成</Button></DialogFooter>
+      <DialogFooter>
+        {needsReview && <Button variant="outline" onClick={sync.refresh} disabled={sync.running || Boolean(busyId)}>重新检查</Button>}
+        <Button variant="outline" onClick={() => onOpenChange(false)}>关闭</Button>
+      </DialogFooter>
     </DialogContent>
   </Dialog>;
 }

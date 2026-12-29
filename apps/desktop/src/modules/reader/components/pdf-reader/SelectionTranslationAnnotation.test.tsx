@@ -76,6 +76,8 @@ describe('add selection translation to highlight annotation', () => {
     ui.unmount();
     const failed = render(view({ autoTranslate: true, onApply, onTranslate: vi.fn().mockRejectedValue(new Error('network')) }));
     await failed.findByRole('alert');
+    expect(failed.queryByText('暂无译文')).toBeNull();
+    expect(failed.getByRole('button', { name: '重试翻译' })).toBeTruthy();
     expect(failed.queryByRole('button', { name: '添加到高亮批注' })).toBeNull();
     failed.unmount();
     const readOnly = render(view({ autoTranslate: true, onTranslate: vi.fn().mockResolvedValue('只读译文') }));

@@ -4,8 +4,7 @@ import {
   EyeOff,
   FilePlus2,
   Network,
-  RefreshCw,
-  Trash2
+  RefreshCw
 } from 'lucide-react';
 import {
   useEffect,
@@ -15,6 +14,7 @@ import {
 } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useInlineVenueRatings } from '@/modules/library/components/useVenueDraft';
 import { readFieldDefinitions, updateEntryField, type FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
@@ -35,11 +35,13 @@ import { TrashItemsView } from './TrashItemsView';
 import { WorkspaceTrashView } from './WorkspaceTrashView';
 import { EmptyWorkspaceTrashButton } from './EmptyWorkspaceTrashButton';
 import { LibraryHeading } from './LibraryHeading';
+import { LibraryHeadingAction } from './LibraryHeadingActions';
 import { TagNotesList } from '@/modules/notes/components/TagNotesList';
 import { CreateTagNoteButton } from '@/modules/notes/components/CreateTagNoteButton';
 import { useWorkspaceNotes } from '@/modules/notes/WorkspaceNotesContext';
 import type { EntryLibraryColumnId } from './useEntryLibraryColumnWidths';
-import { ENTRY_LIBRARY_COLUMNS } from './LibraryPaperTable';
+import { LibraryCloudContents } from '@/modules/library/components/LibraryCloudContents';
+import { ENTRY_LIBRARY_COLUMNS, fieldColumnId, primaryLibraryFields } from './LibraryPaperTable';
 import { LibraryPapers } from './LibraryPapers';
 import { LibraryTagNavigation } from './LibraryTagNavigation';
 import { LibraryPaperToolbar, type PaperSource } from './LibraryPaperToolbar';
@@ -102,6 +104,7 @@ type EntryLibraryViewProps = {
     entryId: string,
     request: { fields: Record<string, string>; tagPaths: string[]; title: string }
   ) => Promise<unknown> | unknown;
+  visible?: boolean;
   standalone?: boolean;
 };
 
@@ -147,6 +150,7 @@ export function EntryLibraryView({
   onSelectEntry,
   onSelectTag,
   onUpdateEntry,
+  visible = true,
   standalone = false
 }: EntryLibraryViewProps) {
   const { appearance, libraryDisplay } = useAppearance();
@@ -161,6 +165,14 @@ export function EntryLibraryView({
   const sort: LibraryEntrySort = explicitSort ?? { by: libraryView === 'recent' ? 'recent' : 'created', direction: 'desc' };
   const { by: sortBy, direction: sortDirection } = sort;
   const [sourceFilter, setSourceFilter] = useState<PaperSource>('all');
+  const [cloudRoot, setCloudRoot] = useState<string | null>(null);
+  const cloudTrigger = useRef<HTMLElement | null>(null);
+  const browsingCloud = Boolean(cloudRoot && cloudRoot === workspaceRoot && visible && status === 'ready' && libraryView !== 'trash');
+  useEffect(() => { setCloudRoot(null); }, [workspaceRoot, libraryView, filterResetKey, activeTag, visible, section, status]);
+  const closeCloud = () => {
+    setCloudRoot(null);
+    requestAnimationFrame(() => cloudTrigger.current?.focus({ preventScroll: true }));
+  };
   const entrySources = librarySourceCatalog?.sources ?? {};
   const enabledSources = librarySourceSync?.enabledSources ?? { zotero: true, mineru: true };
   const selectedSource = (sourceFilter === 'zotero' && !enabledSources.zotero) || (sourceFilter === 'mineru' && !enabledSources.mineru) ? 'all' : sourceFilter;
@@ -182,9 +194,9 @@ export function EntryLibraryView({
   const [tagsOnly, setTagsOnly] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('neuink.entryLibraryTagsOnly') === 'true');
   const [showTagNavigation, setShowTagNavigation] = useState(readStoredShowTagNavigation);
   const [tagScope, setTagScope] = useState<EntryLibraryTagScope>(readStoredEntryLibraryTagScope);
-  const [visibleColumns, setVisibleColumns] = useState<Set<EntryLibraryColumnId>>(readStoredEntryLibraryColumns);
+  const [savedColumns, setVisibleColumns] = useState(readStoredEntryLibraryColumns);
   const [pinnedEdges, setPinnedEdges] = useState<Set<EntryLibraryPinnedEdge>>(readStoredEntryLibraryPinnedEdges);
-  const { states: readingStates } = useLibraryReadingStates(workspaceRoot, libraryView !== 'trash');
+  const { states: readingStates } = useLibraryReadingStates(workspaceRoot, visible && !browsingCloud && libraryView !== 'trash');
   const [dialog, setDialog] = useState<{ action: 'move-to-trash' | 'purge'; entry: LibraryEntry } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const { draggingEntryId, entryDragPreview, entryDragHandlers, consumeDragClick } = useLibraryEntryDrag(
@@ -213,6 +225,14 @@ export function EntryLibraryView({
     const hidden = new Set(definitions.filter(value => value.hidden).map(value => value.name));
     return [...new Set([...definitions.filter(value => !value.hidden).map(value => value.name), ...entries.flatMap(entry => Object.keys(entry.fields ?? {}))])].filter(name => name !== 'description' && !hidden.has(name)).sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }, [entries, definitions]);
+  const visibleColumns = useMemo(() => {
+    if (savedColumns) return savedColumns;
+    const columns = new Set(ENTRY_LIBRARY_COLUMNS.filter(({ id }) => id !== 'file' && id !== 'reading-time').map(column => column.id));
+    for (const name of primaryLibraryFields) {
+      if (fieldNames.includes(name) && entries.some(entry => entry.fields?.[name]?.trim())) columns.add(fieldColumnId(name, workspaceRoot));
+    }
+    return columns;
+  }, [savedColumns, fieldNames, entries, workspaceRoot]);
   const activeTagIds = useMemo(
     () => (activeTag ? tagScope === 'descendants' ? collectDescendantTagIds(tags, activeTag) : new Set([activeTag]) : null),
     [activeTag, tagScope, tags]
@@ -222,6 +242,7 @@ export function EntryLibraryView({
     [libraryView, readingStates, recentReadingEntryIds, visibleEntries, entrySources, enabledSources.zotero, enabledSources.mineru]
   );
   const externalEntryIds = useMemo(() => new Set(Object.entries(entrySources).filter(([, source]) => source.kinds.length > 0).map(([id]) => id)), [entrySources]);
+  const fillVenueRatings = useInlineVenueRatings(workspaceRoot, entries, definitions, externalEntryIds, onRefreshEntries);
   const hiddenEntryCount = entries.filter(item => isEntrySourceHidden(entrySources[item.id]) && isSourceEntryVisible(entrySources[item.id], enabledSources)).length;
   const sourceKindsByEntry = useMemo(() => Object.fromEntries(Object.entries(entrySources).map(([id, source]) => [id, source.kinds.filter(kind => enabledSources[kind])])), [entrySources, enabledSources.zotero, enabledSources.mineru]);
   const sourceHiddenByEntry = useMemo(() => Object.fromEntries(Object.entries(entrySources).map(([id, source]) => [id, isEntrySourceHidden(source)])), [entrySources]);
@@ -268,12 +289,15 @@ export function EntryLibraryView({
 
   const toggleColumn = (columnId: EntryLibraryColumnId, visible: boolean) => {
     setVisibleColumns((current) => {
-      const next = new Set(current);
+      const next = new Set(current ?? visibleColumns);
       if (visible) {
         next.add(columnId);
       } else if (next.size > 1) {
         next.delete(columnId);
       }
+      // This selection already includes today's columns. Don't migrate hidden columns back on reload.
+      window.localStorage.setItem('neuink.entryLibrarySourceColumnMigrated.v1', '1');
+      window.localStorage.setItem('neuink.entryLibraryCloudColumnMigrated.v1', '1');
       window.localStorage.setItem(ENTRY_LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify([...next]));
       return next;
     });
@@ -375,28 +399,32 @@ export function EntryLibraryView({
 
   const content = (
     <>
-      <Tabs value={section} onValueChange={changeSection} onKeyDown={selection.onKeyDown} data-material="library-workspace" className="h-full min-h-0 min-w-0 gap-0 overflow-hidden bg-card">
+      {browsingCloud && workspaceRoot && <LibraryCloudContents key={workspaceRoot} root={workspaceRoot} onBack={closeCloud} />}
+      <Tabs hidden={browsingCloud} value={section} onValueChange={changeSection} onKeyDown={selection.onKeyDown} data-material="library-workspace" className="hidden:hidden h-full min-h-0 min-w-0 gap-0 overflow-hidden bg-card">
           <LibraryHeading title={pageTitle} summary={pageSummary} tag={activeTagMeta} ancestors={folderBreadcrumb.slice(0, -1)} workspaceRoot={workspaceRoot}
             hasTagContext={!isTrashView && Boolean(activeTag)} view={libraryView} onSelectView={onSelectView} onClearFilters={onClearFilters} onManageTags={onManageTags}
             disabled={status !== 'ready'} onNavigate={onSelectTag} onDescription={onUpdateTagDescription}
             actions={isTrashView ? <EmptyWorkspaceTrashButton root={workspaceRoot} externalIds={externalEntryIds}
               onPurgeEntry={onPurgeEntry} onPurgeItem={onPurgeTrashItem} /> : <>
-              {workspaceRoot && <Button size="default" variant="outline" className="gap-1.5 text-xs" disabled={status !== 'ready' || fieldDefinitions?.root !== workspaceRoot} onClick={onManageFields}><Settings2 size={14} aria-hidden="true" />属性管理</Button>}
-              {(enabledSources.zotero || enabledSources.mineru) && <Button size="default" variant="ghost" aria-pressed={isHiddenView} className="gap-1.5 text-xs hover:border-[var(--control-border)] focus-visible:bg-[var(--control-hover)] aria-pressed:border-primary/30 aria-pressed:bg-accent aria-pressed:text-accent-foreground" aria-label={`已隐藏 ${hiddenEntryCount}`} title={isHiddenView ? '返回正常条目视图' : '查看已隐藏的来源条目'} onClick={toggleHiddenView}>
-                <EyeOff size={14} aria-hidden="true" />已隐藏{hiddenEntryCount > 0 ? ` ${hiddenEntryCount}` : ''}
-              </Button>}
+              {workspaceRoot && <LibraryHeadingAction icon={Settings2} label="属性管理"
+                disabled={status !== 'ready' || fieldDefinitions?.root !== workspaceRoot} onClick={onManageFields} />}
+              {(enabledSources.zotero || enabledSources.mineru) && <LibraryHeadingAction icon={EyeOff}
+                label={hiddenEntryCount ? `已隐藏 ${hiddenEntryCount}` : '已隐藏'} aria-pressed={isHiddenView}
+                className="aria-pressed:border-primary/30 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                aria-label={`已隐藏 ${hiddenEntryCount}`} title={isHiddenView ? '返回正常条目视图' : '查看已隐藏的来源条目'} onClick={toggleHiddenView} />}
               {activeTagMeta ? <TabsList aria-label="标签内容" className="shrink-0">
                 <TabsTrigger value="papers" className="px-2 text-xs">论文</TabsTrigger>
                 <TabsTrigger value="notes" className="px-2 text-xs" disabled={!onOpenTagNote}>标签笔记{noteCount === null ? '' : ` ${noteCount}`}</TabsTrigger>
               </TabsList> : null}
-              {onOpenRelations ? <Button size="default" variant="ghost" aria-label="关系图" title="关系图" className="gap-1.5 text-xs hover:border-[var(--control-border)] focus-visible:bg-[var(--control-hover)] @max-[900px]/library-heading:w-8 @max-[900px]/library-heading:px-0" onClick={onOpenRelations}><Network size={14} aria-hidden="true" /><span className="@max-[900px]/library-heading:hidden">关系图</span></Button> : null}
-              {librarySourceSync && <Button size="default" variant={sourceAlertCount ? "outline" : "ghost"} aria-label={sourceAlertCount ? `查看 ${sourceAlertCount} 项来源动态` : '检查 Zotero 和 MinerU 来源'} title="检查 Zotero 和 MinerU 来源" disabled={librarySourceSync.running} className="gap-1.5 text-xs hover:border-[var(--control-border)] focus-visible:bg-[var(--control-hover)] @max-[900px]/library-heading:w-8 @max-[900px]/library-heading:px-0" onClick={sourceAlertCount && librarySourceSync.review ? librarySourceSync.review : librarySourceSync.refresh}><RefreshCw size={14} className={librarySourceSync.running ? 'animate-spin' : undefined} aria-hidden="true" /><span className="@max-[900px]/library-heading:hidden">{sourceAlertCount ? `来源动态 ${sourceAlertCount}` : '检查来源'}</span></Button>}
-              <Button size="default" aria-label="阅读统计" title="在每日看板查看全资料库阅读统计" variant="ghost"
-                className="gap-1.5 text-xs hover:border-[var(--control-border)] focus-visible:bg-[var(--control-hover)] @max-[900px]/library-heading:w-8 @max-[900px]/library-heading:px-0"
-                onClick={onOpenDailyDashboard}>
-                <CalendarDays size={14} aria-hidden="true" />
-                <span className="@max-[900px]/library-heading:hidden">阅读统计</span>
-              </Button>
+              {onOpenRelations && <LibraryHeadingAction compact icon={Network} label="关系图" onClick={onOpenRelations} />}
+              {librarySourceSync && <LibraryHeadingAction compact icon={RefreshCw} spinning={librarySourceSync.running}
+                label={sourceAlertCount ? `来源动态 ${sourceAlertCount}` : '检查来源'}
+                aria-label={sourceAlertCount ? `查看 ${sourceAlertCount} 项来源动态` : '检查 Zotero 和 MinerU 来源'}
+                title={sourceAlertCount ? `查看 ${sourceAlertCount} 项来源动态` : '检查 Zotero 和 MinerU 来源'}
+                disabled={librarySourceSync.running}
+                onClick={sourceAlertCount && librarySourceSync.review ? librarySourceSync.review : librarySourceSync.refresh} />}
+              <LibraryHeadingAction compact icon={CalendarDays} label="阅读统计" title="在每日看板查看全资料库阅读统计"
+                onClick={onOpenDailyDashboard} />
               <div hidden={section !== 'papers'}>
                 <Button size="default" aria-label="创建条目" title="创建条目" className="gap-1.5 text-xs" onClick={onOpenCreateEntryTab}><FilePlus2 size={14} aria-hidden="true" /><span>创建条目</span></Button>
               </div>
@@ -417,7 +445,8 @@ export function EntryLibraryView({
               tagPaths={[...buildTagPathById(tags).values()]} onClear={selection.clear} onSelectAll={selection.toggleAll} onComplete={selection.remove}
               onDelete={onDeleteEntry} onSetHidden={workspaceRoot ? librarySourceCatalog?.setHidden : undefined} onAddTags={onApplyEntryTagPaths} />}
               selection={{ enabled: selection.enabled, disabled: status !== 'ready', onToggle: selection.enabled ? selection.exit : selection.enter }}
-              sourceFilter={sourceAvailable && !isHiddenView ? { value: selectedSource, onChange: setSourceFilter, enabledSources, loading: librarySourceCatalog?.loading ?? false } : undefined}
+              sourceFilter={sourceAvailable && !isHiddenView ? { value: selectedSource, onChange: setSourceFilter,
+                onBrowseCloud: trigger => { selection.exit(); cloudTrigger.current = trigger; setCloudRoot(workspaceRoot); }, enabledSources, loading: librarySourceCatalog?.loading ?? false } : undefined}
               scope={activeTagMeta ? tagScope : null}
               visibleColumns={visibleColumns} workspaceRoot={workspaceRoot} fieldNames={fieldNames} fieldDefinitions={definitions} fieldFilter={{ name: activeFieldFilter.name, value: activeFieldFilter.value, onChange: (name, value) => setFieldFilter({root: workspaceRoot, name, value}) }} pinnedEdges={pinnedEdges}
               tagNavigation={{ shown: showTagNavigation, disabled: status !== 'ready', onShownChange: changeShowTagNavigation }}
@@ -446,7 +475,7 @@ export function EntryLibraryView({
           ) : <>
             {tagsOnly && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{status === 'loading' ? '正在读取标签…' : status === 'error' ? '标签读取失败，请重新加载资料库。' : visibleFolderNodes.length === 0 && folderPapers.length === 0 ? '此文件夹为空。可返回上一级，或在“标签导航”中切换显示方式。' : '单击选择，双击或按 Enter 打开文件夹或论文。'}</p>}
             <div className={tagsOnly ? 'hidden' : 'flex min-h-0 flex-1 flex-col'} aria-hidden={tagsOnly || undefined}>
-            <LibraryPapers workspaceRoot={workspaceRoot} active={section === 'papers' && !tagsOnly} entries={filteredEntries} status={status}
+            <LibraryPapers workspaceRoot={workspaceRoot} active={visible && !browsingCloud && section === 'papers' && !tagsOnly} entries={filteredEntries} status={status}
               sort={sort} onSortChange={setSort}
               selection={selection.enabled ? selection : undefined}
               deleteDisabled={Boolean(librarySourceCatalog?.loading || librarySourceCatalog?.error)}
@@ -467,7 +496,10 @@ export function EntryLibraryView({
               onEditField={workspaceRoot && onRefreshEntries ? async (entry, definition, expected, value) => {
                 try { await updateEntryField(workspaceRoot, entry.id, definition, expected, value); }
                 catch (error) { await onRefreshEntries().catch(() => undefined); throw error; }
-                try { await onRefreshEntries(); }
+                try {
+                  await onRefreshEntries();
+                  fillVenueRatings(entry, definition.name, value);
+                }
                 catch { notify({ tone: 'danger', title: '属性已保存，但列表刷新失败', description: '请重新打开条目库以查看最新结果。' }); }
               } : undefined}
               getRowProps={item => ({
@@ -551,8 +583,8 @@ function readStoredEntryLibraryTagScope(): EntryLibraryTagScope {
     : 'descendants';
 }
 
-function readStoredEntryLibraryColumns() {
-  const defaults = new Set(ENTRY_LIBRARY_COLUMNS.map((column) => column.id));
+function readStoredEntryLibraryColumns(): Set<EntryLibraryColumnId> | null {
+  const defaults = null;
   if (typeof window === 'undefined') {
     return defaults;
   }

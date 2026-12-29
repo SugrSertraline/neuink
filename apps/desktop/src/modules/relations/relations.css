@@ -3,13 +3,29 @@
 .relation-viewport { touch-action: none; }
 .relation-viewport:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .relation-webgl canvas { display: block; }
+[data-relation-kind=hierarchy] { --edge-color: var(--chart-1); }
+[data-relation-kind=membership] { --edge-color: var(--chart-3); }
+[data-relation-kind=ownership] { --edge-color: var(--warning); }
+[data-relation-kind=source] { --edge-color: var(--relation-violet); }
+.relation-explanation span::before {
+  content: ''; display: inline-block; vertical-align: middle; width: 16px; height: 2px;
+  margin-right: 5px; background: var(--edge-color);
+}
+.relation-direction { stroke: var(--edge-color); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.relation-node-label[data-neighbor=true] { background: var(--card); border-color: var(--border); }
+.relation-node-label[data-neighbor=true] .relation-node-caption { color: var(--foreground); }
 .relation-node-label {
-  max-width: 192px; gap: 6px; transform: translate(13px, -50%); color: var(--foreground);
+  max-width: 192px; width: max-content; gap: 6px; color: var(--foreground);
   background: color-mix(in srgb, var(--card) 65%, transparent); cursor: pointer;
   border: 1px solid transparent; white-space: nowrap;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.relation-node-label[data-kind=tag] { font-weight: 500; }
+.relation-node-label[data-kind=tag] {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--branch-color, var(--muted-foreground)) 38%, var(--foreground));
+  background: color-mix(in srgb, var(--branch-color, var(--muted-foreground)) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--branch-color, var(--muted-foreground)) 22%, var(--card));
+}
 .relation-node-label[data-hovered=true], .relation-node-label:focus-visible, .relation-node-label[aria-pressed=true] {
   color: var(--primary); background: var(--popover); border-color: color-mix(in srgb, var(--primary) 28%, var(--border));
   box-shadow: 0 1px 4px color-mix(in srgb, var(--foreground) 6%, transparent); outline: none;
@@ -18,9 +34,9 @@
 .relation-node-label svg { flex-shrink: 0; }
 .relation-node-label:disabled { pointer-events: none; }
 .relation-stage[data-presentation="planar"] .relation-node-label { max-width: 190px; border-color: var(--border); background: var(--card); padding: 6px 8px; }
-.relation-node-caption { margin-top: 2px; color: var(--muted-foreground); font-size: 10px; font-weight: 400; }
-.relation-node-label[data-kind=tag] > svg { color: var(--chart-1); }
-.relation-node-label[data-kind=entry] > svg { color: var(--chart-3); }
+.relation-node-caption { margin-top: 2px; color: var(--muted-foreground); font-size: 11px; font-weight: 400; }
+.relation-node-label[data-kind=tag] > svg { color: var(--branch-color, var(--muted-foreground)); }
+.relation-node-label[data-kind=entry] > svg { color: var(--branch-color, var(--chart-3)); }
 .relation-node-label[data-kind=note] > svg { color: var(--warning); }
 .relation-stage[data-presentation="planar"] .relation-node-label[aria-pressed=true] { border-color: var(--primary); background: var(--accent); font-weight: 600; }
 .relation-stage[data-presentation="spatial"] .relation-webgl canvas { cursor: grab; }
@@ -39,6 +55,7 @@
 .relation-detail-bubble[data-compact=true] .relation-details { max-height: min(168px, var(--radix-popover-content-available-height)); }
 .relation-details > div { overscroll-behavior: contain; scrollbar-gutter: stable; }
 @container relations (max-width: 650px) {
+  .relation-stage[data-presentation="planar"] .relation-shape-legend { display: none; }
   .relation-current { max-width: 100%; }
   .relation-overview-hint { display: none; }
   .relation-explanation { gap: 3px 12px; }

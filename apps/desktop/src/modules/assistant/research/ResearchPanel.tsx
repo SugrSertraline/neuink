@@ -31,7 +31,7 @@ export function ResearchPanel({ root, model, entries, onApply, onOpenSource, scr
         {task.report ? <ChatMessage message={{ message_id: task.id + '-answer', role: 'assistant', content: task.report, source_links: [], created_at: task.created_at }} streaming={task.status === 'running'} onOpenSource={onOpenSource} /> : null}
         <div role={task.status === 'running' ? 'status' : undefined} className="text-xs text-muted-foreground">{task.stage}</div>
         {task.error ? <p role="alert" className="text-xs text-destructive">{task.error}</p> : null}
-        {root && task.report ? <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">来源与报告操作</summary><ResearchReport root={root} task={task} entries={entries} onApply={onApply} /></details> : null}
+        {root && task.report ? <div className="text-xs"><ResearchReport root={root} task={task} entries={entries} onApply={onApply} /></div> : null}
       </div>)}
       <div ref={endRef} />
     </div>

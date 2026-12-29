@@ -17,7 +17,7 @@ use base64::Engine;
 
 use neuink_domain::EntryId;
 use neuink_search::{
-    finalize_candidates, recall_candidates, run_unified, run_unified_with_tracker, Degradation,
+    finalize_candidates, recall_candidates, run_unified, Degradation,
     HybridPolicy, SearchError,
     SearchMode, SearchQuery, SearchResults, SearchScope, UnifiedLimits, UnifiedPlan,
     UnifiedRequest,
@@ -431,20 +431,37 @@ pub(super) fn run_unified_search_with_prepared(
     let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
         let identity = visual.model_identity().map(str::to_string);
         let text_identity = neuink_search::semantic_embedding_identity(prepared.provider.as_ref());
-        let rerank_identity = rerank_identity_for_tracker(&rerank);
-        let (result, warning) = super::hd_softor_store::with_tracker_result(
-            &request.root,
-            identity.as_deref(),
-            text_identity.as_deref(),
-            Some(rerank_identity.as_str()),
-            |tracker| {
-                run_unified_with_tracker(&mut text, visual, &plan, &unified_request, Some(tracker))
-            },
-        );
-        if let Some(warning) = warning {
-            eprintln!("HD-SoftOR tracker unavailable or not persisted: {warning}");
-        }
-        result.map_err(|error| error.to_string())?
+        let mut scorer = |config: &neuink_config::HdSoftorSettings,
+                          mode: neuink_search::HdSoftorScoreMode,
+                          text_scores: &[(String, String, f32)],
+                          visual_scores: &[(String, String, f32)]| {
+            let (fusion, warning) = super::hd_softor_store::with_tracker_identities(
+                &request.root,
+                identity.as_deref(),
+                text_identity.as_deref(),
+                |tracker| {
+                    neuink_search::score_and_update(
+                        tracker,
+                        config,
+                        text_scores,
+                        visual_scores,
+                        mode,
+                    )
+                },
+            );
+            if let Some(warning) = warning {
+                eprintln!("hd-softor tracker unavailable or not persisted: {warning}");
+            }
+            fusion
+        };
+        neuink_search::run_unified_with_scorer(
+            &mut text,
+            visual,
+            &plan,
+            &unified_request,
+            &mut scorer,
+        )
+        .map_err(|error| error.to_string())?
     } else {
         run_unified(&mut text, visual, &plan, &unified_request).map_err(|error| error.to_string())?
     };
@@ -461,8 +478,6 @@ pub(super) fn run_unified_search_with_prepared(
         head_window: 10,
         ce_confidence: None,
         hd_softor_weights,
-        hd_softor: matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor)
-            .then_some(fusion.hd_softor),
     };
 
     let rerank_active =
@@ -921,22 +936,6 @@ fn evidence_channel(
             Err(error) => keyword_fallback(prepared.keyword.as_ref(), query, error)
                 .map_err(SearchError::EmbeddingUnavailable),
         }
-    }
-}
-
-fn rerank_identity_for_tracker(settings: &neuink_config::RerankSettings) -> String {
-    match settings.mode {
-        neuink_config::RerankMode::Off => "off".to_string(),
-        neuink_config::RerankMode::Heuristic => "heuristic".to_string(),
-        neuink_config::RerankMode::CrossEncoder => format!(
-            "mode={};transport={};model_dir={};api_model={};api_style={};api_instruction={}",
-            settings.mode.as_str(),
-            settings.transport.as_str(),
-            settings.model_dir.as_deref().unwrap_or(""),
-            settings.api_model.as_deref().unwrap_or(""),
-            settings.api_style.as_str(),
-            settings.api_instruction.as_deref().unwrap_or("").trim(),
-        ),
     }
 }
 

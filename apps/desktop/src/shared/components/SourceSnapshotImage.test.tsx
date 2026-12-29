@@ -54,7 +54,7 @@ function offset(img: HTMLImageElement) {
   return { x: Number(result[1]), y: Number(result[2]) };
 }
 function dragFromCenter(viewport: HTMLElement, dx: number, dy: number) {
-  fireEvent.pointerDown(viewport, { button: 0, pointerId: 7, clientX: 600, clientY: 330 });
+  fireEvent.pointerDown(viewport.querySelector('img')!, { button: 0, pointerId: 7, clientX: 600, clientY: 330 });
   fireEvent.pointerMove(viewport, { pointerId: 7, clientX: 600 + dx * 1.25, clientY: 330 + dy * 1.25 });
 }
 
@@ -71,18 +71,27 @@ describe('image detail interactions', () => {
     expect(offset(img)).toEqual({ x: 0, y: 0 });
   });
 
-  it('zooms at the pointer without scrolling the page, including CSS zoom', () => {
+  it('keeps the image centered on off-center wheel zoom without scrolling the page, including CSS zoom', () => {
     const { viewport, img } = openImage();
     const wheel = createEvent.wheel(viewport, { deltaY: -100, clientX: 850, clientY: 330, cancelable: true });
     fireEvent(viewport, wheel);
     const ratio = Math.exp(0.2);
     expect(wheel.defaultPrevented).toBe(true);
     expect(parseFloat(img.style.width)).toBeCloseTo(800 * ratio);
-    expect(offset(img).x).toBeCloseTo(200 * (1 - ratio));
+    expect(offset(img).x).toBe(0);
     expect(offset(img).y).toBe(0);
     fireEvent.wheel(viewport, { deltaY: 100, clientX: 850, clientY: 330 });
     expect(parseFloat(img.style.width)).toBeCloseTo(800);
     expect(offset(img).x).toBeCloseTo(0);
+  });
+
+  it('opens small images one zoom step larger and allows a return to natural size', () => {
+    const { img } = openImage(true, 400, 240);
+    expect(img.style.width).toBe('500px');
+    expect(img.style.height).toBe('300px');
+    fireEvent.click(screen.getByRole('button', { name: '原始大小' }));
+    expect(img.style.width).toBe('400px');
+    expect(offset(img)).toEqual({ x: 0, y: 0 });
   });
 
   it('pans with primary-button capture, commits once, and clamps image edges', () => {
@@ -100,7 +109,7 @@ describe('image detail interactions', () => {
     expect(release).toHaveBeenCalledTimes(1);
     dragFromCenter(viewport, 10000, -10000);
     fireEvent.pointerUp(viewport, { pointerId: 7 });
-    expect(offset(img)).toEqual({ x: 400, y: -200 });
+    expect(offset(img)).toEqual({ x: 1104, y: -504 });
     fireEvent.click(screen.getByRole('button', { name: '适应窗口' }));
     expect(offset(img)).toEqual({ x: 0, y: 0 });
     expect(img.style.width).toBe('800px');
@@ -181,16 +190,45 @@ describe('image detail interactions', () => {
     expect(disconnect).toHaveBeenCalled();
   });
 
-  it('keeps small images centered and ignores secondary-button dragging', () => {
+  it('can move even a small fitted image and ignores secondary-button dragging', () => {
     const { viewport, img } = openImage(true, 200, 100);
     dragFromCenter(viewport, 100, 50);
+    expect(captured.has(7)).toBe(true);
+    fireEvent.pointerUp(img, { pointerId: 7 });
     expect(captured.size).toBe(0);
-    expect(offset(img)).toEqual({ x: 0, y: 0 });
+    expect(offset(img)).toEqual({ x: 100, y: 50 });
     for (let i = 0; i < 4; i++) fireEvent.wheel(viewport, { deltaY: -240, clientX: 600, clientY: 330 });
-    fireEvent.pointerDown(viewport, { button: 2, pointerId: 7, clientX: 600, clientY: 330 });
+    const before = offset(img);
+    fireEvent.pointerDown(img, { button: 2, pointerId: 7, clientX: 600, clientY: 330 });
     fireEvent.pointerMove(viewport, { pointerId: 7, clientX: 800, clientY: 430 });
     expect(captured.size).toBe(0);
-    expect(offset(img)).toEqual({ x: 0, y: 0 });
+    expect(offset(img)).toEqual(before);
+  });
+
+  it('keeps image clicks inside the viewer and closes on empty space or the close control', async () => {
+    const { viewport, img, trigger, dialog } = openImage();
+    fireEvent.click(img);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    fireEvent.pointerDown(viewport, { button: 0, pointerId: 10 });
+    expect(captured.size).toBe(0);
+    fireEvent.click(viewport);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: '关闭大图' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('ignores the background click synthesized after a drag is cancelled over empty space', () => {
+    const { viewport, dialog } = openImage();
+    dragFromCenter(viewport, 0, 160);
+    fireEvent.keyDown(viewport, { key: 'Escape' });
+    fireEvent.pointerUp(viewport, { pointerId: 7 });
+    fireEvent.click(viewport);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    fireEvent.pointerDown(viewport, { button: 0 });
+    fireEvent.click(viewport);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('does not trigger the underlying segment preview, context menu or navigation through the portal', () => {

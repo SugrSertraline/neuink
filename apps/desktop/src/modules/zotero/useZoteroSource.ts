@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { discoverZotero, getZoteroSettings, onZoteroSettingsChanged, saveZoteroSettings, setZoteroEnabled, type ZoteroSettings } from '@/shared/ipc/zoteroApi';
@@ -8,6 +9,7 @@ export function useZoteroSource(active: boolean, onSaved?: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const announce = useActionNotice(setNotice);
   const generation = useRef(0);
   const pending = useRef(false);
   const latestSettings = useRef<ZoteroSettings | null>(null);
@@ -48,7 +50,7 @@ export function useZoteroSource(active: boolean, onSaved?: () => void) {
     const value = await saveZoteroSettings(next);
     if (current()) {
       const changed = JSON.stringify(latestSettings.current) !== JSON.stringify(value);
-      latestSettings.current = value; setSettings(value); setCandidates([]); setNotice('目录已保存');
+      latestSettings.current = value; setSettings(value); setCandidates([]); announce('Zotero 目录已保存');
       if (changed) saved.current?.();
     }
   };
@@ -58,7 +60,7 @@ export function useZoteroSource(active: boolean, onSaved?: () => void) {
       const value = await setZoteroEnabled(enabled);
       if (!current()) return;
       latestSettings.current = value; setSettings(value);
-      setNotice(enabled ? '已启用 Zotero 自动同步和条目显示。' : '已关闭 Zotero 自动同步；已有副本保留，但在条目库隐藏。');
+      announce(enabled ? '已启用 Zotero 自动同步和条目显示。' : '已关闭 Zotero 自动同步；已有副本保留，但在条目库隐藏。');
       saved.current?.();
     }),
     choose: (linked = false) => run(async current => {

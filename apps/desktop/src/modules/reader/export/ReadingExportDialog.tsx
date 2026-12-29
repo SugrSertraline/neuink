@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { useToast } from '@/shared/hooks/useToast';
+import { useDialogCompletion } from '@/shared/hooks/useDialogCompletion';
 import { exportReading, inspectReadingExport, type ReadingExportCatalog, type ReadingExportFormat, type ReadingExportKind, type ReadingExportScope } from '@/shared/ipc/readingExportApi';
 import { sanitizeExportFileName } from '../../notes/components/markdownNoteEditorSupport';
 import { hasUnsavedMarkdownNote, saveMarkdownNoteBeforeClose } from '../../notes/editor/noteDirtyRegistry';
@@ -41,7 +41,7 @@ export function ReadingExportDialog(props: Props) {
 }
 
 function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteId, scope, scopeLabel, preselectScope = false, open, onOpenChange, onCloseAutoFocus }: Props) {
-  const { notify } = useToast();
+  const complete = useDialogCompletion(onOpenChange);
   const fieldId = useId();
   const [catalog, setCatalog] = useState<ReadingExportCatalog | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -79,6 +79,7 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
   const visible = catalog?.items.filter((item) => filter === 'all' || item.kind === filter) ?? [];
   const warnings = chosen.flatMap((item) => item.warnings.map((warning) => `${item.title}：${warning}`));
   const dirtyNotes = () => chosen.filter((item) => item.note_id && hasUnsavedMarkdownNote(entryId, item.note_id));
+  const needsSave = dirtyNotes().length > 0;
   const dirtyFragments = () => chosen.some((item) => item.kind !== 'note') && hasUnsavedEntrySegmentEditors(entryId);
   const updateSelection = (ids: string[], checked: boolean) => {
     setSelected((previous) => {
@@ -109,8 +110,8 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
 
   const startExport = async () => {
     if (!workspaceRoot || !catalog || chosen.length === 0 || busyRef.current || (warnings.length > 0 && !allowIncomplete)) return;
-    if (dirtyNotes().length) { setError('所选文档笔记有未保存修改，请先保存所选笔记并刷新。'); return; }
-    if (dirtyFragments()) { setError('当前论文有未保存的片段记录或批注，请回到阅读页面保存后刷新清单。'); return; }
+    if (dirtyNotes().length) { setError('所选文档笔记有未保存修改，请先保存所选笔记。'); return; }
+    if (dirtyFragments()) { setError('当前论文有未保存的片段记录或批注，请回到阅读页面保存后再导出。'); return; }
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -119,21 +120,18 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
       const title = chosen.length === 1 ? chosen[0].title : `${entryTitle}-阅读成果`;
       const path = await save({ defaultPath: `${sanitizeExportFileName(title)}.${info.extension}`, filters: [{ name: info.label, extensions: [info.extension] }] });
       if (!path || !live.current) return;
-      if (dirtyNotes().length) throw new Error('选择保存位置期间笔记又有修改，请保存并刷新后重试。');
-      if (dirtyFragments()) throw new Error('片段记录或批注仍有未保存修改，请回到阅读页面保存后刷新清单。');
+      if (dirtyNotes().length) throw new Error('选择保存位置期间笔记又有修改，请保存所选笔记后重试。');
+      if (dirtyFragments()) throw new Error('片段记录或批注仍有未保存修改，请回到阅读页面保存后再导出。');
       const options = { selected: chosen.map(({ id, fingerprint }) => ({ id, fingerprint })), format, target_path: path, allow_incomplete: allowIncomplete };
       if (tagId) await exportTagNotes(workspaceRoot, tagId, options);
       else await exportReading({ root: workspaceRoot, entry_id: entryId, ...options });
-      if (live.current) {
-        notify({ tone: 'success', title: `已导出 ${chosen.length} 项阅读成果`, description: path });
-        onOpenChange(false);
-      }
+      if (live.current) complete(`已导出 ${chosen.length} 项阅读成果`, path);
     } catch (caught) { if (live.current) setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { busyRef.current = false; if (live.current) setBusy(false); }
   };
 
   return <Dialog open={open} onOpenChange={(next) => { if (!busyRef.current) onOpenChange(next); }}>
-    <DialogContent layout="bounded" className="max-w-[42rem] gap-3 sm:max-w-[42rem]" showCloseButton={!busy} onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogContent layout="bounded" className="max-w-[42rem] gap-3 sm:max-w-[42rem]" closeDisabled={busy} onCloseAutoFocus={onCloseAutoFocus}>
       <DialogHeader className="shrink-0 pr-6">
         <DialogTitle>{scopeLabel ?? (noteId ? '导出文档笔记' : '导出阅读成果')}</DialogTitle>
         <DialogDescription className="space-y-1" asChild><div>
@@ -165,7 +163,6 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
             <span role="status">共 {catalog.items.length} 项 · 已选 {chosen.length} 项</span>
             <Button disabled={busy || visible.length === 0} variant="ghost" size="xs" onClick={() => updateSelection(visible.map((item) => item.id), true)}>全选当前列表</Button>
             <Button disabled={busy || selected.size === 0} variant="ghost" size="xs" onClick={() => updateSelection([...selected], false)}>清空选择</Button>
-            <Button disabled={busy} variant="ghost" size="xs" onClick={reload}>刷新清单</Button>
           </div>
           {visible.length === 0 ? <p className="py-4 text-muted-foreground">{catalog.items.length ? '该类型暂无已保存内容。' : '暂无可导出的阅读成果，请先创建并保存笔记、片段记录、批注或译文。'}</p> : null}
           <ul className="divide-y rounded-md border">
@@ -182,19 +179,21 @@ function ReadingExportSession({ entryId, tagId, entryTitle, workspaceRoot, noteI
             </li>)}
           </ul>
         </> : null}
-        {chosen.some((item) => item.note_id) ? <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>{dirtyNotes().length ? '所选笔记有未保存修改。' : '导出前会再次检查笔记的保存状态。'}</span>
-          <Button disabled={busy} variant="outline" size="xs" onClick={() => void saveSelectedNotes()}>保存所选笔记并刷新</Button>
+        {needsSave ? <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>所选笔记有未保存修改。</span>
+          <Button disabled={busy} variant="outline" size="xs" onClick={() => void saveSelectedNotes()}>保存所选笔记</Button>
         </div> : null}
-        {warnings.length ? <details className="rounded-md border px-3 py-2"><summary className="cursor-pointer">查看所选内容的 {warnings.length} 项提示</summary>
+        {warnings.length ? <section className="rounded-md border px-3 py-2"><h4 className="font-medium">所选内容提示（{warnings.length}）</h4>
           <ul className="mt-2 space-y-2 text-xs">{warnings.map((warning, index) => <li key={index} className="break-words">{warning}</li>)}</ul>
-        </details> : null}
-        {error ? <div role="alert" className="space-y-2 text-destructive"><p className="break-words">{error}</p><Button disabled={busy} variant="outline" size="xs" onClick={reload}>刷新后重试</Button></div> : null}
+        </section> : null}
+        {error ? <div role="alert" className="space-y-2 text-destructive"><p className="break-words">{error}</p>
+          {workspaceRoot && !needsSave && <Button disabled={busy} variant="outline" size="xs" onClick={reload}>重新读取清单</Button>}
+        </div> : null}
         {warnings.length ? <label className="flex items-start gap-2 text-xs"><Switch aria-label="保留待核对提示并导出" disabled={busy} checked={allowIncomplete} onCheckedChange={setAllowIncomplete} /><span>保留待核对提示并导出；不把缺失图片或旧译文标为完整、最新内容。</span></label> : null}
       </DialogBody>
       <DialogFooter className="shrink-0 gap-2 border-t pt-3">
         <Button disabled={busy} variant="outline" size="sm" onClick={() => onOpenChange(false)}>取消</Button>
-        <Button disabled={busy || !catalog || chosen.length === 0 || Boolean(error) || (warnings.length > 0 && !allowIncomplete)} size="sm" onClick={() => void startExport()}>
+        <Button disabled={busy || !catalog || !chosen.length || needsSave || Boolean(error) || (warnings.length > 0 && !allowIncomplete)} size="sm" onClick={() => void startExport()}>
           {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : null}{busy ? '正在处理…' : '选择位置并导出'}
         </Button>
       </DialogFooter>

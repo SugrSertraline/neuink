@@ -29,7 +29,7 @@ describe('usePdfTextSearch', () => {
     act(() => result.current.setQuery(' alpha '));
 
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(result.current.matches).toHaveLength(3);
+    expect(result.current.matchCount).toBe(3);
     expect(result.current.matchCountsByPage.get(0)).toBe(2);
     expect(result.current.matchCountsByPage.get(1)).toBe(1);
     expect(result.current.activeMatch?.pageIdx).toBe(1);
@@ -38,6 +38,29 @@ describe('usePdfTextSearch', () => {
     expect(result.current.activeMatch?.pageIdx).toBe(0);
     act(() => result.current.previousMatch());
     expect(result.current.activeMatch?.pageIdx).toBe(1);
+  });
+
+  it('navigates dense matches across empty pages and wraps in both directions', async () => {
+    const pages = ['', 'a'.repeat(10000), '', 'aa', ''];
+    const doc = {
+      numPages: pages.length,
+      getPage: async (number: number) => ({ getTextContent: async () => ({ items: [{ str: pages[number - 1] }] }) })
+    } as PDFDocumentProxy;
+    const { result } = renderHook(() => usePdfTextSearch(doc, 2));
+    act(() => result.current.setQuery('a'));
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.matchCount).toBe(10002);
+    expect(result.current.activeMatchIndex).toBe(10000);
+    expect(result.current.activeMatch).toEqual({ pageIdx: 3, occurrenceIndex: 0 });
+    act(() => result.current.previousMatch());
+    expect(result.current.activeMatch).toEqual({ pageIdx: 1, occurrenceIndex: 9999 });
+    act(() => { result.current.nextMatch(); result.current.nextMatch(); result.current.nextMatch(); });
+    expect(result.current.activeMatch).toEqual({ pageIdx: 1, occurrenceIndex: 0 });
+    act(() => result.current.previousMatch());
+    expect(result.current.activeMatch).toEqual({ pageIdx: 3, occurrenceIndex: 1 });
+    act(() => result.current.setQuery('missing'));
+    await waitFor(() => expect(result.current.matchCount).toBe(0));
+    expect(result.current.activeMatch).toBeNull();
   });
 
   it('normalizes whitespace and counts non-overlapping matches', () => {

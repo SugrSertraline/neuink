@@ -29,6 +29,21 @@ async function setup() {
   return { session, save, load, a, b, add };
 }
 describe('shared note document sessions', () => {
+  it('serializes a single edit once across dirty checks, recovery and both views', async () => {
+    const { session, a, b } = await setup();
+    const first = vi.spyOn(a, 'getMarkdown');
+    const second = vi.spyOn(b, 'getMarkdown');
+    a.commands.insertContentAt(5, ' one');
+    session.changed();
+    expect(session.recoverySnapshot()?.markdown).toBe('Base one');
+    expect(session.recoverySnapshot()?.markdown).toBe('Base one');
+    expect(first.mock.calls.length + second.mock.calls.length).toBe(1);
+    b.commands.insertContentAt(9, ' two');
+    expect(session.recoverySnapshot()?.markdown).toBe('Base one two');
+    expect(first.mock.calls.length + second.mock.calls.length).toBe(2);
+    b.commands.undo();
+    expect(session.recoverySnapshot()?.markdown).toBe('Base one');
+  });
   it('restores title and content in every view, preserves canonical content, and requires conflict confirmation', async () => {
     const { session, a, b, save } = await setup();
     session.restoreRecovery({ title: 'Recovered title', markdown: 'Recovered text', links: [], revision: 'old' });

@@ -17,6 +17,9 @@ describe('TextFold paragraph prompt', () => {
     expect(prompt).toContain('[U0] paragraph\n  0: The adaptive method reduces waiting time.\n  1: The baseline stays unchanged.');
     expect(prompt).toContain('This section: Results');
     expect(prompt).not.toContain('one takeaway for the whole section');
+    expect(prompt).toContain('a nonempty takeaway, a nonempty topic and valid evidence');
+    expect(prompt).not.toContain('give its takeaway, topic and reason as ""');
+    expect(prompt).toContain('The cited sentences must support the takeaway');
   });
 
   it('uses upstream CJK budgets and stand-alone claims even when the paper title is English', () => {

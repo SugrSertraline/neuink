@@ -9,16 +9,18 @@ type AssistantContextChipProps = {
   title: string;
   kindLabel: string;
   text?: string | null;
+  plainText?: boolean;
   pageIdx?: number | null;
   entryId?: string;
   workspaceRoot?: string | null;
+  openLabel?: string;
   onOpen?: () => void;
   onRemove?: () => void;
 };
 
 /** The chip reserves its remove slot so hovering never moves the surrounding text. */
-export function AssistantContextChip({ label, title, kindLabel, text, pageIdx, entryId,
-  workspaceRoot, onOpen, onRemove }: AssistantContextChipProps) {
+export function AssistantContextChip({ label, title, kindLabel, text, plainText = false, pageIdx, entryId,
+  workspaceRoot, openLabel = '定位原文', onOpen, onRemove }: AssistantContextChipProps) {
   const [open, setOpen] = useState(false);
   const location = pageIdx != null ? `${kindLabel} · 第 ${pageIdx + 1} 页` : kindLabel;
   const description = `${title}，${location}`;
@@ -49,11 +51,13 @@ export function AssistantContextChip({ label, title, kindLabel, text, pageIdx, e
         <div className="mt-1 break-words text-sm font-medium">{title}</div>
         {label !== title && !text?.trim() ? <div className="mt-1 break-words text-xs text-muted-foreground">{label}</div> : null}
       </div>
-      {text?.trim() ? <SourceSnapshotPreview markdown={text} workspaceRoot={workspaceRoot}
-        sourceEntryId={entryId} compact flush allowScroll={false} showMermaidDiagrams={false} />
+      {text?.trim() ? (plainText
+        ? <div className="max-h-56 overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded-md border border-border/60 bg-muted/30 px-2.5 py-2 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">{text}</div>
+        : <SourceSnapshotPreview markdown={text} workspaceRoot={workspaceRoot}
+          sourceEntryId={entryId} compact flush allowScroll={false} showMermaidDiagrams={false} />)
         : <p className="text-xs text-muted-foreground">{pageIdx != null ? '此引用没有保存片段正文。' : '此引用包含该资料的阅读范围。'}</p>}
       {onOpen ? <Button type="button" variant="ghost" size="xs" className="mt-2 text-primary"
-        onClick={() => { setOpen(false); onOpen(); }}>定位原文</Button> : null}
+        onClick={() => { setOpen(false); onOpen(); }}>{openLabel}</Button> : null}
     </HoverCardContent>
   </HoverCard>;
 }

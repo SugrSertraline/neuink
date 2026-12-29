@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { EntryTranslation } from '@/shared/ipc/workspaceApi';
 
-import { HoverPreviewControls, ReaderToolbar } from './ReaderToolbar';
+import { ReaderToolbar } from './ReaderToolbar';
+import { fieldReviewKey, saveFieldReview } from '../fieldReviewStore';
+import { ReadingModeControls } from '../ReadingModeControls';
 import { ReadingSessionContext } from '../../parallel-reading/ReadingSessionContext';
 import { ReadingViewSession } from '../navigation/ReadingViewSession';
 
@@ -32,7 +34,6 @@ describe('ReaderToolbar', () => {
       hoverPreviewShowOriginal: true,
       hoverPreviewShowRegion: true,
       hoverPreviewShowTranslation: true,
-      leftClickOpensNotePane: true,
       segmentNoteOpenGesture: 'single' as const,
       reflowBackgroundColor: '#ffffff',
       reflowComponents: {
@@ -75,13 +76,72 @@ describe('ReaderToolbar', () => {
     };
   }
 
+  it('shows document actions in wide panes and keeps only the excess in the menu', () => {
+    const open = vi.fn(), reveal = vi.fn(), exportPaper = vi.fn();
+    const toolbar = (width: number) => <ReaderToolbar viewportWidth={width} entry={buildEntry()} pageCount={12}
+      readerPreferences={buildPreferences()} recommendedTags={[]} segmentCount={86} selectedRecommendedTagPaths={[]}
+      tagSuggestionBusy={false} tagSuggestionsOpen={false} translation={null} translationBusy={false} zoom={1}
+      onApplyRecommendedTags={vi.fn()} onDismissRecommendedTags={vi.fn()} onExportTranslation={vi.fn()}
+      onOpenTranslationTask={vi.fn()} onExportPaper={exportPaper} onOpenPdf={open} onRevealPdf={reveal}
+      onReaderPreferencesChange={vi.fn()} onRecommendedTagToggle={vi.fn()} onTagSuggestionsOpenChange={vi.fn()}
+      onZoomIn={vi.fn()} onZoomReset={vi.fn()} onZoomOut={vi.fn()} />;
+    renderWithTooltipProvider(toolbar(1200));
+    expect(screen.queryByLabelText('更多 PDF 操作')).toBeNull();
+    for (const name of ['导出论文内容', '使用系统打开原 PDF', '在文件夹中显示']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.textContent).toBe('');
+      expect(button.querySelector('svg')).toBeTruthy();
+      fireEvent.click(button);
+    }
+    expect([exportPaper, open, reveal].map(fn => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    cleanup();
+    renderWithTooltipProvider(toolbar(345));
+    expect(screen.getByLabelText('导出论文内容')).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText('更多 PDF 操作'), { key: 'Enter' });
+    expect(screen.queryByRole('menuitem', { name: '导出论文内容' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: '在文件夹中显示' })).toBeTruthy();
+  });
+
+  it('keeps document actions available after review, both inline and in the overflow menu', () => {
+    const entry = buildEntry();
+    const key = fieldReviewKey('finished', entry.id);
+    saveFieldReview(key, { state: 'confirmed', rows: [] });
+    const toolbar = <ReaderToolbar entry={entry} workspaceRoot="finished" onRefreshEntries={vi.fn()} viewportWidth={1200}
+      readerPreferences={buildPreferences()} pageCount={2} segmentCount={4} recommendedTags={[]} selectedRecommendedTagPaths={[]}
+      tagSuggestionBusy={false} tagSuggestionsOpen={false} translation={null} translationBusy={false} zoom={1}
+      onApplyRecommendedTags={vi.fn()} onDismissRecommendedTags={vi.fn()} onExportTranslation={vi.fn()}
+      onOpenTranslationTask={vi.fn()} onExportPaper={vi.fn()} onOpenPdf={vi.fn()} onRevealPdf={vi.fn()}
+      onReaderPreferencesChange={vi.fn()} onRecommendedTagToggle={vi.fn()} onTagSuggestionsOpenChange={vi.fn()}
+      onZoomIn={vi.fn()} onZoomReset={vi.fn()} onZoomOut={vi.fn()} />;
+    const view = renderWithTooltipProvider(toolbar);
+    expect(screen.queryByRole('button', { name: /推荐属性|标签与属性/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '导出论文内容' })).toBeTruthy();
+    view.rerender(<TooltipProvider>{cloneElement(toolbar, { viewportWidth: 320, showTagSuggestionsInReader: false })}</TooltipProvider>);
+    fireEvent.keyDown(screen.getByLabelText('更多 PDF 操作'), { key: 'Enter' });
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['导出论文内容', '使用系统打开原 PDF', '在文件夹中显示']);
+    localStorage.removeItem(key);
+  });
+
+  it('cycles only PDF profiles and opens their settings', () => {
+    const onChange = vi.fn();
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '下一项阅读方式' }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ pdfMode: 'cards' }));
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
+    expect(screen.getByRole('heading', { name: '悬停与预览细节' }).closest('details')).toBeNull();
+    expect(screen.getByRole('switch', { name: '启用悬停预览' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '重排阅读' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '专注阅读' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfMode: 'focus', hoverPreviewEnabled: false }));
+  });
+
   it('adjusts preview sizes by one percent in the reader and restores defaults without changing content switches', () => {
     const onChange = vi.fn();
-    const ui = renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    const ui = renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.change(screen.getByRole('slider', { name: '预览文字大小' }), { target: { value: '113' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfHoverPreviewFontSize: 113, pdfHoverPreviewSize: 100 }));
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ pdfHoverPreviewFontSize: 113 })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ pdfHoverPreviewFontSize: 113 })} onChange={onChange} /></TooltipProvider>);
     fireEvent.change(screen.getByRole('slider', { name: '预览卡片大小' }), { target: { value: '97' } });
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfHoverPreviewFontSize: 113, pdfHoverPreviewSize: 97 }));
     fireEvent.click(screen.getByRole('button', { name: '恢复默认大小' }));
@@ -90,8 +150,8 @@ describe('ReaderToolbar', () => {
 
   it('changes inline and segment annotation switches independently', () => {
     const onChange = vi.fn();
-    renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.click(screen.getByRole('switch', { name: '行内批注' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
       inlineAnnotationHoverEnabled: false, hoverPreviewShowAnnotation: true,
@@ -105,28 +165,32 @@ describe('ReaderToolbar', () => {
   it('nests separate source and translation modes under their visibility switches', () => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
     const onChange = vi.fn();
-    const ui = renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    const ui = renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     expect(screen.queryByRole('switch', { name: '整句悬停' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: '解析后原文逐句显示' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ pdfSentenceHoverShowOriginal: false, pdfSentenceHoverShowTranslation: true }));
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ hoverPreviewEnabled: false })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ pdfMode: 'cards', hoverPreviewEnabled: false, hoverPreviewShowTranslation: false })} onChange={onChange} /></TooltipProvider>);
+    fireEvent.click(screen.getByRole('switch', { name: '侧卡逐句译文' }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ hoverPreviewEnabled: false,
+      hoverPreviewShowTranslation: true, pdfSentenceHoverShowTranslation: true }));
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ pdfMode: 'hover', hoverPreviewEnabled: false })} onChange={onChange} /></TooltipProvider>);
     expect((screen.getByRole('switch', { name: '译文逐句显示' }) as HTMLButtonElement).disabled).toBe(true);
-    ui.rerender(<TooltipProvider><HoverPreviewControls preferences={buildPreferences({ hoverPreviewShowTranslation: false })} onChange={onChange} /></TooltipProvider>);
+    ui.rerender(<TooltipProvider><ReadingModeControls preferences={buildPreferences({ hoverPreviewShowTranslation: false })} onChange={onChange} /></TooltipProvider>);
     expect((screen.getByRole('switch', { name: '译文逐句显示' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('译文已关闭')).toBeTruthy();
   });
   it('changes reference hover without changing segment or annotation preview', () => {
     const onChange = vi.fn();
-    renderWithTooltipProvider(<HoverPreviewControls preferences={buildPreferences()} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: '悬停配置' }));
+    renderWithTooltipProvider(<ReadingModeControls preferences={buildPreferences()} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '阅读方式' }));
     fireEvent.click(screen.getByRole('switch', { name: '文内引用悬停' }));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
       paperReferenceHoverEnabled: false, hoverPreviewEnabled: true, inlineAnnotationHoverEnabled: true,
     }));
   });
 
-  it.each([false, true])('shows pending recommendations directly in the PDF toolbar and filters applied tags (compact=%s)', compact => {
+  it.each([false, true])('moves recommendations into the document menu and filters applied tags (compact=%s)', compact => {
     const onApply = vi.fn();
     const onDiscard = vi.fn();
     const onToggle = vi.fn();
@@ -136,10 +200,10 @@ describe('ReaderToolbar', () => {
       readerPreferences={buildPreferences()} zoom={1} recommendedTags={[existing, pending]} selectedRecommendedTagPaths={['已有标签', '新标签']}
       tagSuggestionBusy={false} tagSuggestionsOpen translation={null} translationBusy={false}
       onApplyRecommendedTags={onApply} onDismissRecommendedTags={onDiscard} onRecommendedTagToggle={onToggle}
-      onTagSuggestionsOpenChange={vi.fn()} onExportTranslation={vi.fn()} onPauseTranslation={vi.fn()}
+      onTagSuggestionsOpenChange={vi.fn()} onExportTranslation={vi.fn()}
       onOpenTranslationTask={vi.fn()} onReaderPreferencesChange={vi.fn()} onZoomIn={vi.fn()} onZoomReset={vi.fn()} onZoomOut={vi.fn()} />;
     const view = renderWithTooltipProvider(compact ? <ReadingSessionContext.Provider value={{ active: true, onReady: vi.fn() }}>{toolbar}</ReadingSessionContext.Provider> : toolbar);
-    expect(screen.getByRole('button', { name: '推荐标签 1 项' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '推荐标签 1 项' })).toBeNull();
     expect(screen.queryByRole('button', { name: '已有标签' })).toBeNull();
     const option = screen.getByRole('button', { name: '新标签' });
     expect((option as HTMLButtonElement).disabled).toBe(false);
@@ -154,6 +218,12 @@ describe('ReaderToolbar', () => {
     const reviewed = cloneElement(toolbar, { showTagSuggestionsInReader: false });
     view.rerender(<TooltipProvider>{compact ? <ReadingSessionContext.Provider value={{ active: true, onReady: vi.fn() }}>{reviewed}</ReadingSessionContext.Provider> : reviewed}</TooltipProvider>);
     expect(screen.queryByRole('button', { name: /推荐标签/ })).toBeNull();
+    const combined = cloneElement(reviewed, { workspaceRoot: 'reviewed', onRefreshEntries: async () => undefined });
+    view.rerender(<TooltipProvider>{combined}</TooltipProvider>);
+    expect(screen.queryByRole('button', { name: '标签与属性' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '推荐属性' }));
+    expect(screen.getByRole('dialog', { name: '推荐属性' })).toBeTruthy();
   });
 
   it('uses a single compact row in parallel reading and keeps navigation, search, zoom and export operable', () => {
@@ -163,8 +233,6 @@ describe('ReaderToolbar', () => {
     const onZoomIn = vi.fn();
     const onReaderPreferencesChange = vi.fn();
     const onExportPaper = vi.fn();
-    const onPauseTranslation = vi.fn();
-    const onCancelTranslation = vi.fn();
     const onOpenTranslationTask = vi.fn();
     const { container } = renderWithTooltipProvider(
       <ReadingSessionContext.Provider value={{ active: true, onReady: vi.fn() }}>
@@ -174,7 +242,7 @@ describe('ReaderToolbar', () => {
           searchQuery="alpha" searchStatus="ready" searchMatchCount={3} searchActiveMatchNumber={1}
           onApplyRecommendedTags={vi.fn()} onDismissRecommendedTags={vi.fn()} onRecommendedTagToggle={vi.fn()}
           onTagSuggestionsOpenChange={vi.fn()} onExportTranslation={vi.fn()} onExportPaper={onExportPaper}
-          onPauseTranslation={onPauseTranslation} onCancelTranslation={onCancelTranslation} onOpenTranslationTask={onOpenTranslationTask}
+          onOpenTranslationTask={onOpenTranslationTask}
           onZoomIn={onZoomIn} onZoomReset={vi.fn()} onZoomOut={vi.fn()} onCurrentPageChange={onCurrentPageChange}
           onReaderPreferencesChange={onReaderPreferencesChange} onSearchQueryChange={onSearchQueryChange} onSearchNext={onSearchNext} />
       </ReadingSessionContext.Provider>
@@ -207,35 +275,34 @@ describe('ReaderToolbar', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '导出论文内容' }));
     expect(onExportPaper).toHaveBeenCalledOnce();
     openTools();
-    fireEvent.click(screen.getByRole('menuitem', { name: '暂停翻译' }));
-    expect(onPauseTranslation).toHaveBeenCalledOnce();
-    openTools();
-    fireEvent.click(screen.getByRole('menuitem', { name: '取消翻译' }));
-    expect(onCancelTranslation).toHaveBeenCalledOnce();
-    openTools();
+    expect(screen.queryByRole('menuitem', { name: '暂停翻译' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: '取消翻译' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: '查看翻译任务' }));
     expect(onOpenTranslationTask).toHaveBeenCalledOnce();
   });
 
-  it.each([false, true])('offers resume and cancel for a paused task (compact: %s)', (compact) => {
-    const onResume = vi.fn();
-    const onCancel = vi.fn();
+  it.each([false, true])('keeps one task entry for a paused task (compact: %s)', (compact) => {
+    const showTask = vi.fn();
     const paused: EntryTranslation = { schema_version: 1, entry_id: 'entry-1', source_language: 'en', target_language: 'zh-CN',
       status: 'paused', segments: [], progress: { total: 2, translated: 1, skipped: 0, failed: 0 }, paper_context: null, model: 'test', error: null, created_at: '', updated_at: '',
       task: { job_id: 'j1', profile_id: 'model', force: true, source_hashes: { s1: 'h1', s2: 'h2' }, remaining_segment_uids: ['s2'], created_at: '' } };
     const content = <ReaderToolbar entry={buildEntry()} pageCount={12} segmentCount={2} readerPreferences={buildPreferences()} zoom={1}
       recommendedTags={[]} selectedRecommendedTagPaths={[]} tagSuggestionBusy={false} tagSuggestionsOpen={false}
-      translation={paused} translationBusy={false} onResumeTranslation={onResume} onCancelTranslation={onCancel}
+      translation={paused} translationBusy={false}
       onApplyRecommendedTags={vi.fn()} onDismissRecommendedTags={vi.fn()} onRecommendedTagToggle={vi.fn()} onTagSuggestionsOpenChange={vi.fn()}
-      onExportTranslation={vi.fn()} onPauseTranslation={vi.fn()} onOpenTranslationTask={vi.fn()} onReaderPreferencesChange={vi.fn()} onZoomIn={vi.fn()} onZoomReset={vi.fn()} onZoomOut={vi.fn()} />;
+      onExportTranslation={vi.fn()} onOpenTranslationTask={showTask} onReaderPreferencesChange={vi.fn()} onZoomIn={vi.fn()} onZoomReset={vi.fn()} onZoomOut={vi.fn()} />;
     renderWithTooltipProvider(compact ? <ReadingSessionContext.Provider value={{ active: true, onReady: vi.fn() }}>{content}</ReadingSessionContext.Provider> : content);
-    if (compact) fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole(compact ? 'menuitem' : 'button', { name: '继续翻译' }));
-    expect(onResume).toHaveBeenCalledOnce();
-    if (compact) fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole(compact ? 'menuitem' : 'button', { name: '取消翻译' }));
-    expect(onCancel).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: '暂停翻译' })).toBeNull();
+    if (!compact) {
+      fireEvent.click(screen.getByRole('button', { name: '翻译已暂停' }));
+      expect(showTask).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('button', { name: '继续翻译' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '取消翻译' })).toBeNull();
+      return;
+    }
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), { key: 'Enter' });
+    expect(screen.queryByRole('menuitem', { name: '继续翻译' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: '打开翻译任务' }));
+    expect(showTask).toHaveBeenCalledOnce();
   });
 
   it('keeps the content title with compact reader metadata', () => {
@@ -261,7 +328,6 @@ describe('ReaderToolbar', () => {
         onExportTranslation={() => {}}
         onOpenTranslationTask={onOpenTranslationTask}
         onExportPaper={onExportPaper}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -282,7 +348,9 @@ describe('ReaderToolbar', () => {
     fireEvent.click(screen.getByTitle('放大 1%'));
     expect(onOpenTranslationTask).toHaveBeenCalledOnce();
     expect(onZoomOut).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: '导出论文内容' }));
+    expect(screen.queryByRole('button', { name: '导出论文内容' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '导出论文内容' }));
     expect(onExportPaper).toHaveBeenCalledOnce();
     expect(onZoomIn).toHaveBeenCalledOnce();
   });
@@ -306,7 +374,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={onChange}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -315,6 +382,7 @@ describe('ReaderToolbar', () => {
       />
     );
 
+    expect(screen.getByTitle('切换为双页').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTitle('切换为双页'));
 
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -341,7 +409,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -353,7 +420,7 @@ describe('ReaderToolbar', () => {
     expect(screen.getByTitle('切换为单页')).toBeTruthy();
   });
 
-  it('keeps low-frequency PDF actions available from the compact overflow menu', () => {
+  it('keeps document actions separate from the translation task', () => {
     const onOpenTranslationTask = vi.fn();
     renderWithTooltipProvider(
       <ReadingViewSession workspaceRoot="test" active surface={{ kind: 'pdf', entryId: 'entry-1' }}><ReaderToolbar
@@ -372,7 +439,7 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={onOpenTranslationTask}
-        onPauseTranslation={() => {}}
+        onOpenPdf={vi.fn()}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -389,7 +456,9 @@ describe('ReaderToolbar', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), {
       key: 'Enter'
     });
-    fireEvent.click(screen.getByRole('menuitem', { name: '打开翻译任务' }));
+    expect(screen.queryByRole('menuitem', { name: '打开翻译任务' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: '翻译任务' }));
     expect(onOpenTranslationTask).toHaveBeenCalledOnce();
 
     fireEvent.keyDown(screen.getByRole('button', { name: '更多 PDF 操作' }), {
@@ -428,7 +497,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onSearchNext={onSearchNext}
@@ -486,7 +554,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -528,7 +595,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onTagSuggestionsOpenChange={() => {}}
@@ -566,7 +632,6 @@ describe('ReaderToolbar', () => {
         onDismissRecommendedTags={() => {}}
         onExportTranslation={() => {}}
         onOpenTranslationTask={() => {}}
-        onPauseTranslation={() => {}}
         onReaderPreferencesChange={() => {}}
         onRecommendedTagToggle={() => {}}
         onRetryPdfParse={onRetryPdfParse}

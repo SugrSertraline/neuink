@@ -2,6 +2,12 @@ import { DEFAULT_TRANSLATION_ROUTING } from '@/shared/ipc/translationRoutingApi'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/shared/ipc/translationLogApi', () => ({ logTranslationFailure: mocks.log }));
 
+it.each(['  \u200b\n', '&nbsp;', '![](images/figure.png)'])('skips empty selection %s before looking up a service', async text => {
+  const { translateTextSelection } = await import('./entryTranslation');
+  await expect(translateTextSelection({ ...request, text })).rejects.toThrow('没有可翻译的文字');
+  for (const action of [mocks.routing, mocks.service, mocks.generate]) expect(action).not.toHaveBeenCalled();
+});
+
 const mocks = vi.hoisted(() => ({ settings: vi.fn(), generate: vi.fn(), service: vi.fn(), routing: vi.fn(), createModel: vi.fn(() => 'model'), log: vi.fn(async () => true) }));
 vi.mock('@/shared/ipc/translationRoutingApi', async original => ({ ...await original<typeof import('@/shared/ipc/translationRoutingApi')>(), getTranslationRouting: mocks.routing }));
 vi.mock('@/shared/ipc/selectionTranslationApi', () => ({ translateSelectionService: mocks.service }));

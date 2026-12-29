@@ -84,7 +84,7 @@ pub async fn validate_extract_target(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn client(url: &Url) -> Result<Client, String> {
+pub(super) async fn client(url: &Url) -> Result<Client, String> {
     let host = url
         .host_str()
         .ok_or("网址缺少主机")?
@@ -110,7 +110,7 @@ async fn client(url: &Url) -> Result<Client, String> {
         .map_err(|_| "无法创建检索连接".into())
 }
 
-async fn bounded(response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+pub(super) async fn bounded(response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     bounded_with_body_timeout(response, max, None).await
 }
 

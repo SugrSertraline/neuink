@@ -68,6 +68,9 @@ pub(crate) fn validate(settings: &Settings) -> Result<(), String> {
         return Ok(());
     }
     let url = Url::parse(settings.endpoint.trim()).map_err(|_| "请输入完整的翻译请求地址")?;
+    if settings.provider == Provider::NiutransNeu && url.query().is_some() {
+        return Err("校园翻译地址不能带查询参数，请将密钥填入 API Key 栏。".into());
+    }
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(url.scheme() == "https" || (url.scheme() == "http" && local))
         || url.host_str().is_none()

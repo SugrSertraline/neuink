@@ -36,8 +36,44 @@ mod engine;
 mod engine_tests;
 use engine::TranslationClient;
 
-pub(crate) async fn service_request_slot() -> Result<tokio::sync::OwnedSemaphorePermit, String> {
-    scheduler::request_scheduler().acquire(false).await
+pub(crate) async fn service_request_slot(endpoint: &str, api_key: &str) -> Result<rate_limit::RequestSlot, String> {
+    RateLimitGate::for_api(endpoint, api_key)
+        .acquire(&scheduler::request_scheduler(), false, |_| {})
+        .await
+        .map_err(|error| error.to_string())
+}
+
+// Reader SDK requests execute in the webview. Keep their permit in the native
+// scheduler until the caller releases it through the existing cancellation IPC.
+#[tauri::command]
+pub async fn acquire_reader_model_slot<R: Runtime>(
+    app: AppHandle<R>,
+    profile_id: String,
+    request_id: String,
+) -> Result<(), String> {
+    let control = super::selection_translation::cancellation::Request::register(request_id)?;
+    let profile = super::settings::get_llm_settings(app)?.profiles.into_iter()
+        .find(|profile| profile.id == profile_id)
+        .ok_or("模型配置已更改，请重新选择模型。")?;
+    let gate = RateLimitGate::for_profile(&profile);
+    let (ready, granted) = tokio::sync::oneshot::channel();
+    tauri::async_runtime::spawn(control.run(async move {
+        let result = gate.acquire(&scheduler::request_scheduler(), false, |_| {}).await;
+        let _slot = match result {
+            Ok(slot) => slot,
+            Err(error) => {
+                let _ = ready.send(Err(error.to_string()));
+                return Ok(());
+            }
+        };
+        if ready.send(Ok(())).is_ok() {
+            // An abandoned webview cannot permanently block this API. The SDK
+            // has a shorter deadline, started only once it receives the grant.
+            tokio::time::sleep(Duration::from_secs(180)).await;
+        }
+        Ok(())
+    }));
+    granted.await.map_err(|_| "翻译请求已取消。")?
 }
 
 pub mod diagnostics;
@@ -90,8 +126,8 @@ const STREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(180);
 const TRANSLATION_BATCH_TIMEOUT: Duration = Duration::from_secs(240);
 /// 实时进度事件的最小间隔，避免流式回调打爆事件通道。
 const LIVE_PROGRESS_INTERVAL: Duration = Duration::from_millis(800);
-/// 批次并发数：批与批之间互不依赖，并发执行可把总时间摊薄到 1/N。
-const TRANSLATION_CONCURRENCY: usize = 4;
+// Submit one batch per document at a time so other papers get their turn on the same API.
+const TRANSLATION_CONCURRENCY: usize = 1;
 
 static TRANSLATION_TASK_CONTROLS: OnceLock<Mutex<HashMap<String, Arc<TranslationTaskControl>>>> =
     OnceLock::new();
@@ -265,26 +301,30 @@ pub async fn run_entry_translation<R: Runtime>(
     }) {
         return Err("此条目已有翻译任务，请等待完成或暂停／取消后再开始。".into());
     }
-    let client = TranslationClient::read(&app, neuink_config::TranslationKind::Document)?;
     let workspace = Workspace::open(request.root.clone()).map_err(|error| error.to_string())?;
     let segments = workspace
         .read_segments(&request.entry_id)
         .map_err(|error| error.to_string())?;
     let total = segments.len();
-    let selected_segment_uids = request
+    let requested = request
         .segment_uids
         .map(|uids| uids.into_iter().collect::<HashSet<_>>());
-    let selected_total = segments
+    let selected: HashSet<_> = segments
         .iter()
         .filter(|segment| {
-            selected_segment_uids
+            requested
                 .as_ref()
                 .is_none_or(|uids| uids.contains(&segment.uid))
         })
-        .count();
+        .filter(|segment| should_translate_segment(segment))
+        .map(|segment| segment.uid.clone())
+        .collect();
+    let selected_total = selected.len();
+    let selected_segment_uids = Some(selected);
     if selected_total == 0 {
         return Err("没有可翻译的选中内容。".to_string());
     }
+    let client = TranslationClient::read(&app, neuink_config::TranslationKind::Document)?;
     let previous = workspace
         .read_entry_translation(&request.entry_id)
         .map_err(|error| error.to_string())?;
@@ -293,7 +333,7 @@ pub async fn run_entry_translation<R: Runtime>(
     }) {
         return Err("此条目有已暂停的翻译任务，请继续或取消当前任务。".into());
     }
-    let should_restart = (selected_segment_uids.is_none()
+    let should_restart = (requested.is_none()
         && matches!(request.strategy, RunTranslationStrategy::Restart))
         || previous
             .as_ref()
@@ -316,6 +356,9 @@ pub async fn run_entry_translation<R: Runtime>(
         translation.updated_at = Utc::now();
         translation
     };
+    // The document total still includes blanks, but no API task should own them.
+    record_empty_segments(&mut translation, &segments);
+    recompute_progress(&mut translation);
     let scope = JobScope::Entry {
         root: request.root.to_string_lossy().to_string(),
         entry_id: request.entry_id.to_string(),
@@ -390,7 +433,7 @@ pub async fn start_auto_entry_translation<R: Runtime>(
         .map_err(|error| error.to_string())?
         .into_iter()
         .filter(|segment| {
-            segment_types
+            should_translate_segment(segment) && segment_types
                 .iter()
                 .any(|value| value == segment_type_key(segment.segment_type))
         })
@@ -605,7 +648,7 @@ impl TranslationPipeline {
 
         if !skipped.is_empty() {
             self.update_translation(|translation| {
-                upsert_segments(translation, skipped.iter().map(skipped_segment));
+                record_empty_segments(translation, &skipped);
             })?;
             self.emit_translation_progress(app, job_id, "已跳过不适合翻译的区域")?;
         }
@@ -1413,6 +1456,30 @@ fn segment_from_patch(patch: TranslatedSegmentPatch) -> TranslatedSegment {
     }
 }
 
+fn record_empty_segments(translation: &mut EntryTranslation, segments: &[SourceSegment]) {
+    let mut blanks: HashMap<_, _> = segments.iter()
+        .filter(|item| !should_translate_segment(item))
+        .map(|item| (&item.uid, item))
+        .collect();
+    if blanks.is_empty() {
+        return;
+    }
+    // Old tasks may have failed on an image placeholder. Clear that failure,
+    // but never replace a previously saved translation when starting another task.
+    for existing in &mut translation.segments {
+        if let Some(source) = blanks.remove(&existing.segment_uid) {
+            if matches!(existing.status, TranslatedSegmentStatus::Failed | TranslatedSegmentStatus::Pending)
+                && existing.translated_text.as_deref().is_none_or(|text| text.trim().is_empty())
+            {
+                *existing = skipped_segment(source);
+            }
+        }
+    }
+    translation.segments.extend(segments.iter()
+        .filter(|item| blanks.contains_key(&item.uid))
+        .map(skipped_segment));
+}
+
 fn skipped_segment(segment: &SourceSegment) -> TranslatedSegment {
     TranslatedSegment {
         segment_uid: segment.uid.clone(),
@@ -1629,7 +1696,29 @@ fn completed_translation_status(translation: &EntryTranslation) -> TranslationSt
 }
 
 fn should_translate_segment(segment: &SourceSegment) -> bool {
-    !source_text(segment).trim().is_empty()
+    has_translation_text(segment.markdown.as_deref().unwrap_or(&segment.text))
+}
+
+pub(crate) fn has_translation_text(text: &str) -> bool {
+    // PDF extraction can leave invisible formatting or image placeholders in empty blocks.
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() ||
+            matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}'));
+        if rest.is_empty() { return false; }
+        if let Some(after) = rest.strip_prefix("&nbsp;").or_else(|| rest.strip_prefix("&#160;")) {
+            rest = after;
+        } else if let Some((_, after)) = rest.strip_prefix("![")
+            .and_then(|s| s.split_once(']'))
+            .and_then(|(_, s)| s.strip_prefix('('))
+            .and_then(|s| s.split_once(')')) {
+            rest = after;
+        } else if let Some((_, after)) = rest.strip_prefix("<img ").and_then(|s| s.split_once('>')) {
+            rest = after;
+        } else {
+            return true;
+        }
+    }
 }
 
 fn segment_type_key(segment_type: SegmentType) -> &'static str {
@@ -1852,7 +1941,7 @@ mod stop_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        completed_translation_status, is_model_service_failure, list_translation_units,
+        completed_translation_status, has_translation_text, is_model_service_failure, list_translation_units,
         parse_json_object, protect_formula_spans,
         request_timeout_for_attempt, restore_formula_spans, retry_individually_or_fail,
         should_retry_individually, should_translate_segment, split_list_translation_units,
@@ -2012,6 +2101,42 @@ mod tests {
         let formulas = vec!["$x_i$".to_string()];
         assert!(restore_formula_spans("没有公式占位符", &formulas).is_err());
         assert!(restore_formula_spans("⟪NEUINK_MATH_0⟫ 和 ⟪NEUINK_MATH_0⟫", &formulas,).is_err());
+    }
+
+    #[test]
+    fn blank_progress_is_idempotent_and_preserves_previously_saved_translations() {
+        use super::TranslatedSegmentStatus;
+        let mut translation = super::new_translation(
+            neuink_domain::EntryId::new(), "en".into(), "zh-CN".into(), None, 3,
+        );
+        let sources = ["![](a.png)", " ", "&nbsp;"].map(|text|
+            SourceSegment::new(SegmentType::Paragraph, 0, None, text.to_owned()));
+        let mut saved = super::skipped_segment(&sources[0]);
+        saved.status = TranslatedSegmentStatus::Translated;
+        saved.translated_text = Some("已有译文".into());
+        let mut failed = super::skipped_segment(&sources[1]);
+        failed.status = TranslatedSegmentStatus::Failed;
+        translation.segments = vec![saved, failed];
+        for _ in 0..2 {
+            super::record_empty_segments(&mut translation, &sources);
+            super::recompute_progress(&mut translation);
+            assert_eq!(translation.segments.len(), 3);
+            assert_eq!(translation.segments[0].translated_text.as_deref(), Some("已有译文"));
+            assert_eq!(translation.progress.skipped, 2);
+            assert!(matches!(completed_translation_status(&translation),
+                neuink_workspace::TranslationStatus::Succeeded));
+        }
+    }
+
+    #[test]
+    fn skips_empty_and_image_only_sources_but_keeps_captions() {
+        for value in ["", "  \t\n", "\u{a0}\u{200b}\u{feff}", "&#160; &nbsp;",
+            "![figure](images/a.png)\n![](b.png)", "<img src='a.png'>"] {
+            assert!(!has_translation_text(value), "{value:?}");
+        }
+        for value in ["x", "图", "![figure](a.png) Fig. 1", "β = 1"] {
+            assert!(has_translation_text(value));
+        }
     }
 
     #[test]

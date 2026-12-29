@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cloudAccount } from '@/shared/ipc/cloudAccountApi';
 import { usePdfParseQueue } from './usePdfParseQueue';
 import { movePdfParseQueue, processPdfParseQueue, readPdfParseQueue, type PdfParseQueue } from '@/shared/ipc/pdfParseQueueApi';
 import type { EntryMeta, PdfParseStatus } from '@/shared/types/domain';
 
 vi.mock('@/shared/ipc/pdfParseQueueApi', () => ({ readPdfParseQueue: vi.fn(), processPdfParseQueue: vi.fn(), movePdfParseQueue: vi.fn() }));
+vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: vi.fn() }));
 const blank: PdfParseQueue = { waiting: [], active: [], failed: [] };
 const entry = (id: string, status: PdfParseStatus, task_id: string | null = null) => ({ id, title: id, pdf: { parse: { status, task_id } } } as EntryMeta);
 const flush = async () => { await act(async () => { await Promise.resolve(); }); };
@@ -105,4 +107,42 @@ it('does not refresh an unmounted workspace after an ordering request settles', 
   const view = renderHook(() => usePdfParseQueue('A', '', '', '', changed)); await flush();
   act(() => { void view.result.current.move('one', 'up'); }); view.unmount();
   finish(blank); await flush(); expect(changed).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
+});
+
+it('recovers a transient queue read error and stops polling once idle', async () => {
+  vi.mocked(readPdfParseQueue).mockRejectedValueOnce(new Error('temporarily locked'))
+    .mockResolvedValueOnce({ ...blank, waiting: [entry('one', 'queued')] });
+  const view = renderHook(() => usePdfParseQueue('A', 'neuink-account', '', '', vi.fn()));
+  await flush();
+  expect(processPdfParseQueue).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+  expect(processPdfParseQueue).toHaveBeenCalledOnce();
+  expect(view.result.current.error).toBe('');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not resubmit an in-flight account upload when metadata refreshes', async () => {
+  let finish!: () => void;
+  vi.mocked(processPdfParseQueue).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(readPdfParseQueue).mockResolvedValue({ ...blank, waiting: [entry('one', 'queued')] });
+  const changed = vi.fn();
+  const view = renderHook(({ key }) => usePdfParseQueue('A', 'neuink-account', '', key, changed), { initialProps: { key: '1' } });
+  await flush();
+  view.rerender({ key: '2' }); await flush();
+  expect(processPdfParseQueue).toHaveBeenCalledOnce();
+  await act(async () => { finish(); });
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it('coalesces repeated cancel requests and ignores results after switching libraries', async () => {
+  let finish!: () => void;
+  vi.mocked(cloudAccount).mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  const changed = vi.fn();
+  const view = renderHook(({ root }) => usePdfParseQueue(root, 'neuink-account', '', '', changed), { initialProps: { root: 'A' } });
+  await flush();
+  act(() => { for (let i = 0; i < 20; i++) void view.result.current.cancelAccount('id'); });
+  expect(cloudAccount).toHaveBeenCalledOnce();
+  view.rerender({ root: 'B' });
+  await act(async () => { finish(); });
+  expect(changed).not.toHaveBeenCalled();
 });

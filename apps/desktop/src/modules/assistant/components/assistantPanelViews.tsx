@@ -14,9 +14,10 @@ import type {
   ConversationMessage,
   ConversationMeta
 } from '@/shared/ipc/assistantApi';
-import type { AssistantNoteProposal } from '@/shared/types/assistant';
+import type { AssistantChatQuoteInput, AssistantNoteProposal } from '@/shared/types/assistant';
 
 import { ChatMessage } from './ChatMessage';
+import { ChatSelectionToolbar } from './ChatSelectionToolbar';
 import { contextItemChipTitle } from './assistantContextTargets';
 import { formatAssistantError, useAssistantDebug } from '@/shared/lib/assistantDebug';
 
@@ -26,13 +27,14 @@ type ChatMessageCallbacks = Pick<
   | 'onApplyNoteProposal'
   | 'onApplyTagProposal'
   | 'onAddSciverseSource'
+  | 'onCopyAnswer'
+  | 'onOpenMessage'
   | 'onOpenSource'
   | 'onRegenerateNoteProposal'
   | 'onRejectEntryMetaProposal'
   | 'onRejectNoteProposal'
   | 'onRejectTagProposal'
   | 'onRetryAgentRun'
-  | 'onCopyAnswer'
 >;
 
 type AssistantConversationHistoryProps = {
@@ -173,12 +175,17 @@ type AssistantMessageListProps = ChatMessageCallbacks & {
   contentRef: RefObject<HTMLDivElement>;
   endRef: RefObject<HTMLDivElement>;
   hiddenMessageCount: number;
+  highlightedMessageId?: string | null;
   messageBatchSize: number;
   messagesAtBottom: boolean;
   noteProposalsByMessageId: Record<string, AssistantNoteProposal[]>;
+  onCopySelection?: (text: string) => void;
   onLoadEarlier: () => void;
+  onQuoteSelection?: (quote: AssistantChatQuoteInput) => void;
   onReturnToLatest: () => void;
   onScroll: UIEventHandler<HTMLDivElement>;
+  quoteDisabled?: boolean;
+  quoteDisabledTitle?: string;
   renderedMessages: ConversationMessage[];
   scrollRef: RefObject<HTMLDivElement>;
   streamingMessageId: string | null;
@@ -193,6 +200,7 @@ export function AssistantMessageList({
   contentRef,
   endRef,
   hiddenMessageCount,
+  highlightedMessageId = null,
   messageBatchSize,
   messagesAtBottom,
   noteProposalsByMessageId,
@@ -201,8 +209,11 @@ export function AssistantMessageList({
   onApplyTagProposal,
   onAddSciverseSource,
   onCopyAnswer,
+  onCopySelection,
   onLoadEarlier,
+  onOpenMessage,
   onOpenSource,
+  onQuoteSelection,
   onRegenerateNoteProposal,
   onRejectEntryMetaProposal,
   onRejectNoteProposal,
@@ -210,6 +221,8 @@ export function AssistantMessageList({
   onRetryAgentRun,
   onReturnToLatest,
   onScroll,
+  quoteDisabled = false,
+  quoteDisabledTitle,
   renderedMessages,
   scrollRef,
   streamingMessageId,
@@ -236,6 +249,7 @@ export function AssistantMessageList({
               {renderedMessages.map((message) => (
                 <ChatMessage
                   awaitingApproval={awaitingApproval && message.message_id === streamingMessageId}
+                  highlighted={message.message_id === highlightedMessageId}
                   proposalsDisabled={proposalsDisabled}
                   decidingProposalId={decidingProposalId}
                   key={message.message_id}
@@ -249,12 +263,13 @@ export function AssistantMessageList({
                   onApplyEntryMetaProposal={onApplyEntryMetaProposal}
                   onApplyTagProposal={onApplyTagProposal}
                   onAddSciverseSource={onAddSciverseSource}
+                  onCopyAnswer={onCopyAnswer}
+                  onOpenMessage={onOpenMessage}
                   onOpenSource={onOpenSource}
                   onRegenerateNoteProposal={onRegenerateNoteProposal}
                   onRejectNoteProposal={onRejectNoteProposal}
                   onRejectEntryMetaProposal={onRejectEntryMetaProposal}
                   onRejectTagProposal={onRejectTagProposal}
-                  onCopyAnswer={onCopyAnswer}
                   onRetryAgentRun={onRetryAgentRun}
                 />
               ))}
@@ -282,6 +297,14 @@ export function AssistantMessageList({
           最新消息
         </Button>
       ) : null}
+      <ChatSelectionToolbar
+        containerRef={contentRef}
+        scrollRef={scrollRef}
+        quoteDisabled={quoteDisabled}
+        quoteDisabledTitle={quoteDisabledTitle}
+        onCopy={onCopySelection}
+        onQuote={onQuoteSelection}
+      />
     </div>
   );
 }

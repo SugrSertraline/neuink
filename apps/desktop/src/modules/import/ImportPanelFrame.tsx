@@ -8,7 +8,7 @@ export function ImportPanelFrame({ embedded, busy, title, description, onClose, 
     <p className="shrink-0 px-4 py-3 text-xs text-muted-foreground">{description}</p>{children}
   </section>;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent layout="bounded" className="max-w-[58rem] sm:max-w-[58rem]" showCloseButton={!busy}
+    <DialogContent layout="bounded" className="max-w-[58rem] sm:max-w-[58rem]" closeDisabled={busy}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>{children}
     </DialogContent>

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { render, waitFor } from '@testing-library/react';
+import { render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SourceSegment } from '@/shared/types/domain';
@@ -9,6 +9,8 @@ import { ToastContext } from '@/shared/hooks/useToast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 import { ReflowReader } from './ReflowReader';
+import { useReflowControls } from './useReflowControls';
+import { reflowColumnLayout } from './reflowVirtualization';
 
 describe('ReflowReader virtualization', () => {
   beforeEach(() => {
@@ -26,11 +28,16 @@ describe('ReflowReader virtualization', () => {
     vi.unstubAllGlobals();
   });
 
-  it('mounts only the viewport window for a long reflow document', async () => {
+  it.each([1, 1.15])('virtualizes the document at width factor %s without scaling the text', async zoom => {
     const segments = Array.from({ length: 240 }, (_, index) => segment(index));
+    const { result } = renderHook(() => useReflowControls('entry-1', null, 'pdf', new Map(), false));
+    const records = ['segment-2', 'segment-1', 'segment-220', 'unknown'].map(uid =>
+      ({ uid, panel: <aside key={uid} data-reflow-record={uid} /> }));
     const { container } = render(
       <TooltipProvider><ToastContext.Provider value={{ notify: () => 'test', dismiss: vi.fn() }}><div style={{ height: 800 }}>
         <ReflowReader
+          controls={{ ...result.current, width: 1380, column: reflowColumnLayout(1380), zoom }}
+          recordCards={records} recordUids={records.map(item => item.uid)}
           activeSegmentUid={null}
           annotationsBySegmentUid={new Map()}
           entryId="entry-1"
@@ -74,6 +81,13 @@ describe('ReflowReader virtualization', () => {
         ?.getAttribute('data-reflow-total-groups')
     ).toBe('240');
     expect(container.querySelectorAll('[data-reflow-virtual-item]').length).toBeLessThan(40);
+    const surface = container.querySelector<HTMLElement>('.reflow-reading-surface')!;
+    expect(surface.querySelectorAll('[data-reflow-record]')).toHaveLength(3);
+    for (const uid of ['segment-1', 'segment-2', 'segment-220']) {
+      expect(surface.querySelector(`#reflow-segment-${uid}`)?.nextElementSibling?.getAttribute('data-reflow-record')).toBe(uid);
+    }
+    expect(surface.style.maxWidth).toBe(`${Math.round(860 * zoom)}px`);
+    expect(Array.from(surface.querySelectorAll<HTMLElement>('*')).some(el => el.style.zoom)).toBe(false);
     expect(
       (container.querySelector('[data-reflow-font-size]') as HTMLElement | null)?.style.getPropertyValue('--reflow-preferred-font-size')
     ).toBe('20px');

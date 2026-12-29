@@ -134,7 +134,10 @@ describe('TagNavigation', () => {
     const onOpen = vi.fn();
     const view = render(<Harness onOpen={onOpen} />);
     const root = view.getByRole('button', { name: '打开标签 研究' });
-    fireEvent.click(root, { detail: 1 });
+    // Directory and path icons must share the label's activation target.
+    const target = mode === 'tree' ? root : root.querySelector(':scope > span[aria-hidden="true"] svg');
+    expect(target).toBeTruthy();
+    fireEvent.click(target!, { detail: 1 });
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('root');
     expect(view.getByLabelText('当前标签').textContent).toBe('root');
     expect(view.getByRole('button', { name: '打开标签 研究' })).toBe(root);

@@ -31,7 +31,6 @@ pub mod note_catalog;
 #[cfg(test)]
 mod note_catalog_tests;
 pub mod note_image;
-pub mod onboarding;
 pub mod paragraph_translation;
 pub mod pdf_duplicate;
 pub mod pdf_parse_queue;

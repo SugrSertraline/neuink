@@ -166,7 +166,7 @@ async fn synchronize_validated(
                 for op in batch.operations {
                     result.failures.push((op.object_id, e.message.clone()));
                 }
-                if e.status.is_none() || matches!(e.status, Some(401 | 403 | 429 | 500..=507)) {
+                if e.status.is_none() || matches!(e.status, Some(401 | 403 | 408 | 425 | 429 | 500..=599)) {
                     break;
                 }
             }
@@ -201,11 +201,16 @@ async fn synchronize_validated(
             replica.receive(&change)?;
             result.downloaded += 1;
         }
+        // Report committed conflicts once per page, before downloading attachments.
+        let count = replica.conflict_count()?;
+        if count != result.conflicts {
+            result.conflicts = count;
+            client.conflict_progress(count);
+        }
         if !page.has_more {
             break;
         }
     }
-    result.conflicts = replica.conflicts()?.len();
     Ok(result)
 }
 

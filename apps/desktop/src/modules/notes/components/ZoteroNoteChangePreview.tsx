@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { useMemo } from 'react';
 
 type DiffLine = { kind: 'same' | 'removed' | 'added'; text: string };
@@ -59,6 +60,6 @@ export function ZoteroNoteChangePreview({ beforeHtml, afterHtml }: { beforeHtml:
       {visibleDiff.slice(0, 300).map((line, index) => <p key={index} className={line.kind === 'removed' ? 'bg-destructive/10 text-destructive' : line.kind === 'added' ? 'bg-primary/10 text-primary' : 'text-muted-foreground'}><span aria-hidden="true">{line.kind === 'removed' ? '− ' : line.kind === 'added' ? '+ ' : '  '}</span>{line.text || ' '}</p>)}
       {visibleDiff.length > 300 ? <p className="text-muted-foreground">更多变化请在上方两栏中查看完整内容。</p> : null}
     </section> : null}
-    {comparison.htmlChanged ? <details className="rounded-md border border-border p-2"><summary className="cursor-pointer font-medium">查看排版与链接的原始 HTML</summary><div className="mt-2 grid gap-2 sm:grid-cols-2"><pre className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">{beforeHtml}</pre><pre className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">{afterHtml}</pre></div></details> : null}
+    {comparison.htmlChanged ? <ContentPreviewDialog label="查看排版与链接的原始 HTML" title="原始 HTML 对比"><div className="mt-2 grid gap-2 sm:grid-cols-2"><pre className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">{beforeHtml}</pre><pre className="max-h-32 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">{afterHtml}</pre></div></ContentPreviewDialog> : null}
   </div>;
 }

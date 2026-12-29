@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { TagDescriptionField } from '@/modules/library/components/TagDescriptionField';
 import type { TagMeta } from '@/shared/types/domain';
 import type { LibraryView } from '@/modules/library/utils/libraryView';
-import { LibraryHeadingActions } from './LibraryHeadingActions';
+import { LibraryHeadingAction, LibraryHeadingActions } from './LibraryHeadingActions';
 import { LibraryViewMenu } from './LibraryViewMenu';
 
 export function LibraryHeading({ title, summary, tag, ancestors, hasTagContext, view, onSelectView, onClearFilters, onManageTags, onNavigate, onDescription, disabled, workspaceRoot, actions }: {
@@ -50,7 +50,7 @@ export function LibraryHeading({ title, summary, tag, ancestors, hasTagContext, 
       <p className="min-w-0 max-w-full truncate text-xs tabular-nums text-muted-foreground" title={summary}>{summary}</p>
     </div>
     <LibraryHeadingActions>
-      <Button size="default" variant="outline" className="gap-1.5 text-xs" onClick={onManageTags} disabled={disabled}><Tags size={14} aria-hidden="true" />标签管理</Button>
+      <LibraryHeadingAction icon={Tags} label="标签管理" onClick={onManageTags} disabled={disabled} />
       {actions}
     </LibraryHeadingActions>
     </div>

@@ -92,3 +92,34 @@ it('does not replay queued zoom after reset, document switch or unmount', () => 
   act(() => vi.advanceTimersByTime(500));
   expect(localStorage.getItem('neuink.reader.pdfZoom.b')).toBeNull();
 });
+
+it('fits the record layout without overwriting the paper zoom', () => {
+  localStorage.setItem('neuink.reader.pdfZoom.a', '1.4');
+  const view = renderHook((fitRecord: boolean) => usePdfReaderZoom({ ...options, fitRecord }), { initialProps: false });
+  view.rerender(true);
+  expect(view.result.current.zoom).toBe(1);
+  expect(view.result.current.pageWidth).toBe(504);
+  act(() => view.result.current.updateZoom(() => 1.1));
+  expect(view.result.current.zoom).toBe(1.1);
+  view.rerender(false);
+  expect(view.result.current.zoom).toBe(1.4);
+  expect(localStorage.getItem('neuink.reader.pdfZoom.a')).toBe('1.4');
+});
+
+it.each(['single', 'dual'] as const)('keeps %s canvas width stable through one and two card lanes', pageDisplayMode => {
+  const view = renderHook((space: number) => usePdfReaderZoom({ ...options, viewportWidth: 1296,
+    pageDisplayMode, fitRecord: space > 0, recordSpace: space }), { initialProps: 0 });
+  act(() => view.result.current.updateZoom(() => 1.25));
+  const original = view.result.current.renderWidth;
+  for (const space of [288, 576, 288]) {
+    view.rerender(space);
+    expect(view.result.current.renderWidth).toBe(original);
+    expect(view.result.current.zoom).toBeCloseTo((1200 - space) / 1200);
+    expect(view.result.current.pageWidth).toBeLessThan(original);
+  }
+  act(() => view.result.current.updateZoom(() => 1.1));
+  expect(view.result.current.renderWidth).toBe(original);
+  view.rerender(0);
+  expect(view.result.current.pageWidth).toBe(original);
+  expect(view.result.current.zoom).toBe(1.25);
+});

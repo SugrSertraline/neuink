@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReadingChartMode } from './readingTrend';
 
+type Tile = ReadingChartMode | 'cloud';
+
 /** Keep the four tiles mounted and animate their old geometry into the new slots. */
 export function useReadingChartSwap() {
-  const [primary, setPrimary] = useState<ReadingChartMode>('bar');
-  const tiles = useRef(new Map<ReadingChartMode, HTMLElement>());
-  const before = useRef(new Map<ReadingChartMode, DOMRect>());
+  const [primary, setPrimary] = useState<Tile>('bar');
+  const tiles = useRef(new Map<Tile, HTMLElement>());
+  const before = useRef(new Map<Tile, DOMRect>());
   const animations = useRef<Animation[]>([]);
   const pending = useRef(false);
   const cancel = () => {
     animations.current.forEach(animation => animation.cancel()); animations.current = [];
     tiles.current.forEach(tile => { tile.style.pointerEvents = ''; });
   };
-  const select = (mode: ReadingChartMode) => {
+  const select = (mode: Tile) => {
     if (mode === primary) return;
     before.current = new Map([...tiles.current].map(([key, tile]) => [key, tile.getBoundingClientRect()]));
     cancel(); pending.current = true; setPrimary(mode);
@@ -35,10 +37,10 @@ export function useReadingChartSwap() {
       }
     }
     before.current.clear();
-    tiles.current.get(primary)?.querySelector<HTMLButtonElement>('[data-chart-point][tabindex="0"]')?.focus({ preventScroll: true });
+    tiles.current.get(primary)?.querySelector<HTMLButtonElement>('[data-chart-point][tabindex="0"], [data-cloud-range][aria-pressed="true"]')?.focus({ preventScroll: true });
   }, [primary]);
   useEffect(() => () => cancel(), []);
-  const register = (mode: ReadingChartMode, node: HTMLElement | null) => {
+  const register = (mode: Tile, node: HTMLElement | null) => {
     if (node) tiles.current.set(mode, node); else tiles.current.delete(mode);
   };
   return { primary, select, register };

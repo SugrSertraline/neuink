@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type FieldKind = 'text' | 'number' | 'date' | 'select' | 'multi_select' | 'boolean';
 export type DatePrecision = 'year' | 'month' | 'day';

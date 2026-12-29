@@ -1,9 +1,9 @@
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
 import { useState } from 'react';
-import { AlertTriangle, RotateCcw, StickyNote, Trash2 } from 'lucide-react';
+import { RotateCcw, StickyNote, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { SearchInput } from '@/components/ui/search-input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { noteTargetKey } from '@/shared/lib/noteOwner';
@@ -71,13 +71,13 @@ export function TagNotesList({ tagId, entryId, citedOnly, scope, onOpen, deleted
         <Button size="xs" variant="ghost" disabled={!action.writable || Boolean(note.error)} onClick={() => action.setDeleted(note, !deletedOnly)}>{deletedOnly ? '恢复' : '删除'}</Button>
       </li>)}</ul></>}
     </div>
-    {deletedOnly ? <Dialog open={Boolean(pendingPurge)} onOpenChange={(open) => { if (!open && !action.busy) setPendingPurge(null); }}>
-      <DialogContent className="max-w-md"><DialogHeader><DialogTitle className="flex items-center gap-2"><AlertTriangle size={16} aria-hidden="true" />彻底删除标签笔记？</DialogTitle><DialogDescription>笔记正文、来源链接和附加图片将永久删除，无法恢复。</DialogDescription></DialogHeader>
-        {pendingPurge ? <div className="rounded-md border bg-muted/35 px-3 py-2 text-sm font-medium">{pendingPurge.title}</div> : null}
-        {action.error ? <p role="alert" className="text-xs text-destructive">{action.error}</p> : null}
-        <DialogFooter><Button variant="outline" disabled={action.busy} onClick={() => setPendingPurge(null)}>取消</Button><Button variant="destructive" disabled={!pendingPurge || !action.writable} onClick={() => { if (!pendingPurge) return; void action.purge(pendingPurge).then((ok) => { if (ok) setPendingPurge(null); }); }}>彻底删除</Button></DialogFooter>
-      </DialogContent>
-    </Dialog> : null}
+    {deletedOnly ? <DestructiveActionDialog open={Boolean(pendingPurge)} title="彻底删除标签笔记？"
+      description="笔记正文、来源链接和附加图片将永久删除，无法恢复。"
+      subject={pendingPurge?.title} error={action.error} busy={action.busy} disabled={!action.writable}
+      confirmLabel="彻底删除" onCancel={() => setPendingPurge(null)}
+      onConfirm={async () => {
+        if (pendingPurge && await action.purge(pendingPurge)) setPendingPurge(null);
+      }} /> : null}
   </section>;
 }
 

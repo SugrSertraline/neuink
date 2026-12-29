@@ -64,6 +64,12 @@ export function TrashItemsView({
     });
   }, [effectiveQuery, filter, items]);
 
+  const closeConfirmation = () => {
+    if (busyId) return;
+    setPendingPurge(null);
+    setEmptyConfirmOpen(false);
+    setActionError(null);
+  };
   const run = async (id: string, action: () => Promise<void> | void) => {
     if (busyId) return false;
     setBusyId(id);
@@ -117,6 +123,7 @@ export function TrashItemsView({
         ) : null}
       </div>
 
+      {actionError && !pendingPurge && !emptyConfirmOpen && <p role="alert" className="text-xs text-destructive">{actionError}</p>}
       <div className={`entry-library-table-shell min-w-0 overflow-auto border border-border ${fixedHeight ? 'max-h-[min(60vh,34rem)]' : ''}`}>
         <Table className="min-w-[650px] table-fixed border-collapse">
           <colgroup>
@@ -146,7 +153,7 @@ export function TrashItemsView({
             {visibleItems.map((item) => {
               const itemBusy = busyId === item.trash_id;
               return (
-                <TableRow key={`${item.entry_id}:${item.trash_id}`}>
+                <TableRow key={`${item.entry_id}:${item.trash_id}`} aria-busy={itemBusy}>
                   <TableCell className={cn(bodyCellClass, 'text-center')}>
                     <Badge className="gap-1" variant="outline">
                       {trashKindIcon(item.kind)}
@@ -177,7 +184,7 @@ export function TrashItemsView({
                   <TableCell className={bodyCellClass}>
                     <div className="flex justify-center gap-1">
                       <Button
-                        disabled={itemBusy}
+                        disabled={Boolean(busyId)}
                         size="icon-xs"
                         title={item.restorable ? '恢复' : '恢复所属条目'}
                         aria-label={`恢复 ${item.title}`}
@@ -199,7 +206,7 @@ export function TrashItemsView({
                       </Button>
                       {!item.source_managed && (item.kind === 'entry' || item.restorable) ? (
                         <Button
-                          disabled={itemBusy}
+                          disabled={Boolean(busyId)}
                           size="icon-xs"
                           title="彻底删除"
                           aria-label={`彻底删除 ${item.title}`}
@@ -220,9 +227,9 @@ export function TrashItemsView({
       </div>
     </div>
     <Dialog open={Boolean(pendingPurge)} onOpenChange={(open) => {
-      if (!open && !busyId) setPendingPurge(null);
+      if (!open) closeConfirmation();
     }}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" closeDisabled={Boolean(busyId)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle size={16} aria-hidden="true" />
@@ -241,7 +248,7 @@ export function TrashItemsView({
         ) : null}
         {actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
         <DialogFooter>
-          <Button disabled={Boolean(busyId)} type="button" variant="outline" onClick={() => setPendingPurge(null)}>
+          <Button disabled={Boolean(busyId)} type="button" variant="outline" onClick={closeConfirmation}>
             取消
           </Button>
           <Button
@@ -263,8 +270,8 @@ export function TrashItemsView({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={emptyConfirmOpen} onOpenChange={(open) => { if (!busyId) setEmptyConfirmOpen(open); }}>
-      <DialogContent className="max-w-md">
+    <Dialog open={emptyConfirmOpen} onOpenChange={(open) => { if (!open) closeConfirmation(); }}>
+      <DialogContent className="max-w-md" closeDisabled={Boolean(busyId)}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle size={16} aria-hidden="true" />
@@ -276,7 +283,7 @@ export function TrashItemsView({
         </DialogHeader>
         {actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={Boolean(busyId)} onClick={() => setEmptyConfirmOpen(false)}>取消</Button>
+          <Button type="button" variant="outline" disabled={Boolean(busyId)} onClick={closeConfirmation}>取消</Button>
           <Button
             type="button"
             variant="destructive"

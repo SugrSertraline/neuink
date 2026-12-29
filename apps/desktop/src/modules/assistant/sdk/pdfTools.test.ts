@@ -3,7 +3,7 @@ import { inspectPdfText, readAssistantPdfBytes, cachePdfText, type PdfTextInfo }
 import { extractPdfText } from './pdfTextExtractor';
 import { formatPdfOutput, loadPdfPages } from './pdfTools';
 import { executeTool, normalizeToolInput } from './toolSupport';
-import { invokeAssistantTool, listTools, type ConversationSourceLink } from '@/shared/ipc/assistantApi';
+import { invokeAssistantTool } from '@/shared/ipc/assistantApi';
 import { DEFAULT_AGENT_RUNTIME_SETTINGS, normalizeAgentRuntimeSettings } from '@/shared/lib/agentRuntimeSettings';
 import { buildDirectExecution } from '../runtime/executionPolicy';
 import { createAssistantTools } from './tools';

@@ -9,12 +9,20 @@ vi.mock('@/shared/lib/localBackgroundJobs', () => ({ runLocalBackgroundJob: (_: 
 vi.mock('../translation/modelSelectionTranslation', () => ({ translateSelectionWithProfile: m.translate }));
 vi.mock('../translation/translationSource', () => ({ translationSourceProfile: () => ({ model: 'translator' }) }));
 vi.mock('./foldTasks', () => ({ notifyFoldUpdated: m.notify }));
+import { missingFoldTranslationTasks } from './foldTranslations';
 import { translateFoldLevel } from './translateFoldLevel';
 
 const record: FoldRecord = { segment_uid: 'p', source: 'Source.', evidence: [0], brief: ['Source.'],
   key: 'A result. A reason.', takeaway: 'A result.', topic: 'result', model: 'm', generated_at: '2026' };
 beforeEach(() => { vi.clearAllMocks(); m.settings.mockResolvedValue({}); m.routing.mockResolvedValue({ paragraph: { kind: 'default_model' } });
   m.save.mockResolvedValue(undefined); m.translate.mockResolvedValue('结果。'); });
+
+it('skips blank levels before queueing either automatic or manual translation', async () => {
+  const blank = { ...record, brief: ['\n'], key: '\u200b', takeaway: ' &nbsp; ', topic: '' };
+  expect(missingFoldTranslationTasks(blank)).toEqual([]);
+  await translateFoldLevel('root', 'empty', 'Title', blank, 'takeaway');
+  for (const action of [m.routing, m.settings, m.translate, m.service, m.save]) expect(action).not.toHaveBeenCalled();
+});
 
 it('uses the paragraph service for detail translations without loading a model', async () => {
   m.routing.mockResolvedValue({ paragraph: { kind: 'service', provider: 'niutrans' } });

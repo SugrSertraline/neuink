@@ -81,4 +81,23 @@ it('confirms permanent record deletion and keeps the dialog open on failure', as
   fireEvent.click(view.getByRole('button', { name: '彻底删除' }));
   await waitFor(() => expect(view.getByRole('dialog').textContent).toContain('删除失败'));
   expect(purge).toHaveBeenCalledWith('entry-1', 'markdown_note:n1');
+  fireEvent.click(view.getByRole('button', { name: '取消' }));
+  expect(view.queryByRole('alert')).toBeNull();
+});
+
+it('shows a restore failure in the list and clears it on retry', async () => {
+  const item: TrashItem = {
+    trash_id: 'markdown_note:n1', entry_id: 'entry-1', entry_title: '论文 A',
+    kind: 'markdown_note', item_id: 'n1', title: '实验记录', preview: '摘要',
+    deleted_at: '2026-07-19T12:00:00Z', parent_entry_trashed: false,
+    restorable: true, stored_trash_item: true,
+  };
+  const restore = vi.fn().mockRejectedValueOnce(new Error('恢复失败')).mockResolvedValue(undefined);
+  const view = render(<TrashItemsView items={[item]} onPurgeEntry={vi.fn()} onPurgeItem={vi.fn()} onRestoreEntry={vi.fn()} onRestoreItem={restore} />);
+  const button = view.getByRole('button', { name: '恢复 实验记录' });
+  fireEvent.click(button);
+  expect((await view.findByRole('alert')).textContent).toContain('恢复失败');
+  fireEvent.click(button);
+  await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
+  expect(restore).toHaveBeenCalledTimes(2);
 });

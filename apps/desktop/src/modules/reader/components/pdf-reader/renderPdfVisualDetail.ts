@@ -3,7 +3,7 @@ import type { SourceSegment } from '@/shared/types/domain';
 import { normalizeBbox } from './readerUtils';
 
 /** Render only the requested region, with enough pixels for inspection and a bounded canvas. */
-export async function renderPdfVisualDetail(pdf: PDFDocumentProxy, segment: SourceSegment, signal: AbortSignal) {
+export async function renderPdfVisualDetail(pdf: PDFDocumentProxy, segment: SourceSegment, signal: AbortSignal, maxSide = 2560) {
   const bbox = normalizeBbox(segment.bbox);
   if (!bbox || signal.aborted) throw new Error('PDF region unavailable.');
   const page = await pdf.getPage(segment.page_idx + 1);
@@ -14,7 +14,7 @@ export async function renderPdfVisualDetail(pdf: PDFDocumentProxy, segment: Sour
   const width = Math.min(base.width, bbox[2] / 1000 * base.width + 4) - left;
   const height = Math.min(base.height, bbox[3] / 1000 * base.height + 4) - top;
   if (width <= 0 || height <= 0) throw new Error('PDF region is empty.');
-  const scale = Math.min(4, 2560 / width, 2560 / height, Math.sqrt(4_000_000 / (width * height)));
+  const scale = Math.min(4, maxSide / width, maxSide / height, Math.sqrt(4_000_000 / (width * height)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(width * scale));
   canvas.height = Math.max(1, Math.floor(height * scale));

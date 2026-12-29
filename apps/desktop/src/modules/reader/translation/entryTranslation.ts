@@ -22,6 +22,8 @@ import { runLocalBackgroundJob } from '@/shared/lib/localBackgroundJobs';
 import { createNeuinkModel } from '../../assistant/sdk/provider';
 import { translationModelSettings } from './translationModelSettings';
 import { translateSelectionWithProfile } from './modelSelectionTranslation';
+import { withReaderModelSlot } from '@/shared/ipc/readerModelQueue';
+import { hasTranslationText } from './translationEligibility';
 import { expandEnglishLigatures, singleEnglishWord, translateLocalEnglishWord } from './localEnglishLexicon';
 
 const MAX_PAPER_CONTEXT_BUDGET = 28_000;
@@ -34,6 +36,8 @@ export type TranslationProgressUpdate = {
   phase: 'batch' | 'complete' | 'context' | 'partial' | 'preparing' | 'reuse' | 'skipping';
   translation: EntryTranslation | null;
 };
+
+type TranslationGenerationOptions = ReturnType<typeof translationModelSettings> & { abortSignal?: AbortSignal };
 
 export type TranslationRunStrategy = 'restart' | 'resume';
 
@@ -51,6 +55,7 @@ export async function translateTextSelection({
   text: string;
 }) {
   const expandedText = expandEnglishLigatures(normalizeSelectionText(text));
+  if (!hasTranslationText(expandedText)) throw new Error('没有可翻译的文字。');
   const word = singleEnglishWord(expandedText);
   const sourceText = word ?? expandedText;
   if (!/[\p{L}\p{N}]/u.test(sourceText)) {
@@ -198,15 +203,15 @@ export async function translateEntrySegments({
         summary: response.translation.paper_context.summary,
         terminology: response.translation.paper_context.terminology
       }
-    : await buildPaperContextFromEntry({
+    : await withReaderModelSlot(profile, undefined, abortSignal => buildPaperContextFromEntry({
         entryId,
         entryTitle,
         contextBudget: budgets.context,
-        generationOptions,
+        generationOptions: { ...generationOptions, abortSignal },
         model,
         root,
         segments
-      }).catch(async error => { await logTranslationFailure(profile, 'context_validation', error); throw error; });
+      })).catch(async error => { await logTranslationFailure(profile, 'context_validation', error); throw error; });
 
   if (response.translation?.paper_context) {
     onProgress?.({
@@ -235,13 +240,13 @@ export async function translateEntrySegments({
         phase: 'batch',
         translation: response.translation
       });
-      const translated = await translateBatch({
+      const translated = await withReaderModelSlot(profile, undefined, abortSignal => translateBatch({
         batch,
         entryTitle,
-        generationOptions,
+        generationOptions: { ...generationOptions, abortSignal },
         model,
         paperContext
-      }).catch(async error => { await logTranslationFailure(profile, 'batch_validation', error); throw error; });
+      })).catch(async error => { await logTranslationFailure(profile, 'batch_validation', error); throw error; });
       if (batch.some(segment => !translated.get(segment.uid)?.trim())) {
         await logTranslationFailure(profile, 'batch_validation', 'TEST_INCOMPLETE_TRANSLATION');
       }
@@ -311,7 +316,7 @@ async function buildPaperContextFromEntry({
   contextBudget: number;
   entryId: string;
   entryTitle: string;
-  generationOptions: ReturnType<typeof translationModelSettings>;
+  generationOptions: TranslationGenerationOptions;
   model: ReturnType<typeof createNeuinkModel>;
   root: string;
   segments: SourceSegment[];
@@ -337,7 +342,7 @@ function isReusableTranslatedSegment(segment: SourceSegment, existing?: Translat
 
 function shouldTranslateSegment(segment: SourceSegment) {
   const text = sourceText(segment).trim();
-  if (text.length < 2) {
+  if (text.length < 2 || !hasTranslationText(text)) {
     return false;
   }
   // Display preservation does not prohibit generating a saved translation.
@@ -371,7 +376,7 @@ async function buildPaperContext({
   contextBudget: number;
   documentMarkdown: string;
   entryTitle: string;
-  generationOptions: ReturnType<typeof translationModelSettings>;
+  generationOptions: TranslationGenerationOptions;
   model: ReturnType<typeof createNeuinkModel>;
   segments: SourceSegment[];
 }) {
@@ -415,7 +420,7 @@ async function translateBatch({
 }: {
   batch: SourceSegment[];
   entryTitle: string;
-  generationOptions: ReturnType<typeof translationModelSettings>;
+  generationOptions: TranslationGenerationOptions;
   model: ReturnType<typeof createNeuinkModel>;
   paperContext: { summary: string; terminology: TranslationTerm[] };
 }) {

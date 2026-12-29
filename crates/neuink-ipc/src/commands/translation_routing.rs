@@ -8,7 +8,8 @@ use tauri::{AppHandle, Runtime};
 pub fn get_translation_routing<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<TranslationRoutingSettings, String> {
-    let settings = read_settings(&app)?;
+    let mut settings = read_settings(&app)?;
+    ensure_legacy_profile(&mut settings);
     let mut routing = settings.translation_routing.clone();
     if matches!(routing.default_source, TranslationSource::DefaultModel) {
         if let Some(id) = &settings.translation_llm_profile_id {
@@ -52,6 +53,9 @@ fn validate(routing: &TranslationRoutingSettings, settings: &AppSettings) -> Res
             {
                 return Err("所选翻译模型已不存在，请重新选择模型。".into())
             }
+            TranslationSource::Tier { tier } if !settings.llm_profiles.iter().any(|p| Some(p.id.as_str()) == settings.tier_id(*tier)) => {
+                return Err("该任务分类未配置可用模型。".into())
+            }
             TranslationSource::Service { provider } => {
                 let config = super::selection_translation::registry::configured(settings, *provider)?;
                 super::selection_translation::validate(&config)?;
@@ -67,6 +71,7 @@ pub(crate) fn resolve_profile(
     kind: TranslationKind,
 ) -> Result<Option<LlmProfile>, String> {
     let id = match settings.translation_routing.source(kind) {
+        TranslationSource::Tier { tier } => settings.tier_id(*tier),
         TranslationSource::DefaultModel => settings.translation_llm_profile_id.as_deref(),
         TranslationSource::Profile { profile_id } => Some(profile_id.as_str()),
         TranslationSource::SelectionService if settings.selection_translation.provider == neuink_config::SelectionTranslationProvider::ReadingModel => settings.translation_llm_profile_id.as_deref(),
@@ -100,6 +105,21 @@ mod tests {
         }))
         .unwrap()
     }
+    #[test]
+    fn document_follows_live_tier_and_rejects_missing_profile() {
+        let mut settings = settings();
+        settings.assistant_llm_profile_id = Some("default".into());
+        settings.translation_routing.default_source = TranslationSource::Tier {
+            tier: neuink_config::ModelTier::Simple,
+        };
+        let document = |s: &AppSettings| resolve_profile(s, TranslationKind::Document);
+        assert_eq!(document(&settings).unwrap().unwrap().id, "default");
+        settings.model_routing.simple = Some("precise".into());
+        assert_eq!(document(&settings).unwrap().unwrap().id, "precise");
+        settings.model_routing.simple = Some("deleted".into());
+        assert!(document(&settings).is_err());
+    }
+
     #[test]
     fn independent_profile_and_default_are_resolved_without_silent_fallback() {
         let mut settings = settings();

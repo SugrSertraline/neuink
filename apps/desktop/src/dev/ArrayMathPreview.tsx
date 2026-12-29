@@ -26,9 +26,9 @@ export function ArrayMathPreview() {
         <SourceSnapshotPreview allowScroll={false} markdown={'$$' + source + '$$'} segmentType="paragraph" />
       </section>
     </div>
-    <details className="mx-auto mt-4 max-w-[720px] text-sm">
-      <summary>检查公式源码</summary>
+    <section className="mx-auto mt-4 max-w-[720px] text-sm">
+      <h3>公式源码</h3>
       <Textarea className="mt-2 min-h-32" aria-label="公式源码" value={source} onChange={event => setSource(event.target.value)} />
-    </details>
+    </section>
   </main>;
 }

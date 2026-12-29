@@ -1,5 +1,39 @@
+export const experimentRows = ['Model|Accuracy|Latency', 'Baseline|82.4%|36 ms', 'Attention model|91.2%|28 ms', 'Proposed method|94.8%|19 ms'];
+
+export const forecastRows = [
+  'Tasks|Dataset|Dim|Series Length|Dataset Size|Frequency|Forecastability*|Information',
+  'Long-term Forecasting|ETTm1|7|{96, 192, 336, 720}|(34465, 11521, 11521)|15min|0.46|Temperature',
+  'Long-term Forecasting|ETTm2|7|{96, 192, 336, 720}|(34465, 11521, 11521)|15min|0.55|Temperature',
+  'Long-term Forecasting|ETTh1|7|{96, 192, 336, 720}|(8545, 2881, 2881)|15 min|0.38|Temperature',
+  'Long-term Forecasting|ETTh2|7|{96, 192, 336, 720}|(8545, 2881, 2881)|15 min|0.45|Temperature',
+  'Long-term Forecasting|Electricity|321|{96, 192, 336, 720}|(18317, 2633, 5261)|Hourly|0.77|Electricity',
+  'Long-term Forecasting|Traffic|862|{96, 192, 336, 720}|(12185, 1757, 3509)|Hourly|0.68|Transportation',
+  'Long-term Forecasting|Weather|21|{96, 192, 336, 720}|(36792, 5271, 10540)|10 min|0.75|Weather',
+  'Long-term Forecasting|Solar-Energy|137|{96, 192, 336, 720}|(36601, 5161, 10417)|10min|0.33|Electricity',
+  'Short-term Forecasting|PEMS03|358|12|(15617,5135,5135)|5min|0.65|Transportation',
+  'Short-term Forecasting|PEMS04|307|12|(10172,3375,3375)|5min|0.45|Transportation',
+  'Short-term Forecasting|PEMS07|883|12|(16911,5622,5622)|5min|0.58|Transportation',
+  'Short-term Forecasting|PEMS08|170|12|(10690,3548,265)|5min|0.52|Transportation',
+  'Short-term Forecasting|M4-Yearly|1|6|(23000, 0, 23000)|Yearly|0.43|Demographic',
+  'Short-term Forecasting|M4-Quarterly|1|8|(24000, 0, 24000)|Quarterly|0.47|Finance',
+  'Short-term Forecasting|M4-Monthly|1|18|(48000, 0, 48000)|Monthly|0.44|Industry',
+  'Short-term Forecasting|M4-Weakly|1|13|(359, 0, 359)|Weakly|0.43|Macro',
+  'Short-term Forecasting|M4-Daily|1|14|(4227, 0, 4227)|Daily|0.44|Micro',
+  'Short-term Forecasting|M4-Hourly|1|48|(414, 0, 414)|Hourly|0.46|Other',
+];
+
+function forecastTable() {
+  return [
+    '0.93 0.95 0.97 rg 48 591 498 16 re f',
+    '0.23 0.29 0.37 RG 0.65 w 48 607 m 546 607 l S 48 591 m 546 591 l S 48 471 m 546 471 l S 48 321 m 546 321 l S',
+    '0.12 0.16 0.22 rg',
+    ...forecastRows.flatMap((row, i) => row.split('|').map((cell, j) =>
+      `BT /F1 6.6 Tf ${[51, 127, 174, 193, 255, 331, 374, 438][j]} ${596 - i * 15} Td (${cell}) Tj ET`)),
+  ];
+}
+
 /** Small, original PDF fixture. Actual PDF.js rendering and text selection, without workspace files or a network download. */
-export function readerPdfFixture(withReferences = false, brokenReference = false, twoColumnReferences = false, withTable = false) {
+export function readerPdfFixture(withReferences = false, brokenReference = false, twoColumnReferences = false, withTable = false, forecast = false) {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
   for (let page = 0; page < 4; page++) {
     const body = twoColumnReferences && page === 3 ? [
@@ -13,13 +47,13 @@ export function readerPdfFixture(withReferences = false, brokenReference = false
       `BT /F1 23 Tf 1 1 1 rg 58 759 Td (Reading across research papers) Tj ET`,
       `BT /F1 11 Tf 1 1 1 rg 58 723 Td (NEUINK / READING STUDY / PAGE ${page + 1}) Tj ET`,
       '0.16 0.20 0.27 rg',
-      ...(withTable ? body.slice(0, 6) : body),
-      ...(withTable ? [
+      ...(forecast && page === 2 ? body.slice(0, 2) : withTable ? body.slice(0, 6) : body),
+      ...(forecast && page === 2 ? forecastTable() : withTable ? [
         'BT /F1 11 Tf 48 502 Td (Table 1. Model comparison on the evaluation set) Tj ET',
         '0.93 0.95 0.97 rg 48 454 498 32 re f',
         '0.30 0.35 0.42 RG 0.8 w 48 486 m 546 486 l S 48 454 m 546 454 l S 48 422 m 546 422 l S 48 390 m 546 390 l S 48 358 m 546 358 l S',
         '0.16 0.20 0.27 rg',
-        ...['Model|Accuracy|Latency', 'Baseline|82.4%|36 ms', 'Attention model|91.2%|28 ms', 'Proposed method|94.8%|19 ms'].flatMap((row, rowIndex) =>
+        ...experimentRows.flatMap((row, rowIndex) =>
           row.split('|').map((cell, column) => `BT /F1 12 Tf ${[58, 280, 430][column]} ${466 - rowIndex * 32} Td (${cell}) Tj ET`)),
       ] : []),
       '0.55 0.72 0.80 rg 48 172 110 110 re f', '0.70 0.66 0.80 rg 182 172 110 80 re f',

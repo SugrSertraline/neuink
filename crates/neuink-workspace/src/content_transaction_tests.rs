@@ -73,6 +73,12 @@ fn bound_note_updates_publish_ordered_events_and_reject_wrong_account_ack() {
     let events = ws.pending_content_events().unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!((events[0].sequence, events[1].sequence), (1, 2));
+    let targets = ws.pending_content_targets().unwrap();
+    assert_eq!(targets.len(), events.len());
+    for (target, event) in targets.iter().zip(&events) {
+        assert_eq!(target.event_id, event.event_id);
+        assert_eq!(target.entities, event.affected_entities().unwrap());
+    }
     assert_eq!(
         events[1].transaction["changes"].as_array().unwrap().len(),
         3
@@ -145,6 +151,7 @@ fn unbound_workspace_has_no_upload_intent_and_tampered_event_is_retained() {
         .join(format!("{}.json", event.event_id));
     atomic_write_json(&path, &event).unwrap();
     assert!(ws.pending_content_events().is_err());
+    assert!(ws.pending_content_targets().is_err());
     assert!(path.exists());
 }
 

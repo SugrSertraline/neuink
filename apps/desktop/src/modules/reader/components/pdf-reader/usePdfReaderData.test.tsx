@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 
+import { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,14 @@ import type { LibraryEntry } from '../../../library/components/LibrarySidebar';
 import { usePdfReaderData } from './usePdfReaderData';
 
 describe('usePdfReaderData', () => {
+  it('issues one initial read during StrictMode replay', async () => {
+    const read = vi.fn().mockResolvedValue({ annotations: [], segment_notes: [], segments: [] });
+    const { result } = renderHook(() => usePdfReaderData({ entry: libraryEntry(), onReadPdfReader: read }),
+      { wrapper: StrictMode });
+    await waitFor(() => expect(result.current.loadState.status).toBe('ready'));
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it('retries the primary reader payload after a load failure', async () => {
     const response: PdfReaderResponse = {
       annotations: [],

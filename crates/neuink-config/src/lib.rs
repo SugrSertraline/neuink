@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+mod model_routing;
+pub use model_routing::{ModelRouting, ModelTier};
 mod translation_routing;
 pub use translation_routing::{TranslationKind, TranslationRoutingSettings, TranslationSource};
 
@@ -15,6 +17,8 @@ pub struct AppSettings {
     pub active_llm_profile_id: Option<String>,
     #[serde(default)]
     pub assistant_llm_profile_id: Option<String>,
+    #[serde(default)]
+    pub model_routing: ModelRouting,
     #[serde(default)]
     pub translation_llm_profile_id: Option<String>,
     #[serde(default)]
@@ -89,6 +93,7 @@ pub enum SelectionTranslationProvider {
     Deepl,
     QwenMt,
     Niutrans,
+    NiutransNeu,
 }
 
 // Migrate only persisted settings; removed providers remain invalid IPC input.

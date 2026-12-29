@@ -1,10 +1,12 @@
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { readEntryFolds, type FoldRecord } from '@/shared/ipc/foldingApi';
 import type { SourceSegment } from '@/shared/types/domain';
 import { cancelFoldTask, cancelFoldSegments, foldTaskKey, foldTaskRunning, getFoldTaskSnapshot, pauseFoldTask, resumeFoldTask, startFoldTask, subscribeFoldTasks, type FoldTaskSnapshot } from './foldTasks';
 import { buildFoldInputs } from './foldInput';
 import { foldErrorMessage } from './foldErrors';
 import { ToastContext } from '@/shared/hooks/useToast';
+
+const READ_FOLDS_ERROR = '无法读取阅读详略，请重试。';
 
 // 'off' is an internal suspension for sentence reading, not a selectable detail level.
 export type FoldLevel = 'off' | 'full' | 'brief' | 'key' | 'takeaway' | 'topic';
@@ -31,9 +33,13 @@ export function useFoldReader(root: string | null, entryId: string, title: strin
     const revision = ++generation.current;
     try {
       const next = await readEntryFolds(root, entryId);
-      if (generation.current === revision) { setRecords(next); setLoadState('ready'); }
+      if (generation.current === revision) {
+        setRecords(next);
+        setLoadState('ready');
+        setError(current => current === READ_FOLDS_ERROR ? null : current);
+      }
     } catch {
-      if (generation.current === revision) { setLoadState('error'); setError('无法读取阅读详略，请重试。'); }
+      if (generation.current === revision) { setLoadState('error'); setError(READ_FOLDS_ERROR); }
     }
   }, [root, entryId]);
   useEffect(() => {
@@ -77,16 +83,21 @@ export function useFoldReader(root: string | null, entryId: string, title: strin
         || !buildFoldInputs(segments).batches.length) return;
     autoAttempt.current = true; start();
   }, [auto, visible, ready, loadState, segments, start]);
-  return {
+  return useMemo(() => ({
     root, entryId, title, segments, ready,
     level, setLevel, overrides, records, loadState, running, task, error, reload, start,
     cancel: () => { if (root) cancelFoldTask(root, entryId); },
     pause: () => { if (root) pauseFoldTask(root, entryId); },
     resume: () => { if (root) resumeFoldTask(root, entryId); },
     cancelSegments: (uids: readonly string[]) => { if (root) cancelFoldSegments(root, entryId, uids); },
+    resetOverrides: () => setOverrides({}),
     setOverride: (uid: string, value: FoldLevel | 'inherit') => setOverrides(current => {
-      const next = { ...current }; if (value === 'inherit') delete next[uid]; else next[uid] = value; return next;
+      if ((current[uid] ?? 'inherit') === value) return current;
+      const next = { ...current };
+      if (value === 'inherit') delete next[uid];
+      else next[uid] = value;
+      return next;
     })
-  };
+  }), [root, entryId, title, segments, ready, level, overrides, records, loadState, running, task, error, reload, start]);
 }
 export type FoldReader = ReturnType<typeof useFoldReader>;

@@ -34,7 +34,7 @@ describe('PDF sentence hover', () => {
     expect(sentenceAtPoint(sentences, page, 250, 450)).toBeNull();
   });
 
-  it('builds two selectable PDF sentence regions for one paragraph', () => {
+  it.each([false, true])('keeps later sentence indexes when the first range is empty = %s', missingFirst => {
     const layer = document.createElement('div');
     const lines = ['Traffic flow changes rapidly. ', 'The model predicts future traffic.'];
     lines.forEach((line, index) => {
@@ -49,13 +49,14 @@ describe('PDF sentence hover', () => {
     } } as unknown as SegmentRegionItem;
     const page = { left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500 } as DOMRect;
     Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value(this: Range) {
+      if (missingFirst && this.startContainer.parentElement === layer.firstChild) return [];
       return [this.startContainer.parentElement!.getBoundingClientRect()] as unknown as DOMRectList;
     } });
     try {
       const geometry = pdfSentenceGeometry(layer, region, page);
-      expect(geometry).toHaveLength(2);
-      expect(sentenceAtPoint(geometry!, page, 100, 40)?.index).toBe(0);
-      expect(sentenceAtPoint(geometry!, page, 100, 70)?.index).toBe(1);
+      expect(geometry).toHaveLength(missingFirst ? 1 : 2);
+      expect(sentenceAtPoint(geometry!, page, 100, 40)?.index).toBe(missingFirst ? undefined : 0);
+      expect(sentenceAtPoint(geometry!, page, 100, 70)).toMatchObject({ index: 1, linkedSentenceIndex: 1 });
     } finally { delete (Range.prototype as { getClientRects?: () => DOMRectList }).getClientRects; }
   });
 

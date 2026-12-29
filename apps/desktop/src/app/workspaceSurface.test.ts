@@ -145,6 +145,9 @@ describe('workspaceSurfaceReducer', () => {
   it('applies the PDF preference only to default entry opening, with an overview fallback', () => {
     const withPdf = { pdfFileName: 'paper.pdf' };
     expect(defaultEntryContentId(withPdf, true)).toBe('pdf');
+    expect(defaultEntryContentId({ ...withPdf, status: 'Parsed' }, true)).toBe('pdf');
+    expect(defaultEntryContentId({ ...withPdf, status: 'Parsed' }, false)).toBe('overview');
+    expect(defaultEntryContentId({ pdfFileName: null, status: 'Parsed' }, true)).toBe('overview');
     expect(defaultEntryContentId(withPdf, false)).toBe('overview');
     expect(defaultEntryContentId({ pdfFileName: null }, true)).toBe('overview');
     expect(defaultEntryContentId({ pdfFileName: null }, false)).toBe('overview');

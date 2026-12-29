@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { useEffect, useRef, useState } from 'react';
 import { getLlmSettings } from '@/shared/ipc/assistantApi';
 import { runJsonModelTask } from '@/modules/assistant/sdk/modelTasks';
@@ -53,8 +54,8 @@ export function useDailyAdvice(active: boolean, ready: boolean, input: DailyAdvi
       try {
         const settings = await getLlmSettings();
         controller.signal.throwIfAborted();
-        const profile = settings.assistant_profile ?? settings.profiles.find(p => p.id === settings.assistant_profile_id);
-        if (!profile) throw new Error('尚未配置助手模型，已显示本地建议。');
+        const profile = taskProfile(settings, 'daily');
+        if (!profile) throw new Error('尚未配置任务模型，已显示本地建议。');
         const output = await runJsonModelTask({
           settings: { ...profile, max_output_tokens: Math.min(profile.max_output_tokens ?? 1200, 1200) },
           name: 'daily_advice', description: '根据当天真实阅读情况提供简短、可执行的建议',

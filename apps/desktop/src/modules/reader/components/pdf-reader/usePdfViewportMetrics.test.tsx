@@ -169,7 +169,6 @@ describe('usePdfViewportMetrics', () => {
 
 function ViewportHarness({ segments }: { segments: SourceSegment[] }) {
   const { bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({
-    notePaneOpen: false,
     segments
   });
 
@@ -183,7 +182,6 @@ function ViewportHarness({ segments }: { segments: SourceSegment[] }) {
 
 function DeferredViewportHarness({ mounted }: { mounted: boolean }) {
   const { bindPdfScrollElement, pdfViewportWidth } = usePdfViewportMetrics({
-    notePaneOpen: false,
     segments: []
   });
 

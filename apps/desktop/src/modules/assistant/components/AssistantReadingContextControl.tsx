@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, FileText, Globe, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
 import { buildTagPathById } from '@/modules/library/utils/tagTree';
@@ -82,11 +82,11 @@ export function AssistantReadingContextControl({ context, entries, tags, busy, c
             {kinds.map(option => <Button key={option.id} size="xs" variant={kind === option.id ? 'secondary' : 'ghost'}
               aria-pressed={kind === option.id} onClick={() => selectKind(option.id)}>{option.label}</Button>)}
           </div>
-          <Input ref={input} className="shrink-0" role="combobox" aria-expanded={true} aria-autocomplete="list"
-            aria-label="搜索所选阅读对象" placeholder={`搜索${kinds.find(option => option.id === kind)?.label}`}
+          <SearchInput inputRef={input} className="flex-none" role="combobox" aria-expanded={true} aria-autocomplete="list"
+            label="搜索所选阅读对象" placeholder={`搜索${kinds.find(option => option.id === kind)?.label}`}
             value={query} aria-controls="assistant-reading-targets"
             aria-activedescendant={candidates.length ? `assistant-reading-target-${highlightedIndex}` : undefined}
-            onChange={event => { setQuery(event.target.value); setActiveIndex(0); virtualizer.scrollToOffset(0); }}
+            onValueChange={value => { setQuery(value); setActiveIndex(0); virtualizer.scrollToOffset(0); }}
             onKeyDown={event => {
               if (!candidates.length) return;
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

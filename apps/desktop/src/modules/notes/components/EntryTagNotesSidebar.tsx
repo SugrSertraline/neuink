@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SidebarSectionHeader } from '@/modules/library/components/SidebarSectionHeader';
@@ -58,7 +58,7 @@ export function EntryTagNotesSidebar({ entry, tags, contextTagId, scope, activeT
       <Popover><PopoverTrigger asChild><Button aria-label="筛选标签笔记" title="筛选标签笔记" size="icon-xs" variant={filtered ? 'secondary' : 'ghost'}><SlidersHorizontal size={13} /></Button></PopoverTrigger>
         <PopoverContent align="start" viewportAligned className="w-72">
           <p className="text-xs font-medium">筛选标签笔记</p>
-          <Input aria-label="搜索标签笔记" placeholder="搜索标题或标签" value={query} onChange={event => setQuery(event.target.value)} className="h-8 text-xs" />
+          <SearchInput label="搜索标签笔记" placeholder="搜索标题或标签" value={query} onValueChange={setQuery} />
           <Select value={currentFilter} onValueChange={setFilter}>
             <SelectTrigger aria-label="标签笔记范围" className="w-full text-xs"><SelectValue /></SelectTrigger>
             <SelectContent viewportAligned>

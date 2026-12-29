@@ -41,20 +41,14 @@ it('preserves measured bar geometry and date navigation when switching material,
   expect(Array.from(primary.querySelectorAll('svg rect')).filter(node => Number(node.getAttribute('height')) > 0).map(measure)).toEqual(ordinary);
 });
 
-it('keeps independent wheel ranges, keyboard inspection and session values in the material theme', () => {
+it('keeps independent wheel ranges, keyboard inspection and heatmap navigation in the material theme', () => {
   materialAppearance.value = 'atelier';
   const values = props(); render(<ReadingTrendChart {...values} />);
-  const previews = ['折线图', '热力图', '日 K 线'].map(name => screen.getByRole('region', { name }));
+  const previews = ['折线图', '热力图'].map(name => screen.getByRole('region', { name }));
   const before = previews.map(node => node.innerHTML);
   fireEvent.wheel(lastPoint('柱状图'), { deltaY: -120, ctrlKey: true });
   expect(points('柱状图')).toHaveLength(22);
   expect(previews.map(node => node.innerHTML)).toEqual(before);
-  fireEvent.click(screen.getByRole('button', { name: '放大查看日 K 线' }));
-  act(() => lastPoint('日 K 线').focus());
-  expect(screen.getByRole('tooltip').textContent).toContain('开盘 · 首段1 分');
-  expect(screen.getByRole('tooltip').textContent).toContain('收盘 · 末段4 分');
-  fireEvent.keyDown(lastPoint('日 K 线'), { key: 'Escape' });
-  expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '放大查看热力图' }));
   expect(points('热力图')).toHaveLength(28);
   const zero = chart('热力图').getByRole('button', { name: /2026-10-22/ });
@@ -64,11 +58,11 @@ it('keeps independent wheel ranges, keyboard inspection and session values in th
   expect(document.activeElement?.getAttribute('aria-label')).toContain('2026-10-15');
 });
 
-it('shows one interactive primary chart and three read-only preview buttons, without instructions or selectors', () => {
+it('shows one interactive primary chart and two read-only preview buttons, without instructions or selectors', () => {
   window.localStorage.setItem(READING_CHART_STORAGE_KEY, JSON.stringify({ mode: 'candle', weeks: 1 }));
   render(<ReadingTrendChart {...props()} />);
   expect(points('柱状图')).toHaveLength(28);
-  for (const name of ['折线图', '热力图', '日 K 线']) {
+  for (const name of ['折线图', '热力图']) {
     expect(points(name)).toHaveLength(1);
     expect(chart(name).getByRole('button', { name: `放大查看${name}` })).toBeTruthy();
   }
@@ -81,7 +75,7 @@ it('shows one interactive primary chart and three read-only preview buttons, wit
 
 it('leaves ordinary wheel scrolling to the dashboard and zooms only the primary graph with Ctrl', () => {
   const values = props(); const ui = render(<ReadingTrendChart {...values} />);
-  const previews = ['折线图', '热力图', '日 K 线'].map(name => screen.getByRole('region', { name }));
+  const previews = ['折线图', '热力图'].map(name => screen.getByRole('region', { name }));
   const before = previews.map(preview => preview.innerHTML);
   const point = lastPoint('柱状图');
   const pageWheel = vi.fn(); ui.container.addEventListener('wheel', pageWheel);
@@ -108,10 +102,10 @@ it('leaves ordinary wheel scrolling to the dashboard and zooms only the primary 
   ui.unmount(); render(<ReadingTrendChart {...values} />); expect(points('柱状图')).toHaveLength(28);
 });
 
-it('retains four independent ranges through swaps, keyboard reset and remount', () => {
+it('retains three independent ranges through swaps, keyboard reset and remount', () => {
   const values = props(); const ui = render(<ReadingTrendChart {...values} />);
   fireEvent.wheel(lastPoint('柱状图'), { deltaY: -120, ctrlKey: true }); // 22 days
-  for (const [name, delta, expected] of [['折线图', 120, 34], ['热力图', -80, 24], ['日 K 线', 80, 32]] as const) {
+  for (const [name, delta, expected] of [['折线图', 120, 34], ['热力图', -80, 24]] as const) {
     fireEvent.click(screen.getByRole('button', { name: `放大查看${name}` }));
     expect(points(name)).toHaveLength(28);
     fireEvent.wheel(lastPoint(name), { deltaY: delta, ctrlKey: true });
@@ -123,7 +117,7 @@ it('retains four independent ranges through swaps, keyboard reset and remount', 
   expect(points('折线图')).toHaveLength(28);
   ui.unmount(); render(<ReadingTrendChart {...values} />);
   expect(points('柱状图')).toHaveLength(22);
-  for (const [name, expected] of [['折线图', 28], ['热力图', 24], ['日 K 线', 32]] as const) {
+  for (const [name, expected] of [['折线图', 28], ['热力图', 24]] as const) {
     fireEvent.click(screen.getByRole('button', { name: `放大查看${name}` }));
     expect(points(name)).toHaveLength(expected);
     expect(screen.getByLabelText('阅读图表范围').textContent).toContain(`近 ${expected} 天`);
@@ -182,15 +176,9 @@ it('swaps previews into the primary slot, preserving date inspection and keyboar
   fireEvent.click(document.activeElement!); expect(values.onSelectDate).toHaveBeenCalledWith('2026-10-15');
 });
 
-it('retains session OHLC and distinguishes legacy totals and an empty range', () => {
+it('removes the candle chart and preserves an empty range', () => {
   const values = props(); const ui = render(<ReadingTrendChart {...values} />);
-  fireEvent.click(screen.getByRole('button', { name: '放大查看日 K 线' }));
-  act(() => lastPoint('日 K 线').focus());
-  const detail = screen.getByRole('tooltip');
-  expect(detail.textContent).toContain('5 分钟');
-  for (const [label, value] of [['开盘 · 首段', '1 分'], ['收盘 · 末段', '4 分'], ['最高 · 最长', '4 分'], ['最低 · 最短', '1 分']]) expect(within(detail).getByText(label).parentElement?.textContent).toContain(value);
-  act(() => chart('日 K 线').getByRole('button', { name: /2026-10-20/ }).focus());
-  expect(detail.textContent).toContain('分段记录不完整'); expect(detail.textContent).toContain('30 分钟');
+  expect(screen.queryByRole('region', { name: '日 K 线' })).toBeNull();
   ui.rerender(<ReadingTrendChart {...values} states={{}} />);
   expect(screen.getByText('这个时间范围内还没有阅读记录。')).toBeTruthy();
 });
@@ -255,10 +243,10 @@ it('animates a swap, cancels old animations, and honors reduced motion', () => {
   try {
     const ui = render(<ReadingTrendChart {...props()} />);
     fireEvent.click(screen.getByRole('button', { name: '放大查看折线图' }));
-    expect(animate).toHaveBeenCalledTimes(4);
+    expect(animate).toHaveBeenCalledTimes(3);
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })));
     fireEvent.click(screen.getByRole('button', { name: '放大查看热力图' }));
-    expect(cancel).toHaveBeenCalledTimes(4); expect(animate).toHaveBeenCalledTimes(4);
+    expect(cancel).toHaveBeenCalledTimes(3); expect(animate).toHaveBeenCalledTimes(3);
     ui.unmount();
   } finally { Reflect.deleteProperty(HTMLElement.prototype, 'animate'); }
 });
@@ -269,4 +257,14 @@ it('keeps keyboard focus in the same graph when zoom removes the focused date', 
   fireEvent.keyDown(first, { key: '+' });
   expect(points('柱状图')).toContain(document.activeElement);
   expect(document.activeElement?.getAttribute('aria-label')).toContain('2026-10-23');
+});
+
+it('swaps the PDF cloud with the primary chart and preserves its range', () => {
+  render(<ReadingTrendChart {...props()} root="sample" onOpenEntry={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '放大查看论文词云' }));
+  fireEvent.click(screen.getByRole('button', { name: '近 30 天' }));
+  fireEvent.click(screen.getByRole('button', { name: '放大查看柱状图' }));
+  expect(points('柱状图')).toHaveLength(28);
+  fireEvent.click(screen.getByRole('button', { name: '放大查看论文词云' }));
+  expect(screen.getByRole('button', { name: '近 30 天' }).getAttribute('aria-pressed')).toBe('true');
 });

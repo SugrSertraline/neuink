@@ -1,3 +1,4 @@
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { analyzeResearchGraph } from './analyzeResearchGraph';
 import { getLlmSettings, readSegmentContent } from '@/shared/ipc/assistantApi';
 import { runJsonModelTask } from '@/modules/assistant/sdk/modelTasks';
@@ -16,8 +17,8 @@ export async function generateResearchPlan(root: string, input: ResearchInput, s
   if (input.cards.some(card => card.origin === 'ai_draft')) throw new ResearchPlanError('所选卡片包含未确认的 AI 草稿，请先在论文卡片中核对并确认。');
   const guarded = AbortSignal.any([signal, AbortSignal.timeout(900_000)]);
   const settings = await waitForAbort(getLlmSettings(), guarded);
-  const profile = settings.assistant_profile;
-  if (!profile) throw new ResearchPlanError('请先配置助手模型。');
+  const profile = taskProfile(settings, 'plan');
+  if (!profile) throw new ResearchPlanError('请先配置任务模型。');
   const evidence = [];
   const seen = new Set<string>();
   const sourceOwners = [...input.cards, ...input.links.filter(link => link.entryId).map(link => ({ entryId: link.entryId!, sources: link.sources }))];

@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -17,6 +16,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -175,10 +175,11 @@ export function ModelProfileEditor({ props, open, onOpenChange, recovery, onSave
     
                     <div className="grid gap-2">
                       <Label htmlFor="llm-api-key">API Key</Label>
-                      <Input
+                      <ServiceKeyInput
+                        key={editingProfile?.id}
+                        serviceName="模型"
                         id="llm-api-key"
                         placeholder="本地 Ollama 可留空"
-                        type="password"
                         value={apiKey}
                         onChange={(event) => onApiKeyChange(event.target.value)}
                       />

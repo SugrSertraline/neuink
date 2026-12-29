@@ -53,7 +53,7 @@ export function MermaidDiagramPreview({
 
   if (renderState.status === 'error') {
     return (
-      <div role="status" className={cn('rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive', className)}>
+      <div role="status" data-diagram-error className={cn('rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive', className)}>
         渲染失败
       </div>
     );

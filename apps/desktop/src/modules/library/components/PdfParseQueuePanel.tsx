@@ -8,10 +8,11 @@ export function PdfParseQueuePanel({ controller, onOpen, onRetry }: {
   controller: ReturnType<typeof usePdfParseQueue>; onOpen: (id: string) => void; onRetry: (id: string) => Promise<unknown>;
 }) {
   const { queue, error, loading, busy, move, refresh, configured } = controller;
+  const empty = !loading && !error && !queue.waiting.length && !queue.active.length && !queue.failed.length;
   return <div className="mt-2 min-w-0 border-t border-border pt-2 text-xs" aria-label="PDF 解析队列">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-1 px-1 font-medium">
-      <span>解析队列 · {queue.active.length} 进行中 / {queue.waiting.length} 等待</span>
-      <Button variant="ghost" size="xs" onClick={refresh}>刷新</Button>
+      <span>解析队列{empty ? ' · 暂无任务' : !loading && !error ? ` · ${queue.active.length} 进行中 / ${queue.waiting.length} 等待` : ''}</span>
+      {error && <Button variant="ghost" size="xs" disabled={busy || loading} onClick={refresh}>重新读取队列</Button>}
     </div>
     {!configured && <p className="px-1 py-1 text-muted-foreground">请先在设置中填写解析服务地址，队列会在配置后继续。</p>}
     {loading && <p className="px-1 py-1 text-muted-foreground" role="status">正在读取队列…</p>}
@@ -19,7 +20,7 @@ export function PdfParseQueuePanel({ controller, onOpen, onRetry }: {
     {queue.active.map(entry => <div key={entry.id} className="border-b border-border/50 px-1 py-2">
       <button className="w-full truncate text-left text-sm hover:text-primary focus-visible:outline-ring" title={entry.title} onClick={() => onOpen(entry.id)}>{entry.title}</button>
       {entry.pdf?.parse.endpoint?.startsWith('neuink-account:') && entry.pdf.parse.task_id && entry.pdf.parse.status === 'parsing' && entry.pdf.parse.message?.startsWith('等待服务器解析') && <Button size="xs" variant="ghost" onClick={() => void controller.cancelAccount(entry.pdf!.parse.task_id!)}>取消等待</Button>}
-      <p className="text-muted-foreground">{entry.pdf?.parse.status === 'uploading' ? '正在上传' : entry.pdf?.parse.message?.startsWith('queued') ? '解析服务排队中' : '正在解析'}</p>
+      <p className="text-muted-foreground">{entry.pdf?.parse.status === 'uploading' ? '正在上传' : /^(queued|等待服务器解析)/.test(entry.pdf?.parse.message ?? '') ? '解析服务排队中' : '正在解析'}</p>
       {entry.pdf?.parse.message && <p className="break-words text-muted-foreground">{entry.pdf.parse.message}</p>}
     </div>)}
     <ol aria-label="等待解析的任务">
@@ -35,7 +36,6 @@ export function PdfParseQueuePanel({ controller, onOpen, onRetry }: {
         </div>
       </li>)}
     </ol>
-    {!loading && !error && !queue.waiting.length && !queue.active.length && <p className="px-1 py-2 text-muted-foreground">没有等待或正在解析的任务</p>}
     {queue.failed.length > 0 && <section className="px-1 py-2" aria-label="解析失败的任务"><p className="text-destructive">解析失败 · {queue.failed.length}</p>
       {queue.failed.map(entry => <FailedRow key={entry.id} entry={entry} configured={configured} onOpen={onOpen} onRetry={onRetry} />)}
     </section>}

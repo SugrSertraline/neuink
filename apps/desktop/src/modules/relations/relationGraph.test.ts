@@ -4,6 +4,18 @@ import { buildRelationGraph, entryNodeId, filterRelationGraph, noteNodeId, RELAT
 
 describe('workspace relation graph', () => {
   const build = () => buildRelationGraph(relationTags, relationEntries, relationCatalog.notes);
+  it('retains the root branch color through filtering and reordered input', () => {
+    const graph = build();
+    const lookup = (id: string) => graph.nodes.find(node => node.id === tagNodeId(id))?.branch;
+    expect(lookup('software')).toBeDefined();
+    expect(lookup('software')).toEqual(lookup('alignment'));
+    expect(lookup('software')).not.toEqual(lookup('hci'));
+    expect(graph.nodes.find(node => node.id === entryNodeId('paper-b'))?.branch).toBe(lookup('software'));
+    expect(graph.nodes.find(node => node.id === entryNodeId('paper-a'))?.branch).toBeUndefined();
+    const reversed = buildRelationGraph([...relationTags].reverse(), relationEntries, []);
+    const filtered = filterRelationGraph(reversed, ['hierarchy'], '', tagNodeId('software'));
+    expect(filtered.nodes.find(node => node.id === tagNodeId('alignment'))?.branch).toBe(lookup('alignment'));
+  });
   it('includes all explicit relationship types without inventing inherited memberships or paper citations', () => {
     const graph = build();
     expect(new Set(graph.edges.map(edge => edge.kind))).toEqual(new Set(RELATION_KINDS));

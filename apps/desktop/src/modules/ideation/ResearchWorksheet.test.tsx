@@ -7,7 +7,7 @@ import { IdeationProvider } from './IdeationContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
 const api = vi.hoisted(() => ({ read:vi.fn(),save:vi.fn(),load:vi.fn(),recommend:vi.fn() }));
 vi.mock('@/shared/ipc/ideationApi', () => ({ readIdeation:api.read,saveIdeation:api.save }));
-vi.mock('./useIdeationBackground', () => ({useIdeationBackground: () => ({summaries:[]})}));
+vi.mock('./useIdeationBackground', () => ({useIdeationBackground: () => ({summaries:[], draftErrors:[]})}));
 vi.mock('./methodRecommendations', async original => ({ ...await original<typeof import('./methodRecommendations')>(),loadMethodCandidates:api.load,recommendMethods:api.recommend }));
 vi.mock('@/shared/components/SourceSnapshotPreview', () => ({SourceSnapshotPreview: ({markdown}:{markdown:string}) => <pre>{markdown}</pre>}));
 const method = {id:'method',entry_id:'paper',kind:'method',title:'恢复方法',body:'从观测恢复',origin:'ai_reviewed'};

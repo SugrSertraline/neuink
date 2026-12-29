@@ -6,6 +6,18 @@ import { JobStatusDock, type AssistantDockTask } from './JobStatusDock';
 import { setAssistantDebug } from '@/shared/lib/assistantDebug';
 
 afterEach(() => { cleanup(); setAssistantDebug(false); window.localStorage.clear(); vi.restoreAllMocks(); });
+it('clears a stale cloud failure badge after the same workspace recovers', () => {
+  const failure: Job = {
+    id: 'cloud-task:81', kind: 'sync', scope: { kind: 'workspace', root: 'library' }, status: 'failed',
+    created_at: '', updated_at: '2026-12-11T10:00:00Z', error: null, message: '失败',
+    progress: { current: 0, total: 1, percent: 0 },
+  };
+  const recovery: Job = { ...failure, id: 'cloud-task:82', status: 'succeeded', updated_at: '2026-12-11T10:01:00Z' };
+  const view = render(<JobStatusDock jobs={[failure, { ...recovery, scope: { kind: 'workspace', root: 'other' } }]} />);
+  expect(view.getByRole('button', { name: '实时任务：最近任务有失败' })).toBeTruthy();
+  view.rerender(<JobStatusDock jobs={[failure, recovery]} />);
+  expect(view.getByRole('button', { name: '实时任务：最近任务' })).toBeTruthy();
+});
 it('shows paper imports with honest counts and safe failure text beside translation tasks', () => {
   const common = { scope: null, created_at: '', updated_at: '', error: null, message: null };
   const failed: Job = { ...common, id: 'research-import:batch', kind: 'pdf_import', status: 'failed',
@@ -53,7 +65,7 @@ it('protects both the summary and a historical failed download when debug is exp
   fireEvent.click(ui.getByRole('button', { name: '实时任务：最近任务有失败' }));
   expect(ui.queryByText(raw)).toBeNull();
   act(() => setAssistantDebug(true));
-  expect(ui.getAllByText(/调试：请求超时 · HTTP 503/)).toHaveLength(2);
+  expect(ui.getAllByText(/调试：请求超时 · HTTP 503/)).toHaveLength(1);
   expect(ui.baseElement.innerHTML).not.toContain('sk-secret');
   expect(ui.baseElement.innerHTML).not.toContain('REMOTE_BODY');
   expect(ui.getByText('失败 · 已处理 1/3 篇')).toBeTruthy();
@@ -216,7 +228,7 @@ it('retains notifications in the shared dock without replaying expired actions',
   const view = render(<JobStatusDock jobs={[]} />);
   act(() => rememberNotification('test', { title: '已保存', description: '保存完成', action: <button>过期撤销</button> }));
   fireEvent.click(view.getByRole('button'));
-  fireEvent.click(view.getByRole('button', { name: '最近通知 · 1' }));
+  expect(view.getByText('最近通知 · 1')).toBeTruthy();
   expect(view.getByText('已保存')).toBeTruthy();
   expect(view.queryByText('过期撤销')).toBeNull();
   fireEvent.click(view.getByRole('button', { name: '清空通知' }));
@@ -260,4 +272,54 @@ it('shows sync problems without expanding history and routes both handling butto
   fireEvent.click(ui.getByRole('button', { name: '立即处理：资料库云同步' }));
   expect(onOpenJob).toHaveBeenCalledWith(job);
   act(() => clearNotificationHistory());
+});
+
+it('hides ongoing work without stopping it, retaining progress and resurfacing on status changes', () => {
+  const stop = vi.fn();
+  const ui = render(<JobStatusDock jobs={[baseJob]} assistantTasks={[baseAssistant]} onStopAssistantTask={stop} />);
+  fireEvent.click(ui.getByRole('button'));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：整理阅读笔记' }));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：PDF 解析' }));
+  ui.rerender(<JobStatusDock jobs={[{ ...baseJob, updated_at: '2' }]} assistantTasks={[baseAssistant]} onStopAssistantTask={stop} />);
+  expect(ui.queryByRole('group')).toBeNull();
+  fireEvent.click(ui.getByRole('button', { name: '显示已隐藏的 2 项' }));
+  expect(ui.getAllByRole('group')).toHaveLength(2);
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：整理阅读笔记' }));
+  fireEvent.click(ui.getByRole('button', { name: '隐藏任务：PDF 解析' }));
+  ui.rerender(<JobStatusDock jobs={[{ ...baseJob, status: 'failed' }]} assistantTasks={[{ ...baseAssistant, status: 'waiting' }]} onStopAssistantTask={stop} />);
+  expect(ui.getByRole('region', { name: '需要处理的任务' })).toBeTruthy();
+  expect(ui.getByText('等待确认或选择')).toBeTruthy();
+  expect(stop).not.toHaveBeenCalled();
+});
+
+it('clears notices and completed attempts together while preserving live work', async () => {
+  const { rememberNotification } = await import('../lib/notificationHistory');
+  const ui = render(<JobStatusDock jobs={[baseJob, { ...baseJob, id: 'ended', status: 'succeeded' }]} />);
+  act(() => {
+    rememberNotification('bad', { title: '需要处理', tone: 'danger' });
+    for (let i = 0; i < 5; ++i) rememberNotification('a' + i, { title: '成功 ' + i });
+  });
+  fireEvent.click(ui.getByRole('button'));
+  expect(ui.getByText('需要处理')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '查看其余 2 条通知' }));
+  expect(ui.getByText('成功 0')).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '清空记录' }));
+  expect(ui.queryByRole('region', { name: '最近通知' })).toBeNull();
+  expect(ui.queryByText(/最近已结束/)).toBeNull();
+  expect(ui.getByRole('group', { name: 'PDF 解析' })).toBeTruthy();
+});
+
+it('hides only ended attempts, leaving active tasks and retries visible', () => {
+  const failed: Job = { id: 'cloud-task:test', kind: 'sync', status: 'failed', scope: null,
+    created_at: '', updated_at: '1', error: null, message: '失败原因', progress: { current: 0, total: 0, percent: 0 } };
+  const running = { ...failed, id: 'next', status: 'processing' as const };
+  const ui = render(<JobStatusDock jobs={[failed, running]} />);
+  fireEvent.click(ui.getByRole('button', { name: '实时任务：1 个未完成任务' }));
+  fireEvent.click(ui.getByRole('button', { name: '移除任务记录：资料库云同步' }));
+  expect(ui.queryByRole('region', { name: '需要处理的任务' })).toBeNull();
+  ui.rerender(<JobStatusDock jobs={[{ ...failed, updated_at: '2' }, running]} />);
+  expect(ui.getByRole('region', { name: '需要处理的任务' })).toBeTruthy();
+  fireEvent.click(ui.getByRole('button', { name: '清除已结束' }));
+  expect(ui.getByRole('region', { name: '未完成任务' })).toBeTruthy();
+  expect(ui.queryByRole('region', { name: '需要处理的任务' })).toBeNull();
 });

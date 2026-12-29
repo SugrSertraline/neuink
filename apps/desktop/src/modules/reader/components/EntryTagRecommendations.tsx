@@ -1,14 +1,24 @@
+import { EntryFieldRecommendations } from './EntryFieldRecommendations';
 import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReaderSection } from './ReaderSurfacePrimitives';
 import { useEntryTagSuggestions } from './pdf-reader/useEntryTagSuggestions';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
 
-export function EntryTagRecommendations({ entry, workspaceRoot, onApplyEntryTagPaths }: {
+export function EntryTagRecommendations({ refresh, entry, workspaceRoot, onApplyEntryTagPaths }: {
+  refresh?: () => Promise<void>;
   entry: LibraryEntry; workspaceRoot: string | null;
   onApplyEntryTagPaths?: (entryId: string, paths: string[]) => Promise<unknown> | unknown;
 }) {
   const suggestions = useEntryTagSuggestions({ entry, workspaceRoot, onApplyEntryTagPaths });
+  if (refresh && workspaceRoot) return <EntryFieldRecommendations overview root={workspaceRoot} entry={entry} refresh={refresh}
+    tags={{
+      busy: suggestions.busy, open: suggestions.open, error: suggestions.error, appliedPaths: entry.tags,
+      recommendedTags: suggestions.recommendations, selectedRecommendedTagPaths: [...suggestions.selectedPaths],
+      onApply: suggestions.apply, onDismiss: suggestions.discard, onOpenChange: suggestions.setOpen,
+      onToggleTag: suggestions.toggleRecommendation, onGenerate: suggestions.generate,
+      disabledReason: suggestions.disabledReason, generatedAt: suggestions.generatedAt, phase: suggestions.phase,
+    }} />;
   return <ReaderSection guideId="entry-tags" className="entry-overview-section" title="推荐标签"
     description="根据论文内容自动推荐，仅显示尚未添加的标签。"
     actions={<Button variant="outline" size="sm" disabled={suggestions.busy || Boolean(suggestions.disabledReason)} title={suggestions.disabledReason ?? undefined} onClick={() => void suggestions.generate()}>

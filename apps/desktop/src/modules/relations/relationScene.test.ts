@@ -18,10 +18,11 @@ function harness() {
   const callbacks = new Map<string, (...args: any[]) => void>();
   const world = new Scene(), meshes = new Map<string, Mesh>();
   let makeNode: ((node: SceneNode) => Mesh) | undefined;
+  const linkForce = { strength: vi.fn(), distance: vi.fn() };
   const api: Record<string, any> = { renderer: () => renderer, controls: () => controls, camera: () => camera,
     scene: () => world, nodeThreeObject: (factory: typeof makeNode) => { makeNode = factory; return proxy; },
     pauseAnimation: vi.fn(), resumeAnimation: vi.fn(), _destructor: vi.fn(),
-    d3Force: () => ({ strength: vi.fn(), distance: vi.fn() }) };
+    d3Force: (name: string) => name === 'link' ? linkForce : { strength: vi.fn() } };
   let proxy: Record<string, any>;
   api.graphData = (next?: SceneData) => {
     if (!next) return data;
@@ -38,7 +39,7 @@ function harness() {
   const events = { project: vi.fn(), hover: vi.fn(), select: vi.fn(), lost: vi.fn() };
   engine.create.mockReturnValue(proxy);
   const scene = createRelationScene(host, viewport, events);
-  return { scene, host, viewport, camera, controls, renderer, callbacks, events, api, meshes, world, data: () => data };
+  return { scene, host, viewport, camera, controls, renderer, callbacks, events, api, meshes, world, linkForce, data: () => data };
 }
 const graph: RelationGraph = {
   nodes: ['a', 'b'].map(id => ({ id, kind: 'tag', title: id, subtitle: '', available: true })), edges: [],
@@ -52,6 +53,60 @@ beforeEach(() => {
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('3D graph lifecycle', () => {
+  it('updates both spring parameters when filtering a busy node, but not on hover or rename', () => {
+    const h = harness();
+    const nodes = Array.from({ length: 7 }, (_, i) => ({ ...graph.nodes[0], id: String(i) }));
+    const edges = nodes.slice(1).map(({ id }) => ({ id, kind: 'hierarchy' as const, from: '0', to: id, evidence: [] }));
+    const params = () => {
+      const link = h.data().links[0];
+      return [h.linkForce.distance.mock.lastCall![0](link), h.linkForce.strength.mock.lastCall![0](link)];
+    };
+    h.scene.update({ nodes, edges });
+    const [distance, strength] = params();
+    expect(distance).toBeGreaterThan(115);
+    expect(strength).toBeLessThan(1);
+    h.scene.highlight(null, '0');
+    h.scene.update({ nodes: nodes.map(node => ({ ...node, title: 'renamed' })), edges });
+    expect(h.linkForce.distance).toHaveBeenCalledOnce();
+    expect(h.linkForce.strength).toHaveBeenCalledOnce();
+    h.scene.update({ nodes, edges: edges.slice(0, 4) });
+    expect(params()).toEqual([115, 1]);
+    h.scene.dispose();
+  });
+
+  it('preserves all three force coordinates when fitting, rotating and resizing the overview', () => {
+    const h = harness();
+    h.scene.update({ nodes: [...graph.nodes, { ...graph.nodes[0], id: 'c' }], edges: [] });
+    const positions = [[-90, -15, 180], [10, 110, -145], [75, -65, -20]];
+    h.data().nodes.forEach((node, i) => {
+      const [x, y, z] = positions[i];
+      Object.assign(node, { x, y, z });
+    });
+    const rendered = () => h.data().nodes.map(node => h.meshes.get(node.id)!.position.toArray());
+    h.callbacks.get('onEngineStop')!(); vi.advanceTimersByTime(250);
+    expect(rendered()).toEqual(positions);
+    h.scene.rotate(Math.PI / 2, 0);
+    vi.mocked(h.viewport.getBoundingClientRect).mockReturnValue({ width: 440, height: 640 } as DOMRect);
+    h.scene.resize(); vi.advanceTimersByTime(250);
+    expect(rendered()).toEqual(positions);
+    h.scene.fit(); vi.advanceTimersByTime(250);
+    expect(rendered()).toEqual(positions);
+    h.scene.dispose();
+  });
+  it('reveals rear neighbors and their labels without making the rest of the graph opaque', () => {
+    const h = harness();
+    h.scene.update({ nodes: [...graph.nodes, { ...graph.nodes[0], id: 'c' }],
+      edges: [{ id: 'edge', kind: 'hierarchy', from: 'b', to: 'a', evidence: [] }] });
+    h.data().nodes.forEach(node => Object.assign(node, { x: 0, y: 0, z: node.id === 'b' ? 100 : -100 }));
+    h.callbacks.get('onEngineStop')!(); vi.advanceTimersByTime(250);
+    h.scene.highlight(null, 'b'); vi.advanceTimersByTime(40);
+    expect((h.meshes.get('a')!.material as any).opacity).toBe(1);
+    expect((h.meshes.get('c')!.material as any).opacity).toBeLessThan(.1);
+    expect(h.events.project.mock.lastCall?.[0]).toContainEqual(expect.objectContaining({ id: 'a', visible: true, depth: 1 }));
+    h.scene.highlight(null, null); vi.advanceTimersByTime(40);
+    expect((h.meshes.get('a')!.material as any).opacity).toBe(.24);
+    h.scene.dispose();
+  });
   it('keeps hover geometry stable, rear nodes translucent and unpickable, and preserves flat nodes on hover', () => {
     const h = harness(); h.scene.update(graph);
     h.data().nodes.forEach((node, i) => Object.assign(node, { x: 0, y: 0, z: i ? 100 : -100 }));

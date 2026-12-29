@@ -1,13 +1,16 @@
-//! Adaptive multi-channel score fusion with online hubness debiasing.
+//! HD-SoftOR document-channel fusion.
 //!
-//! Aligns text and visual score distributions (clipped logit when scores look
-//! probability-bounded, population z-score standardization, and Blom short-list
-//! scaling for lists shorter than 25), computes causal pre-update channel
-//! reliability weights with Poisson 2-sigma hubness gating, and combines
-//! nonnegative excess-evidence scores across both channels.
+//! P1 aligns text and visual scores (optional clipped logit for probability-calibrated
+//! channels, then a population z-score, then Blom scaling for lists shorter than 25).
+//! The application's text RRF and visual cosine channels use [`HdSoftorScoreMode::Natural`];
+//! [`HdSoftorScoreMode::AutoLogit`] exists for probability-calibrated callers.
+//! P2 reads reliability weights before the update and debias hubs with the R24
+//! prior-positive Poisson 2-sigma gate. P3 maps the debiased z-scores to
+//! non-negative evidence and mixes the two channels.
 //!
-//! Short-list Blom scaling uses the Abramowitz & Stegun 26.2.23 rational
-//! approximation for `Phi^{-1}(p)` on `p > 0.5`; lists of 25 or more are unscaled.
+//! The short-list scale uses Acklam's inverse normal. The research harness used
+//! Abramowitz & Stegun 26.2.23; the two ratios differ by about 0.003 at M = 2
+//! and by less than 1e-4 once M is at least 8. Lists of 25 or more are unscaled.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -16,6 +19,15 @@ use serde::{Deserialize, Serialize};
 use neuink_config::{HdSoftorCandidateGate, HdSoftorScoreMap, HdSoftorSettings, HdSoftorVariant};
 
 const BLOM_REFERENCE: usize = 25;
+
+/// How P1 treats raw channel scores before canonical standardization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HdSoftorScoreMode {
+    /// Apply the endpoint-saturation logit heuristic for probability-like scores.
+    AutoLogit,
+    /// Keep natural scores unchanged, e.g. RRF decays or cosine similarities.
+    Natural,
+}
 
 /// Ranked fusion of one query. `weights` is `None` when a channel was empty and
 /// the tracker was left unchanged.
@@ -26,7 +38,7 @@ pub struct HdSoftorFusion {
     pub updated: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnlineHybridTracker {
     #[serde(default)]
@@ -178,18 +190,18 @@ fn blom_expected_max(m: usize) -> f64 {
         return 1.0;
     }
     let m = m as f64;
-    let p = (m - 0.375) / (m + 0.25);
-    // Abramowitz & Stegun 26.2.23 inverse-normal approximation for p > 0.5.
-    let t = (-2.0 * (1.0 - p).max(1e-12).ln()).sqrt();
-    let z = t
-        - (2.515517 + 0.802853 * t + 0.010328 * t * t)
-            / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
-    z.max(0.5)
+    inv_normal_cdf((m - 0.375) / (m + 0.25))
 }
 
 /// Canonical z-scores. Statistics use the first `min(len, k_ref)` hits. A repeated
-/// uid keeps the larger z.
-pub fn canonical_z_blom(hits: &[(String, String, f32)], k_ref: usize) -> HashMap<String, f64> {
+/// uid keeps the larger z. `score_mode` makes the probability-logit decision explicit:
+/// channel scores that are not probabilities (RRF decays, cosine similarities) must
+/// use [`HdSoftorScoreMode::Natural`].
+pub fn canonical_z_blom(
+    hits: &[(String, String, f32)],
+    k_ref: usize,
+    score_mode: HdSoftorScoreMode,
+) -> HashMap<String, f64> {
     let finite: Vec<&(String, String, f32)> = hits.iter().filter(|hit| hit.2.is_finite()).collect();
     if finite.is_empty() || k_ref == 0 {
         return HashMap::new();
@@ -198,7 +210,10 @@ pub fn canonical_z_blom(hits: &[(String, String, f32)], k_ref: usize) -> HashMap
     let head: Vec<f64> = finite.iter().take(m).map(|hit| f64::from(hit.2)).collect();
     let lo = head.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = head.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let probability = lo >= -1e-6 && hi <= 1.0 + 1e-6 && (lo < 0.02 || hi > 0.90);
+    let probability = score_mode == HdSoftorScoreMode::AutoLogit
+        && lo >= -1e-6
+        && hi <= 1.0 + 1e-6
+        && (lo < 0.02 || hi > 0.90);
     let mut head_nat = Vec::with_capacity(m);
     for score in &head {
         head_nat.push(if probability { logit(*score) } else { *score });
@@ -258,6 +273,34 @@ pub fn is_multidoc_stream(
         }
         false
     })
+}
+
+/// The fixed historical 3% diagnostic used by Stage 2b of the reference
+/// implementation. It is intentionally independent of `candidate_gate`; stage
+/// 2a may change candidate scores without changing the reliability history.
+fn legacy_diagnostic_dehub(
+    z_raw: &HashMap<String, f64>,
+    cnt: &HashMap<String, u32>,
+    sum: &HashMap<String, f64>,
+    n_md: u64,
+    is_multidoc: bool,
+) -> HashMap<String, f64> {
+    if !is_multidoc || n_md < 2 || z_raw.is_empty() {
+        return z_raw.clone();
+    }
+    let denom_q = (n_md as f64).max(20.0);
+    z_raw
+        .iter()
+        .map(|(uid, z)| {
+            let count = cnt.get(uid).copied().unwrap_or(0);
+            if count < 2 {
+                return (uid.clone(), *z);
+            }
+            let mean = (sum.get(uid).copied().unwrap_or(0.0) / f64::from(count)).max(0.0);
+            let frequency_gate = ((f64::from(count) / denom_q) / 0.03).min(1.0);
+            (uid.clone(), z - frequency_gate * mean)
+        })
+        .collect()
 }
 
 fn null_calibrated_dehub(
@@ -413,12 +456,15 @@ fn push_recent(buffer: &mut VecDeque<String>, uid: &str, window: usize) {
 }
 
 /// Scores both channels, then updates the tracker. An empty channel returns the
-/// text uid order and does not touch the tracker.
+/// text uid order and does not touch the tracker. `score_mode` declares the P1
+/// score semantics; the unified pipeline passes [`HdSoftorScoreMode::Natural`] for
+/// RRF votes and cosine similarities.
 pub fn score_and_update(
     tracker: &mut OnlineHybridTracker,
     config: &HdSoftorSettings,
     text_hits: &[(String, String, f32)],
     visual_hits: &[(String, String, f32)],
+    score_mode: HdSoftorScoreMode,
 ) -> HdSoftorFusion {
     let text_hits: Vec<(String, String, f32)> = text_hits
         .iter()
@@ -442,8 +488,8 @@ pub fn score_and_update(
     }
 
     let is_multidoc = is_multidoc_stream(&text_hits, &visual_hits);
-    let z_text = canonical_z_blom(&text_hits, BLOM_REFERENCE);
-    let z_visual = canonical_z_blom(&visual_hits, BLOM_REFERENCE);
+    let z_text = canonical_z_blom(&text_hits, BLOM_REFERENCE, score_mode);
+    let z_visual = canonical_z_blom(&visual_hits, BLOM_REFERENCE, score_mode);
     let (w_t, w_v) = reliability_weights(tracker, config.variant, is_multidoc);
     let z_text_deb = null_calibrated_dehub(
         &z_text,
@@ -486,8 +532,22 @@ pub fn score_and_update(
 
     let (raw_t, _, _) = order_stats(&z_text);
     let (raw_v, _, _) = order_stats(&z_visual);
-    let (clean_t, gap12_t, gap15_t) = order_stats(&z_text_deb);
-    let (clean_v, gap12_v, gap15_v) = order_stats(&z_visual_deb);
+    let z_text_diag = legacy_diagnostic_dehub(
+        &z_text,
+        &tracker.t_cnt,
+        &tracker.t_sum,
+        tracker.n_md,
+        is_multidoc,
+    );
+    let z_visual_diag = legacy_diagnostic_dehub(
+        &z_visual,
+        &tracker.v_cnt,
+        &tracker.v_sum,
+        tracker.n_md,
+        is_multidoc,
+    );
+    let (clean_t, gap12_t, gap15_t) = order_stats(&z_text_diag);
+    let (clean_v, gap12_v, gap15_v) = order_stats(&z_visual_diag);
     let alpha_ema = f64::from(config.ema_alpha);
     tracker.n_q = tracker.n_q.saturating_add(1);
     tracker.g12_t = ema(tracker.g12_t, gap12_t, alpha_ema);
@@ -572,7 +632,7 @@ mod tests {
                 )
             })
             .collect();
-        let z = canonical_z_blom(&long, 25);
+        let z = canonical_z_blom(&long, 25, HdSoftorScoreMode::AutoLogit);
         // Channel scores are f32, so the f64 reference is matched to 1e-6.
         near_score(z["u0"], 1.664097291979);
         near_score(z["u24"], -1.664097291979);
@@ -583,11 +643,39 @@ mod tests {
             ("c".into(), "d".into(), 0.11),
             ("e".into(), "d".into(), 0.01),
         ];
-        let z = canonical_z_blom(&short, 25);
-        near_score(z["a"], 2.589913881098);
-        near_score(z["b"], 0.631979384769);
-        near_score(z["c"], -0.681005536655);
-        near_score(z["e"], -2.540887729211);
+        let z = canonical_z_blom(&short, 25, HdSoftorScoreMode::AutoLogit);
+        near_score(z["a"], 2.589365466189);
+        near_score(z["b"], 0.631845694323);
+        near_score(z["c"], -0.680861335831);
+        near_score(z["e"], -2.540349824681);
+    }
+
+    #[test]
+    fn natural_scores_skip_the_probability_heuristic() {
+        // RRF-like values are below 0.02 but are rank votes, not probabilities.
+        let hits = vec![
+            ("a".into(), "d".into(), 0.0272_f32),
+            ("b".into(), "d".into(), 0.0161),
+            ("c".into(), "d".into(), 0.0159),
+        ];
+        // Derive the expected natural z from the current Blom helper so changing the
+        // normal-quantile approximation (for example Acklam to A&S) does not make this
+        // assertion brittle.
+        let raw: Vec<f64> = hits.iter().map(|hit| f64::from(hit.2)).collect();
+        let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+        let variance = raw
+            .iter()
+            .map(|value| (value - mean).powi(2))
+            .sum::<f64>()
+            / raw.len() as f64;
+        let scale = blom_expected_max(BLOM_REFERENCE) / blom_expected_max(raw.len());
+        let expected = |index: usize| ((raw[index] - mean) / (variance.sqrt() + 1e-6)) * scale;
+        let natural = canonical_z_blom(&hits, 25, HdSoftorScoreMode::Natural);
+        near_score(natural["a"], expected(0));
+        near_score(natural["b"], expected(1));
+        near_score(natural["c"], expected(2));
+        let automatic = canonical_z_blom(&hits, 25, HdSoftorScoreMode::AutoLogit);
+        assert!((automatic["a"] - natural["a"]).abs() > 1e-4);
     }
 
     #[test]
@@ -597,13 +685,17 @@ mod tests {
             ("v".into(), "d".into(), 0.50),
             ("u".into(), "d".into(), 0.90),
         ];
-        let z = canonical_z_blom(&hits, 25);
+        let z = canonical_z_blom(&hits, 25, HdSoftorScoreMode::AutoLogit);
         assert!(z["u"] > z["v"]);
     }
 
     #[test]
     fn a_singleton_list_is_zero() {
-        let z = canonical_z_blom(&[("only".into(), "d".into(), 0.4)], 25);
+        let z = canonical_z_blom(
+            &[("only".into(), "d".into(), 0.4)],
+            25,
+            HdSoftorScoreMode::AutoLogit,
+        );
         near(z["only"], 0.0);
     }
 
@@ -713,7 +805,13 @@ mod tests {
             ("b".into(), "b".into(), 1.1_f32),
             ("a".into(), "a".into(), 0.3),
         ];
-        let first = score_and_update(&mut tracker, &config, &text, &visual);
+        let first = score_and_update(
+            &mut tracker,
+            &config,
+            &text,
+            &visual,
+            HdSoftorScoreMode::Natural,
+        );
         assert!(first.updated);
         let (w_t, w_v) = first.weights.unwrap();
         near(f64::from(w_t), 0.5);
@@ -723,7 +821,13 @@ mod tests {
         assert!(tracker.t_cnt.contains_key("a"));
         assert!(!tracker.t_cnt.contains_key("missing"));
 
-        let skipped = score_and_update(&mut tracker, &config, &text, &[]);
+        let skipped = score_and_update(
+            &mut tracker,
+            &config,
+            &text,
+            &[],
+            HdSoftorScoreMode::Natural,
+        );
         assert!(!skipped.updated);
         assert!(skipped.weights.is_none());
         assert_eq!(tracker.n_q, 1);
@@ -775,7 +879,13 @@ mod tests {
                 (format!("v{index}"), "d1".into(), 0.8_f32),
                 ("v-other".into(), "d2".into(), 0.2),
             ];
-            score_and_update(&mut tracker, &config, &text, &visual);
+            score_and_update(
+                &mut tracker,
+                &config,
+                &text,
+                &visual,
+                HdSoftorScoreMode::Natural,
+            );
         }
         assert_eq!(tracker.recent_t1.len(), 2);
         assert_eq!(
@@ -791,7 +901,13 @@ mod tests {
         let config = HdSoftorSettings::default();
         let text = vec![("p".into(), "paper".into(), 0.8_f32)];
         let visual = vec![("page".into(), "paper".into(), 0.7_f32)];
-        let fused = score_and_update(&mut tracker, &config, &text, &visual);
+        let fused = score_and_update(
+            &mut tracker,
+            &config,
+            &text,
+            &visual,
+            HdSoftorScoreMode::Natural,
+        );
         assert!(fused.updated);
         assert_eq!(tracker.n_q, 1);
         assert_eq!(tracker.n_md, 0);
@@ -818,5 +934,54 @@ mod tests {
             config.candidate_gate,
         );
         near(deb["hub"], 2.2);
+    }
+
+    fn reliability_history_tracker() -> OnlineHybridTracker {
+        let mut tracker = OnlineHybridTracker::default();
+        tracker.n_q = 200;
+        tracker.n_md = 200;
+        for index in 0..100 {
+            let uid = format!("p{index}");
+            tracker.t_cnt.insert(uid.clone(), 2);
+            tracker.t_sum.insert(uid.clone(), 3.2);
+            tracker.v_cnt.insert(uid.clone(), 2);
+            tracker.v_sum.insert(uid.clone(), 3.2);
+        }
+        tracker.t_cnt.insert("hub".into(), 80);
+        tracker.t_sum.insert("hub".into(), 80.0 * 1.6);
+        tracker.v_cnt.insert("hub".into(), 80);
+        tracker.v_sum.insert("hub".into(), 80.0 * 1.6);
+        tracker.total_t_occ = 280;
+        tracker.total_v_occ = 280;
+        tracker
+    }
+
+    #[test]
+    fn reliability_history_is_independent_of_candidate_gate() {
+        let base = reliability_history_tracker();
+        let mut d2 = base.clone();
+        let mut off = base;
+        let text = vec![
+            ("hub".into(), "d1".into(), 0.9_f32),
+            ("fresh".into(), "d2".into(), 0.2),
+        ];
+        let visual = vec![
+            ("hub".into(), "d1".into(), 0.8_f32),
+            ("fresh".into(), "d2".into(), 0.3),
+        ];
+        let mut cfg_d2 = HdSoftorSettings::default();
+        cfg_d2.candidate_gate = HdSoftorCandidateGate::PoissonD2;
+        let mut cfg_off = HdSoftorSettings::default();
+        cfg_off.candidate_gate = HdSoftorCandidateGate::Off;
+        score_and_update(&mut d2, &cfg_d2, &text, &visual, HdSoftorScoreMode::Natural);
+        score_and_update(&mut off, &cfg_off, &text, &visual, HdSoftorScoreMode::Natural);
+        assert_eq!(d2.g12_t, off.g12_t);
+        assert_eq!(d2.g12_v, off.g12_v);
+        assert_eq!(d2.g15_t, off.g15_t);
+        assert_eq!(d2.g15_v, off.g15_v);
+        assert_eq!(d2.raw_z1_t, off.raw_z1_t);
+        assert_eq!(d2.raw_z1_v, off.raw_z1_v);
+        assert_eq!(d2.clean_z1_t, off.clean_z1_t);
+        assert_eq!(d2.clean_z1_v, off.clean_z1_v);
     }
 }

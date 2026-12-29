@@ -21,12 +21,12 @@ fn prune(values: &mut HashMap<String, Entry>) {
     values.retain(|_, entry| entry.running || entry.created.elapsed() < Duration::from_secs(120));
 }
 
-pub(super) struct Request {
+pub(crate) struct Request {
     id: String,
     stop: watch::Receiver<bool>,
 }
 impl Request {
-    pub(super) fn register(id: String) -> Result<Self, String> {
+    pub(crate) fn register(id: String) -> Result<Self, String> {
         if !valid(&id) {
             return Err("翻译请求标识无效。".into());
         }
@@ -49,7 +49,7 @@ impl Request {
             stop: entry.stop.subscribe(),
         })
     }
-    pub(super) async fn run<T>(
+    pub(crate) async fn run<T>(
         mut self,
         work: impl std::future::Future<Output = Result<T, String>>,
     ) -> Result<T, String> {

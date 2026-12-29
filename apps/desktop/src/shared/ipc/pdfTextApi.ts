@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type PdfTextPage = { page_idx: number; text: string; truncated: boolean };
 export type PdfTextInfo = { entry_id: string; entry_title: string; revision: string; page_count: number | null; pages: PdfTextPage[] };

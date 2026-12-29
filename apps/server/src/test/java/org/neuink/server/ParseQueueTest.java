@@ -104,6 +104,41 @@ class ParseQueueTest {
         } finally {server.stop(0);}
     }
 
+    @Test void temporaryFailureRetriesButPermanentResultErrorDoesNotBlockNextPaper() throws Exception {
+        oracle.update("UPDATE parse_tasks SET state='canceled' WHERE state='queued'");
+        String owner=Api.token(), hash=Api.token(), first=Api.token(), next=Api.token();
+        oracle.update("INSERT INTO users(id,username,password_hash) VALUES(?,?,?)",owner,"poll-"+owner,"test");
+        oracle.update("INSERT INTO blobs(owner,hash,size) VALUES(?,?,?)",owner,hash,10);
+        queue.submit(owner,json.createObjectNode().put("blob_hash",hash).put("request_id",first));
+        queue.submit(owner,json.createObjectNode().put("blob_hash",hash).put("request_id",next));
+        mapper.claim(first,Api.now());
+        mapper.running(first,"test-job",Api.now());
+        var reply=new java.util.concurrent.atomic.AtomicInteger(503);
+        var server=com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/tasks/test-job/result", exchange -> {
+            exchange.sendResponseHeaders(reply.get(),-1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var worker=new ParseWorker(mapper,transactions,json,storage,"http://127.0.0.1:"+server.getAddress().getPort(),true);
+            worker.tick();
+            assertEquals("running",queue.status(owner,first).get("state"));
+            reply.set(429);
+            worker.tick();
+            assertEquals("running",queue.status(owner,first).get("state"));
+            reply.set(410);
+            worker.tick();
+            assertEquals("failed",queue.status(owner,first).get("state"));
+            assertEquals("mineru_task_missing",queue.status(owner,first).get("error_code"));
+            assertNull(mapper.active());
+            assertEquals(next,mapper.next().get("id"));
+        } finally {
+            server.stop(0);
+            oracle.update("DELETE FROM parse_tasks WHERE owner=?",owner);
+        }
+    }
+
     @Test void uncertainSubmissionBlocksQueueAndCannotBeDismissedByUser() {
         oracle.update("UPDATE parse_tasks SET state='canceled' WHERE state='queued'");
         String owner=Api.token(),hash=Api.token();

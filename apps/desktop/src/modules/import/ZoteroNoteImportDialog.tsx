@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -54,7 +55,7 @@ export function ZoteroNoteImportDialog({ root, source, targets, onClose, refresh
         {loading ? <p role="status" className="py-4 text-xs text-muted-foreground">正在读取来源笔记…</p> : !notes.length && !error ? <p className="py-4 text-xs text-muted-foreground">来源论文没有可导入的笔记。</p> : notes.map(note => <div key={note.key} className="border-b border-border py-2 text-xs">
           <Label className="flex items-center gap-2"><Checkbox disabled={busy || note.imported} checked={selected.has(note.key)} onCheckedChange={checked => setSelected(previous => { const next = new Set(previous); if (checked === true) next.add(note.key); else next.delete(note.key); return next; })} /><span>{note.title}</span><span className="ml-auto text-muted-foreground">{note.imported ? '本版本已导入' : '可导入'}</span></Label>
           <p className="ml-6 mt-1 line-clamp-2 whitespace-pre-wrap break-words text-muted-foreground">{note.text || '空笔记'}</p>
-          <details className="ml-6 mt-1 text-muted-foreground"><summary className="cursor-pointer">查看完整内容</summary><p className="mt-1 whitespace-pre-wrap break-words">{note.text || '空笔记'}</p></details>
+          <ContentPreviewDialog className="ml-6 mt-1" label="查看完整内容" title={note.title || '笔记内容'}><p className="mt-1 whitespace-pre-wrap break-words">{note.text || '空笔记'}</p></ContentPreviewDialog>
         </div>)}
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </DialogBody>

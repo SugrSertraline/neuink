@@ -1,11 +1,19 @@
 import { preferredScrollBehavior } from '@/shared/lib/motionPolicy';
-import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type { SegmentType, SourceSegment } from "@/shared/types/domain";
 
-import type { PageSegments, SegmentRegionItem } from "./types";
+import type { SegmentRegionItem } from "./types";
 import { listItemSegments } from '@/shared/lib/listItemSegments';
 import { revealPdfPage } from './pdfPageNavigation';
+
+export function segmentRegionStyle([x0, y0, x1, y1]: SegmentRegionItem['bbox']) {
+  return {
+    left: `${x0 / 10}%`,
+    top: `${y0 / 10}%`,
+    width: `${Math.max(1, x1 - x0) / 10}%`,
+    height: `${Math.max(1, y1 - y0) / 10}%`,
+  };
+}
 
 export function inferPageCount(segments: SourceSegment[]) {
   return Math.max(1, ...segments.map((segment) => segment.page_idx + 1));
@@ -95,6 +103,12 @@ function compareSegments(left: SourceSegment, right: SourceSegment) {
   }
 
   return left.uid.localeCompare(right.uid);
+}
+
+export function recordSideForSegment(segment: Pick<SourceSegment, 'bbox' | 'page_idx'> | null, spread = false) {
+  if (spread && segment) return segment.page_idx % 2 === 1 ? 'right' : 'left';
+  const box = normalizeBbox(segment?.bbox ?? null);
+  return box && (box[0] + box[2]) / 2 > 500 ? 'right' : 'left';
 }
 
 export function normalizeBbox(bbox: SourceSegment["bbox"]) {
@@ -533,14 +547,6 @@ export function findNearestSegmentUidInViewport(container: HTMLElement) {
   });
 
   return nearestUid;
-}
-
-export function safeConvertFileSrc(path: string) {
-  try {
-    return convertFileSrc(path);
-  } catch {
-    return null;
-  }
 }
 
 export function hasNoteText(value: string) {

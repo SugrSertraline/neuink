@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 const STORAGE_PREFIX = 'neuink.reader.segmentNote';
 
 export function useStoredCollapseState(
-  preference: 'recordSourceCollapsed' | 'sourceCollapsed' | 'translationCollapsed',
+  preference: 'recordSourceCollapsed' | 'sourceCollapsed',
   defaultCollapsed = true
 ) {
   const storageKey = `${STORAGE_PREFIX}.${preference}`;

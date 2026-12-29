@@ -9,7 +9,7 @@ vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: vi.fn(async () =>
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 it('requires renewed confirmation before connecting an HTTP address', async () => {
-  render(<CloudServerSettings endpoint="https://example.com" loggedIn={false} disabled={false} onChanged={async () => {}} />);
+  render(<CloudServerSettings endpoint="https://example.com" disabled={false} onChanged={async () => {}} />);
   fireEvent.click(screen.getByRole('button', { name: '服务器设置' }));
   const input = screen.getByLabelText('服务器地址');
   fireEvent.change(input, { target: { value: 'http://192.168.1.5:8790' } });

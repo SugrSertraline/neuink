@@ -1,6 +1,38 @@
-最近整理：**2026-11-19**。这里介绍当前产品能力与推荐使用方式。手册已接入最新完整窗口截图。
+**2026 年 12 月 17 日 · Windows x64 预览版 0.1.5-alpha.1**
 
-CDN 与 GitHub 便携包已更新为 11 月 18 日日常客户端对应的构建，约 593 MB。版本为 `0.1.4-beta.3`，构建标识 `20261118.234832`；本次使用独立 GitHub 构建标签发布，保留历史发行版本。
+[下载便携版 ZIP，约 725.1 MB](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip) · [校验文件](https://cdn.sugrsertraline.top/neuink/releases/current/SHA256SUMS.txt) · [应用源码 5e3585f](https://github.com/SugrSertraline/neuink/commit/5e3585f5819d4f9337bdf2d4e9242fb0fba7dbed)
+
+升级前请退出应用，备份并保留自己的 `data` 目录。请勿用新包中的空资料目录覆盖旧资料。安装步骤见[第一次使用](start.md)。
+
+## 这次可以试什么
+
+| 想做的事 | 从这里开始 |
+| --- | --- |
+| 读懂一句话 | 在[重排阅读](reflow.md)中悬停同一正文段落 3 秒，突出当前段落。移开或滚动即恢复。聚焦精简段落后按住 O 可临时看原文。 |
+| 留下研究问题 | 选中文字，点击同一行的“加入构思”。选中目标构思，再按灵感、研究背景、研究问题或方法步骤保存，保留原文出处。 |
+| 对照两张图 | 在 [PDF](pdf.md) 或重排中打开大图，滚轮围绕画布中心缩放。开启辅助线后按 F 固定。点“选择配图”就能并排或叠加本篇的其他配图，也能直接回到原文。 |
+| 回顾读过的论文 | 在[每日看板](workspace.md)放大论文词云，选择 1、7 或 30 天，点击高频词查找读过的论文。关系图可缩放查看不同层次的标签。 |
+| 记录和核对资料 | 把图片拖进[文档笔记](notes.md)。在[条目信息](library.md)查看刊会评级，CCF 依据正式目录，JCR 查询需要 Clarivate Journals API 授权。 |
+| 切换翻译和解析来源 | 点服务名称展开或收起配置。[翻译](translation.md)单列小牛翻译（东北大学）。[PDF 解析](import.md)可选 MinerU 官方服务、NeuInk 账号、OXR 或 SoMark。 |
+| 给不同任务选模型 | 到[模型与助手](settings.md)设置全局默认、简单和复杂任务模型，个别任务可单独指定。对话中临时换模型不改变全局默认。 |
+
+## 入口调整
+
+本次预览移除了试用中的“研读”菜单、章节速览、图表巡览、工作台布局预设和选区“AI 研读”。段落聚光改为自动触发。图表对照收进大图窗口。原有提问、解释、分屏、研究卡片和来源记录继续保留。
+
+## 核对下载文件
+
+七牛云本次构建为 `20261217.002925`，压缩包共 725,103,251 字节。打开 PowerShell，在下载目录运行下面的命令，将结果与下方 SHA-256 对照。
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\Neuink-windows-x64-portable.zip
+```
+
+`3d25f85bd6248f12bbc9cbd496020f97004423631185f692c6742c9ab5c107a0`
+
+[构建信息](https://cdn.sugrsertraline.top/neuink/releases/current/build-info.json) · [最新文件清单](https://cdn.sugrsertraline.top/neuink/releases/latest.json) · [GitHub 历史版本](https://github.com/SugrSertraline/neuink/releases)
+
+以下介绍其他常用功能。部分截图保留较早版本布局，设置入口以本版文字说明为准。
 
 ## 从翻译开始阅读
 
@@ -18,7 +50,7 @@ CDN 与 GitHub 便携包已更新为 11 月 18 日日常客户端对应的构建
 
 Zotero 接入本机资料，来源缓存保持来源身份；只有明确导入才生成独立本地副本。来源笔记可导入、比较差异，并在支持的条件下明确确认写回。
 
-“导入与解析”仍提供账号解析和自建 MinerU 两种服务方式。账号解析连接自行部署的 Neuink 后端，经服务器队列处理；它与直接导入已有结果分别使用。“导入 PDF 后自动解析”默认关闭，在阅读与解析设置中调整同一个偏好。
+在线解析来源在“设置 → PDF 解析”选择。已有本地结果可从“导入与来源”直接导入，无需再次解析。
 
 查看 [MinerU](import.md)与 [Zotero](zotero.md)。
 
@@ -54,7 +86,7 @@ TextFold 阅读详略提供原文、精简、要点、结论和主题，支持�
 
 基础阅读、整理与笔记无需登录，数据默认保存在便携程序旁的 data。解析、翻译和 AI 按需配置，材料交给所选服务处理。
 
-云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/beta/deploy/server/README.md)。可以自行部署、验证连接并登录后确认开启，也可完全不用。同步范围、云端内容和问题处理见[同步指南](sync.md)。
+云端同步默认关闭，提供[配套后端源码与部署说明](https://github.com/SugrSertraline/neuink/blob/alpha/deploy/server/README.md)。可以自行部署、验证连接并登录后确认开启，也可完全不用。同步范围、云端内容和问题处理见[同步指南](sync.md)。
 
 账户和本机存储放在同一设置页；服务器连接成功后保留配置，可在“更改”弹窗编辑。来源读取、下载、解析和同步任务集中在右下角，按任务查看状态与处理入口。
 
@@ -63,7 +95,7 @@ TextFold 阅读详略提供原文、精简、要点、结论和主题，支持�
 当前支持 **Windows 10 / Windows 11 x64**，不再提供或维护 macOS 版本。完整解压后运行 Neuink.exe；更新前退出并备份 data，保留自己的资料目录。
 
 - [推荐上手路线](start.md)
-- [当前完整窗口功能图集](screenshots.md)
+- [完整窗口功能图集](screenshots.md)
 - [Windows 便携版下载](https://cdn.sugrsertraline.top/neuink/releases/current/Neuink-windows-x64-portable.zip)
-- [GitHub 发行版本与说明](https://github.com/SugrSertraline/neuink/releases/tag/build-20261118.234832)
+- [GitHub 历史版本](https://github.com/SugrSertraline/neuink/releases)
 - [数据保留与备份](data.md)

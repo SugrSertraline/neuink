@@ -1,8 +1,9 @@
 use super::*;
 use neuink_config::AppSettings;
 
-pub(crate) const PROVIDERS: [Provider; 4] = [
+pub(crate) const PROVIDERS: [Provider; 5] = [
     Provider::Niutrans,
+    Provider::NiutransNeu,
     Provider::Deepl,
     Provider::Azure,
     Provider::QwenMt,
@@ -11,6 +12,7 @@ pub(crate) const PROVIDERS: [Provider; 4] = [
 pub(crate) fn preset(provider: Provider) -> Settings {
     let (endpoint, model) = match provider {
         Provider::Niutrans => ("https://api.niutrans.com/NiuTransServer/translation", ""),
+        Provider::NiutransNeu => ("https://trans.neu.edu.cn/niutrans/textTranslation", ""),
         Provider::Deepl => ("https://api-free.deepl.com/v2/translate", ""),
         Provider::Azure => (
             "https://api.cognitive.microsofttranslator.com/translate",
@@ -150,6 +152,7 @@ impl ServiceClient {
     }
     pub(crate) fn label(&self) -> String {
         match self.settings.provider {
+            Provider::NiutransNeu => "小牛翻译（东北大学）".into(),
             Provider::Niutrans => "小牛翻译".into(),
             Provider::Deepl => "DeepL".into(),
             Provider::Azure => "Azure Translator".into(),
@@ -158,7 +161,7 @@ impl ServiceClient {
         }
     }
     pub(crate) async fn translate(&self, source: &str) -> Result<String, String> {
-        if source.trim().is_empty() || source.chars().count() > 200_000 {
+        if !super::super::translation::has_translation_text(source) || source.chars().count() > 200_000 {
             return Err("翻译内容为空或超过 200000 字符，请缩小范围。".into());
         }
         // Preserve math/code/links locally: providers need not obey placeholder instructions.

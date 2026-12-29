@@ -1,6 +1,6 @@
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { REQUIRED_FILES, prepareResources } = require('./onboarding-resources.cjs');
+const { assertEmbeddingResources } = require('./check-embedding.cjs');
 const { resourcePaths: browserReaderResourcePaths } = require('./browser-reader-resources.cjs');
 const { resourcePaths: readerLicenseResourcePaths } = require('./reader-licenses.cjs');
 const { resourcePaths: researchResourcePaths } = require('./research-component.cjs');
@@ -9,9 +9,8 @@ const { resourcePaths: researchResourcePaths } = require('./research-component.c
 function resourceArguments(args, options = {}) {
   if (!['build', 'dev', 'bundle'].includes(args[0]) || args.includes('--help') || args.includes('-h')) return args;
   const config = options.config ?? JSON.parse(readFileSync(path.resolve(__dirname, '../src-tauri/tauri.conf.json'), 'utf8'));
-  const { included } = prepareResources(options);
+  assertEmbeddingResources(options.modelSource);
   const resources = [...config.bundle.resources];
-  if (included) resources.push(...REQUIRED_FILES.map(name => `resources/onboarding/${name}`));
   const separator = args.indexOf('--');
   const at = separator < 0 ? args.length : separator;
   return [...args.slice(0, at), '--config', JSON.stringify({ bundle: { resources } }), ...args.slice(at)];

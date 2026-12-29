@@ -1,5 +1,12 @@
 import type { CardKind } from '@/shared/ipc/ideationApi';
+import { presetEntryId, userEntryId } from './patterns/researchPatterns';
 export const compactCardLabels: Record<CardKind, string> = { background: '背景', problem: '问题', method: '方法', component: '组件', constraint: '约束', assumption: '假设', result: '结果', limitation: '局限', idea: '构思' };
+
+export function cardSourceTitle(entryId: string, paperTitle?: string) {
+  if (entryId === userEntryId) return '我的卡片';
+  if (entryId === presetEntryId) return '研究模式';
+  return paperTitle ?? '来源论文不可用';
+}
 /** Display only the abstraction; full Markdown and source examples stay in the inspector. */
 export function cardSummary(card: { kind: CardKind; body?: string }) {
   const body = card.body ?? '';

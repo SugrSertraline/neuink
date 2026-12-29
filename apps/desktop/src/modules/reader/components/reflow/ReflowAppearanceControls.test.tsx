@@ -10,6 +10,20 @@ import { ReflowAppearanceControls } from './ReflowAppearanceControls';
 describe('ReflowAppearanceControls', () => {
   afterEach(() => cleanup());
 
+  it('exposes content type controls immediately with no disclosure step', () => {
+    const preferences = readStoredReaderPreferences();
+    const onChange = vi.fn();
+    render(<ReflowAppearanceControls preferences={preferences} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '重排阅读外观' }));
+    expect(screen.getByRole('heading', { name: '按内容类型调整' })).toBeTruthy();
+    const toggle = screen.getByRole('switch', { name: '显示正文' });
+    expect(toggle.closest('details')).toBeNull();
+    fireEvent.click(toggle);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      reflowComponents: expect.objectContaining({ paragraph: expect.objectContaining({ visible: false }) })
+    }));
+  });
+
   it('changes text size without replacing the other reader preferences', () => {
     const preferences = readStoredReaderPreferences();
     const onChange = vi.fn();

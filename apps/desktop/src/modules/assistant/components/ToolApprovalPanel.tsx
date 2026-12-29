@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { useState, useSyncExternalStore } from 'react';
 import { LOCAL_AGENTS } from '@/shared/lib/localAgentSettings';
 import { localAgentPermission, localAgentPermissionLabel } from '@/shared/lib/localAgentPermissions';
@@ -36,12 +37,12 @@ function Approval({ item }: { item: PendingToolApproval }) {
     <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{summary}</p>
     {item.toolName !== 'create_entry' && item.toolName !== 'app_set_appearance' ? <>
       <p className="text-muted-foreground">{agent ? `${agent.name} 请求执行以下本地操作。` : '外部工具可能修改数据或向外部服务发送以下内容。只批准这一次调用。'}</p>
-      {native ? <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{JSON.stringify(item.input, null, 2)}</pre> : <details><summary className="cursor-pointer">查看完整参数</summary>
+      {native ? <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{JSON.stringify(item.input, null, 2)}</pre> : <ContentPreviewDialog label="查看完整参数" title="操作参数">
         <pre className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{JSON.stringify(item.input, null, 2)}</pre>
-      </details>}
+      </ContentPreviewDialog>}
     </> : <p className="text-muted-foreground">尚未执行。确认后继续；拒绝会停止本次任务。</p>}
     {permission && <p className="text-muted-foreground">
-      选择“以后都允许”将记住当前资料库中 {agent?.name} 的“{localAgentPermissionLabel(permission.toolName)}”授权，包含此类操作的不同命令或文件。可在设置 → 检索与工具 → 本地 Agent 中撤销。
+      选择“以后都允许”将记住当前资料库中 {agent?.name} 的“{localAgentPermissionLabel(permission.toolName)}”授权，包含此类操作的不同命令或文件。可在设置 → Agent 与权限 → 本地 Agent 中撤销。
     </p>}
     {saveError && <p role="alert" className="text-destructive">{saveError}</p>}
     <div className="flex flex-wrap justify-end gap-1">

@@ -137,12 +137,13 @@ pub use document_head::{
 };
 pub use hd_softor::{
     canonical_z_blom, inv_normal_cdf, is_multidoc_stream, score_and_update, HdSoftorFusion,
-    OnlineHybridTracker,
+    HdSoftorScoreMode, OnlineHybridTracker,
 };
 pub use unified_retrieval::{
-    entry_scores_from, parent_entry_scores, run_unified, run_unified_with_tracker, AppendGate,
-    Degradation, NoVisualChannel, RoutingStage, TextRecall, UnifiedLimits, UnifiedOutput,
-    UnifiedPlan, UnifiedRequest, UnifiedTaskOutput, VisualFusionPolicy,
+    entry_scores_from, parent_entry_scores, run_unified, run_unified_with_scorer,
+    run_unified_with_tracker, AppendGate, Degradation, HdSoftorScorer, NoVisualChannel,
+    RoutingStage, TextRecall, UnifiedLimits, UnifiedOutput, UnifiedPlan, UnifiedRequest,
+    UnifiedTaskOutput, VisualFusionPolicy,
 };
 pub use visual_embedding::{
     check_provider, NoVisualProvider, VisualAssetInput, VisualEmbeddingProvider, VisualPageEmbedding,

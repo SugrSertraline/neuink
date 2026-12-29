@@ -1,3 +1,4 @@
+import { QuickAnnotationDelete } from '@/modules/annotations/components/QuickAnnotationDelete';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -153,9 +154,12 @@ export function SegmentOutlinePanel({
           {view === 'notes' ? records.notes.map(({ segment, note }) => <button type="button" key={note.segment_uid}
             className="mb-1 block w-full rounded p-2 text-left text-sm hover:bg-muted focus-visible:outline focus-visible:outline-primary"
             onClick={() => onOpenNote(segment)}><span className="text-xs text-muted-foreground">第 {segment.page_idx + 1} 页 · 块笔记</span><span className="mt-1 line-clamp-3 whitespace-pre-wrap">{note.text}</span></button>)
-            : records.annotations.map(({ segment, annotation }) => <button type="button" key={annotation.annotation_id}
+            : records.annotations.map(({ segment, annotation }) => <div className="flex items-start gap-1" key={annotation.annotation_id}>
+              <button type="button"
               className="mb-1 block w-full rounded p-2 text-left text-sm hover:bg-muted focus-visible:outline focus-visible:outline-primary"
-              onClick={() => onOpenAnnotation?.(segment, annotation.annotation_id)}><span className="text-xs text-muted-foreground">第 {segment.page_idx + 1} 页 · 批注</span><span className="mt-1 line-clamp-3 whitespace-pre-wrap">{annotation.content || '文字标记'}</span></button>)}
+              onClick={() => onOpenAnnotation?.(segment, annotation.annotation_id)}><span className="text-xs text-muted-foreground">第 {segment.page_idx + 1} 页 · 批注</span><span className="mt-1 line-clamp-3 whitespace-pre-wrap">{annotation.content || annotation.text_selection?.text || '文字标记'}</span></button>
+              <QuickAnnotationDelete annotation={annotation} />
+            </div>)}
           {(view === 'notes' ? !records.notes.length : !records.annotations.length) && <p role="status" className="py-6 text-sm text-muted-foreground">{view === 'notes' ? '暂无块笔记。悬停正文块，点击纸张外侧的添加笔记。' : '暂无批注。选择文字后可添加批注。'}</p>}
         </div>
       </ScrollArea> : outline.length > 0 ? (

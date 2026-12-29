@@ -1,3 +1,4 @@
+import { isNoteImagePath, nativeNoteDropTarget } from '@/shared/lib/noteImageDrop';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useRef, useState } from 'react';
@@ -69,7 +70,15 @@ export function usePdfDropImport(options: PdfDropImportOptions) {
   useEffect(() => {
     if (!isTauri()) return;
     let closed = false;
-    const clearDrag = () => setDragActive(false);
+    let draggingImages = false;
+    let highlighted: HTMLElement | null = null;
+    const highlight = (element: HTMLElement | null) => {
+      if (highlighted === element) return;
+      if (highlighted) delete highlighted.dataset.imageDrop;
+      highlighted = element;
+      if (element) element.dataset.imageDrop = 'true';
+    };
+    const clearDrag = () => { draggingImages = false; highlight(null); setDragActive(false); };
     window.addEventListener('blur', clearDrag);
 
     const importPaths = async (paths: string[]) => {
@@ -157,14 +166,23 @@ export function usePdfDropImport(options: PdfDropImportOptions) {
       if (closed) return;
       const payload = event.payload;
       if (payload.type === 'leave') {
-        setDragActive(false);
+        clearDrag();
       } else if (payload.type === 'enter' || payload.type === 'over') {
-        setDragActive(!insideCreateEntryDropZone(payload.position) && !importingRef.current);
+        if (payload.type === 'enter') draggingImages = Boolean(payload.paths?.length && payload.paths.every(isNoteImagePath));
+        const note = draggingImages && nativeNoteDropTarget(payload.position);
+        highlight(note ? note.element : null);
+        setDragActive(!draggingImages && !insideCreateEntryDropZone(payload.position) && !importingRef.current);
       } else if (payload.type === 'drop') {
-        setDragActive(false);
+        clearDrag();
         // The panel owns drops inside its MinerU zone, including companion PDFs.
         // Elsewhere retain the app-wide archive/folder flow and PDF import queue.
         if (insideCreateEntryDropZone(payload.position)) return;
+        if (payload.paths.length && payload.paths.every(isNoteImagePath)) {
+          const note = nativeNoteDropTarget(payload.position);
+          if (note) note.drop(payload.paths, note.y);
+          else optionsRef.current.notify({ title: '请将图片拖到笔记正文中' });
+          return;
+        }
         const mineruSource = droppedMineruSource(payload.paths);
         if (mineruSource) {
           if (optionsRef.current.workspaceReady && optionsRef.current.workspaceRoot) {
@@ -183,6 +201,7 @@ export function usePdfDropImport(options: PdfDropImportOptions) {
 
     return () => {
       closed = true;
+      highlight(null);
       window.removeEventListener('blur', clearDrag);
       if (pendingToastIdRef.current) {
         optionsRef.current.dismiss(pendingToastIdRef.current);

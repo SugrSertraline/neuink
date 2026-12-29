@@ -2,11 +2,6 @@ import type { ParagraphTranslation } from '@/shared/ipc/paragraphTranslationApi'
 import type { TranslatedSegment } from '@/shared/ipc/workspaceApi';
 import type { SourceSegment } from '@/shared/types/domain';
 
-export function hasSentenceTranslation(record?: ParagraphTranslation) {
-  return record?.sentences.status === 'succeeded' && Boolean(record.sentences.value?.length)
-    && record.sentences.value!.every(pair => pair.translation.trim());
-}
-
 export function paragraphTranslationRunning(record?: ParagraphTranslation) {
   return record?.paragraph.status === 'running';
 }

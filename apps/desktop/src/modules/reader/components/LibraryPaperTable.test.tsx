@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -30,6 +30,39 @@ function showTable(overrides: Partial<ComponentProps<typeof LibraryPaperTable>> 
   const widths = () => Array.from(table.querySelectorAll('col')).map(col => Number.parseFloat(col.style.width));
   return { table, resize, widths, rerender: (patch: Partial<typeof props>) => view.rerender(<LibraryPaperTable {...props} {...patch} />) };
 }
+
+it('renders a window of a large library and keeps the focused row while scrolling', async () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.slot === 'table-container') return 500;
+    return this.tagName === 'TR' ? 49 : 0;
+  });
+  try {
+    const entries = Array.from({ length: 600 }, (_, i) => ({
+      id: `paper-${i}`, title: `Paper ${i}`, contents: [], tags: [], tagIds: [], fields: {},
+      createdAt: '', updatedAt: '', pdfFileName: null, parseEndpoint: null, parseMessage: null, status: 'No PDF' as const, progress: 0
+    }));
+    const { table, rerender } = showTable({ entries, visibleColumns: new Set(['title']) });
+    const mountedRows = () => table.querySelectorAll('tr[data-entry-id]');
+    expect(mountedRows().length).toBeLessThan(40);
+    const focused = table.querySelector<HTMLElement>('[data-entry-id="paper-4"]')!;
+    act(() => focused.focus());
+    const scroller = table.parentElement!;
+    fireEvent.scroll(scroller, { target: { scrollTop: 49 * 480 } });
+    await waitFor(() => expect(table.querySelector('[data-entry-id="paper-480"]')).toBeTruthy());
+    expect(document.activeElement).toBe(focused);
+    expect(mountedRows().length).toBeLessThan(40);
+    expect(table.getAttribute('aria-rowcount')).toBe('601');
+    expect(table.querySelector('[data-entry-id="paper-480"]')?.getAttribute('aria-rowindex')).toBe('482');
+    rerender({ draggingEntryId: 'paper-150' });
+    expect(table.querySelector('[data-entry-id="paper-150"]')).toBeTruthy();
+    rerender({ draggingEntryId: null });
+    expect(table.querySelector('[data-entry-id="paper-150"]')).toBeNull();
+    rerender({ entries: [entries[5]] });
+    expect(Array.from(mountedRows(), row => row.getAttribute('data-entry-id'))).toEqual(['paper-5']);
+  } finally {
+    height.mockRestore();
+  }
+});
 
 describe('library table width fitting', () => {
   it('cancels a left pinned resize when the viewport changes', () => {
@@ -62,7 +95,7 @@ describe('library table width fitting', () => {
   it('keeps actions on one line and lets the column shrink without losing controls', () => {
     const { resize, widths } = showTable({ onRead: vi.fn() });
     resize(1100);
-    expect(widths()[widths().length - 1]).toBe(288);
+    expect(widths()[widths().length - 1]).toBe(160);
     const actions = screen.getByRole('group', { name: '条目操作：A long paper title' });
     expect(actions.className).not.toContain('overflow-x-auto');
     expect(actions.firstElementChild?.className).toContain('flex-nowrap');
@@ -78,7 +111,16 @@ describe('library table width fitting', () => {
     expect(screen.getByRole('button', { name: '移到回收站' })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     fireEvent.doubleClick(handle);
-    expect(widths()[widths().length - 1]).toBe(288);
+    expect(widths()[widths().length - 1]).toBe(160);
+  });
+
+  it('keeps all four common controls visible without reserving eight button slots', () => {
+    const { resize, widths } = showTable({ onRead: vi.fn() });
+    resize(720);
+    expect(widths()[widths().length - 1]).toBe(160);
+    expect(screen.queryByRole('button', { name: /更多操作：/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '开始阅读' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '移到回收站' })).toBeTruthy();
   });
 
   it('preserves saved action widths within the compact icon column limits', () => {
@@ -162,7 +204,10 @@ describe('library table width fitting', () => {
     expect(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)).toBeNull();
     drag(2);
     fireEvent.pointerUp(window, { clientX: 250, pointerId: 2 });
-    expect(JSON.parse(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)!)).toEqual({ title: 486 });
+    // The saved width is the unscaled share of all visible columns, not the rendered 940px.
+    const otherWidths = viewport / 2 - 420;
+    expect(JSON.parse(window.localStorage.getItem(ENTRY_LIBRARY_COLUMN_WIDTHS_STORAGE_KEY)!))
+      .toEqual({ title: Math.round(940 * otherWidths / (viewport - 940)) });
     const displayed = widths()[0];
     Object.defineProperty(header, 'clientWidth', { configurable: true, value: displayed });
     fireEvent.keyDown(handle, { key: 'ArrowRight' });

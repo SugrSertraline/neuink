@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ReadingSelectionToolbarControls } from './ReadingSelectionToolbarControls';
 import { ToastContext } from '@/shared/hooks/useToast';
 import { hoverInteractionBlocked } from '@/components/ui/hover-interactions';
 
@@ -222,3 +223,61 @@ const pending: PendingPdfTextSelection = {
     text: 'Selected source text'
   }
 };
+
+const eligible = {
+  eligible: true as const, segmentUid: 'segment-1', pageIdx: 0,
+  quote: 'Selected source text', segmentText: 'Selected source text with context.',
+};
+
+it('extracts only the selected source and closes the toolbar without using existing actions', () => {
+  const onExtractCard = vi.fn(), onClose = vi.fn(), onApply = vi.fn(), onTranslate = vi.fn();
+  const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn() }}>
+    <PdfTextSelectionToolbar pending={{ ...pending, cardEligibility: eligible }} onExtractCard={onExtractCard}
+      onClose={onClose} onApply={onApply} onTranslate={onTranslate} />
+  </ToastContext.Provider>);
+  fireEvent.click(ui.getByRole('button', { name: '提卡' }));
+  expect(onExtractCard).toHaveBeenCalledExactlyOnceWith(eligible);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onApply).not.toHaveBeenCalled();
+  expect(onTranslate).not.toHaveBeenCalled();
+});
+
+it('exposes the reason on disabled extraction and leaves highlight and translation available', () => {
+  const onExtractCard = vi.fn(), onApply = vi.fn(), onTranslate = vi.fn();
+  const message = '请先解析论文后再划选提卡（或手动新建卡片）。';
+  const ui = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: vi.fn() }}>
+    <PdfTextSelectionToolbar pending={{ ...pending, cardEligibility: { eligible: false, reason: 'unparsed', message } }}
+      onExtractCard={onExtractCard} onClose={vi.fn()} onApply={onApply} onTranslate={onTranslate} />
+  </ToastContext.Provider>);
+  const card = ui.getByRole('button', { name: '提卡' });
+  expect(card.getAttribute('title')).toBe(message);
+  expect(card.getAttribute('aria-disabled')).toBe('true');
+  expect(card.className).toContain('aria-disabled:opacity-50');
+  expect(ui.queryByRole('status')).toBeNull();
+  fireEvent.pointerEnter(card);
+  expect(ui.getByRole('status').textContent).toBe(message);
+  expect(card.getAttribute('aria-describedby')).toBe(ui.getByRole('status').id);
+  fireEvent.pointerLeave(card);
+  expect(ui.queryByRole('status')).toBeNull();
+  fireEvent.click(card);
+  expect(onExtractCard).not.toHaveBeenCalled();
+  expect(ui.getByRole('status').textContent).toBe(message);
+  expect((ui.getByRole('button', { name: '仅高亮' }) as HTMLButtonElement).disabled).toBe(false);
+  expect((ui.getByRole('button', { name: '翻译' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('shows the ineligible extraction reason immediately in card-only mode', () => {
+  const message = '首期请在同一段内划选（含公式可改用重排视图或手动建卡）。';
+  const ui = render(<ReadingSelectionToolbarControls cardOnly text={pending.selection.text}
+    cardEligibility={{ eligible: false, reason: 'boundary', message }} onExtractCard={vi.fn()} />);
+  expect(ui.getByRole('status').textContent).toBe(message);
+});
+
+it('cannot extract in demonstration mode even if supplied an eligible selection and handler', () => {
+  const onExtractCard = vi.fn();
+  const ui = render(<ReadingSelectionToolbarControls demonstration text={eligible.quote} cardEligibility={eligible} onExtractCard={onExtractCard} />);
+  const card = ui.getByRole('button', { name: '提卡' });
+  expect((card as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(card);
+  expect(onExtractCard).not.toHaveBeenCalled();
+});

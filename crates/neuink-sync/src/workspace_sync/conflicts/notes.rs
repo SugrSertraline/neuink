@@ -13,6 +13,7 @@ pub struct NoteComparison {
     #[serde(flatten)]
     pub detail: ConflictDetail,
     pub notes: [Option<Value>; 3],
+    pub merge_blocked: Option<String>,
 }
 fn resource(value: Option<&Value>) -> Result<Option<Resource>, String> {
     let Some(value) = value else {
@@ -58,7 +59,11 @@ pub(super) fn comparison(
         note(workspace, binding, detail.local.as_ref())?,
         note(workspace, binding, detail.remote.content.as_ref())?,
     ];
-    Ok(NoteComparison { detail, notes })
+    let merge_blocked = match (&notes[1], &notes[2]) {
+        (Some(left), Some(right)) => merge_inputs(&detail, left, right).err(),
+        _ => None,
+    };
+    Ok(NoteComparison { detail, notes, merge_blocked })
 }
 pub async fn download_notes(
     workspace: &Workspace,
@@ -99,6 +104,46 @@ pub async fn download_notes(
     }
     comparison(workspace, binding, detail)
 }
+
+// The preview and the final version-checked write must agree on whether a text-only merge is safe.
+pub(super) fn merge_inputs(detail: &ConflictDetail, left: &Value, right: &Value) -> Result<EntityDocument, String> {
+    let local = detail
+        .local
+        .as_ref()
+        .ok_or("本地已删除，请先选择保留版本")?;
+    let remote = detail
+        .remote
+        .content
+        .as_ref()
+        .ok_or("云端已删除，请先选择保留版本")?;
+    let local_doc = wire::decode(local)?;
+    let remote_doc = wire::decode(remote)?;
+    if local_doc.kind != ObjectKind::Note || remote_doc.kind != ObjectKind::Note {
+        return Err("此对象请在原编辑器手工处理".into());
+    }
+    let extra = |doc: &EntityDocument| {
+        doc.resources
+            .iter()
+            .filter(|r| r.name != "note.json")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    fn metadata(value: &Value) -> Result<std::collections::BTreeMap<&str, &Value>, String> {
+        Ok(value.as_object().ok_or("笔记格式无效")?.iter()
+            .filter(|(key, _)| key.as_str() != "markdown")
+            .map(|(key, value)| (key.as_str(), value))
+            .collect())
+    }
+    if metadata(left)? != metadata(right)?
+        || local_doc.payload != remote_doc.payload
+        || local_doc.references != remote_doc.references
+        || extra(&local_doc) != extra(&remote_doc)
+    {
+        return Err("标题、来源链接或附件也有差异，请在原编辑器核对后保留对应版本".into());
+    }
+    Ok(local_doc)
+}
+
 pub fn merge_note(
     workspace: &Workspace,
     binding: &WorkspaceSyncBinding,
@@ -113,42 +158,9 @@ pub fn merge_note(
     if detail.token != token {
         return Err("冲突内容已更新，请重新比较后合并".into());
     }
-    let local = detail
-        .local
-        .as_ref()
-        .ok_or("本地已删除，请先选择保留版本")?;
-    let remote = detail
-        .remote
-        .content
-        .as_ref()
-        .ok_or("云端已删除，请先选择保留版本")?;
-    let mut merged_note = note(workspace, binding, Some(local))?.ok_or("请先读取双方正文")?;
-    let mut other = note(workspace, binding, Some(remote))?.ok_or("请先读取双方正文")?;
-    let local_doc = wire::decode(local)?;
-    let remote_doc = wire::decode(remote)?;
-    if local_doc.kind != ObjectKind::Note || remote_doc.kind != ObjectKind::Note {
-        return Err("此对象请在原编辑器手工处理".into());
-    }
-    let extra = |doc: &EntityDocument| {
-        doc.resources
-            .iter()
-            .filter(|r| r.name != "note.json")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let local_fields = merged_note.as_object_mut().ok_or("笔记格式无效")?;
-    local_fields.remove("markdown");
-    other
-        .as_object_mut()
-        .ok_or("笔记格式无效")?
-        .remove("markdown");
-    if merged_note != other
-        || local_doc.payload != remote_doc.payload
-        || local_doc.references != remote_doc.references
-        || extra(&local_doc) != extra(&remote_doc)
-    {
-        return Err("标题、来源链接或附件也有差异，请在原编辑器核对后保留对应版本".into());
-    }
+    let mut merged_note = note(workspace, binding, detail.local.as_ref())?.ok_or("请先读取双方正文")?;
+    let other = note(workspace, binding, detail.remote.content.as_ref())?.ok_or("请先读取双方正文")?;
+    let local_doc = merge_inputs(&detail, &merged_note, &other)?;
     if markdown.len() > 4 * 1024 * 1024 {
         return Err("合并正文超过大小限制".into());
     }

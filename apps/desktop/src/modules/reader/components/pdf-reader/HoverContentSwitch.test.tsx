@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { HoverContentSwitch } from './HoverContentSwitch';
+import { HoverContentSwitch } from '@/shared/components/HoverContentSwitch';
 afterEach(cleanup);
 function Fixture({ label }: { label: string }) {
   const [checked, setChecked] = useState(true);

@@ -1,4 +1,4 @@
-use super::{authenticated, current_sync_root, read, scheduler, tasks, Account};
+use super::{credentials, current_sync_root, read, scheduler, tasks, Account};
 use neuink_sync::{replica::Replica, SyncClient};
 use neuink_sync_protocol::Binding;
 use neuink_workspace::Workspace;
@@ -28,7 +28,7 @@ pub(super) async fn run<R: Runtime>(
         let replica = Replica::read_snapshot(&path, &identity, &binding.epoch)?;
         (replica.protocol_epoch()?, replica.cursor()?)
     };
-    let session = authenticated(account, client).await?;
+    let (session, client) = credentials::session_client(app, account, client).await?;
     drop(guard);
     let result = client.wait_for_revision(&identity, &epoch, cursor, &session.access_token).await;
     // The window can switch account/library or pause while the request waits.

@@ -15,10 +15,8 @@ const RESTORE_WIDTH_CHECK_DELAY_MS = 160;
 const MIN_PDF_VIEWPORT_WIDTH = PDF_RAIL_WIDTH + PDF_VIEWPORT_PADDING + 80;
 
 export function usePdfViewportMetrics({
-  notePaneOpen,
   segments
 }: {
-  notePaneOpen: boolean;
   segments: SourceSegment[];
 }) {
   const pdfScrollRef = useRef<HTMLDivElement | null>(null);
@@ -201,7 +199,7 @@ export function usePdfViewportMetrics({
       }
       element.removeEventListener('scroll', scheduleActiveSegmentUpdate);
     };
-  }, [notePaneOpen, pdfScrollElement, segments]);
+  }, [pdfScrollElement, segments]);
 
   return {
     activeScrollSegmentUid,

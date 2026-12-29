@@ -199,3 +199,25 @@ fn independent_service_registry_preserves_legacy_configuration_and_identity() {
     assert!(persisted["translation_services"].as_array().unwrap().iter()
         .all(|service| service.get("api_key").is_none()));
 }
+
+#[tokio::test]
+async fn campus_translation_orders_sentences_and_keeps_key_out_of_json() {
+    let provider = Provider::NiutransNeu;
+    let (endpoint, server) = server("200 OK", r#"{"code":200,"data":[
+        {"order":1,"sentences":[{"data":"丙"}]},
+        {"order":0,"sentences":[{"order":1,"data":"乙"},{"order":0,"data":"甲"}]}
+    ]}"#);
+    let mut settings = registry::preset(provider);
+    settings.endpoint = endpoint;
+    assert_eq!(translate(&settings, "a&b", "Hello").await.unwrap(), "甲乙\n丙");
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /translate?apikey=a%26b "));
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body, json!({"from":"en","to":"zh","src_text":"Hello"}));
+    settings.endpoint.push_str("?apikey=secret");
+    assert!(validate(&settings).is_err());
+    for invalid in [json!({"code":403,"msg":"secret"}), json!({"code":200,"data":[]}),
+        json!({"code":200,"data":[{"sentences":[{"data":"partial"},{}]}]})] {
+        assert!(!extract(provider, &invalid).unwrap_err().contains("secret"));
+    }
+}

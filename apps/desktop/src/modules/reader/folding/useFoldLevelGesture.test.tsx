@@ -20,10 +20,10 @@ function Paragraph({ name, enabled = true, initial = 'full', change = vi.fn() }:
   </section>;
 }
 function wheel(target: Element, deltaY = 100, more: WheelEventInit = {}) {
-  return fireEvent.wheel(target, { ctrlKey: true, deltaY, cancelable: true, ...more });
+  return fireEvent.wheel(target, { ctrlKey: true, shiftKey: true, deltaY, cancelable: true, ...more });
 }
 
-it('changes only the targeted paragraph and consumes Ctrl+wheel even at either limit', () => {
+it('changes only the targeted paragraph and consumes Ctrl+Shift+wheel even at either limit', () => {
   const change = vi.fn();
   render(<><Paragraph name="first" change={change} /><Paragraph name="second" /></>);
   const first = screen.getByRole('region', { name: 'first' }), second = screen.getByRole('region', { name: 'second' });
@@ -56,7 +56,7 @@ it('accumulates trackpad input, throttles bursts, and supports line and page whe
 it('leaves normal scrolling, other modifiers, interactive controls and pointer drags alone', () => {
   const change = vi.fn(); render(<Paragraph name="protected" change={change} />);
   const paragraph = screen.getByRole('region');
-  for (const options of [{ ctrlKey: false }, { altKey: true }, { shiftKey: true }, { metaKey: true }, { buttons: 1 }, { deltaX: 200 }]) {
+  for (const options of [{ ctrlKey: false }, { altKey: true }, { shiftKey: false }, { metaKey: true }, { buttons: 1 }, { deltaX: 200 }]) {
     expect(wheel(paragraph, 100, options)).toBe(true);
   }
   expect(wheel(screen.getByRole('button'))).toBe(true);
@@ -65,6 +65,21 @@ it('leaves normal scrolling, other modifiers, interactive controls and pointer d
   window.getSelection()?.addRange(range);
   expect(wheel(paragraph)).toBe(true);
   expect(change).not.toHaveBeenCalled();
+});
+
+it('handles two touches on one paragraph without taking one-finger scrolling or cross-paragraph gestures', () => {
+  render(<><Paragraph name="source" /><Paragraph name="next" /></>);
+  const [first, second] = screen.getAllByRole('region');
+  const touch = (clientX: number, target = first) => ({ target, clientX, clientY: 10 });
+  expect(fireEvent.touchStart(first, { touches: [touch(0)] })).toBe(true);
+  expect(fireEvent.touchStart(first, { touches: [touch(0), touch(100, second)] })).toBe(true);
+  expect(fireEvent.touchStart(first, { touches: [touch(0), touch(100)], cancelable: true })).toBe(false);
+  fireEvent.touchMove(first, { touches: [touch(0), touch(65)], cancelable: true });
+  expect(first.dataset.level).toBe('brief');
+  fireEvent.touchMove(first, { touches: [touch(0), touch(102)], cancelable: true });
+  expect(first.dataset.level).toBe('full');
+  fireEvent.touchCancel(first);
+  expect(fireEvent.touchMove(first, { touches: [touch(0), touch(50)] })).toBe(true);
 });
 
 it('supports focused Ctrl+arrows without stealing editing or the existing plain arrow keys', () => {

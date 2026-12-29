@@ -1,3 +1,4 @@
+import { RetainedPaperRows } from './RetainedPaperRows';
 import { ListTree, ListFilter, LocateFixed } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,8 @@ import { TagNavigation } from './TagNavigation';
 import { useLibraryReadingStates } from '@/modules/reader/useLibraryReadingStates';
 
 
-export function SameTagSidebar({ entries, tags, tagId, descendants, status, error, layout, workspaceRoot = null, contextKey = '', contextReason, currentEntryId, onTagChange, onDescendantsChange, onRead, onDetails, onOpenContent, onEditTags, onLocateEntry, onOpenTagNote }: {
+export function SameTagSidebar({ active = true, entries, tags, tagId, descendants, status, error, layout, workspaceRoot = null, contextKey = '', contextReason, currentEntryId, onTagChange, onDescendantsChange, onRead, onDetails, onOpenContent, onEditTags, onLocateEntry, onOpenTagNote }: {
+  active?: boolean;
   entries: LibraryEntry[]; tags: TagMeta[]; tagId: string | null; descendants: boolean;
   status: 'loading' | 'ready' | 'error'; error: string | null; layout: WorkspaceSurfaceLayout;
   workspaceRoot?: string | null; contextKey?: string; contextReason?: string; currentEntryId?: string | null;
@@ -45,7 +47,7 @@ export function SameTagSidebar({ entries, tags, tagId, descendants, status, erro
     setFilter({ key: filterKey, query });
     if (query.trim()) setTagsOpen(true);
   };
-  const reading = useLibraryReadingStates(workspaceRoot, status === 'ready');
+  const reading = useLibraryReadingStates(workspaceRoot, active && status === 'ready');
   const paths = buildTagPathById(tags);
   const valid = Boolean(tagId && paths.has(tagId));
   const members = tagId === null ? entries : sameTagEntries(entries, tags, tagId, descendants);
@@ -90,7 +92,7 @@ export function SameTagSidebar({ entries, tags, tagId, descendants, status, erro
         collection={{ query, toolbar, panels: true, contextLabel: contextReason, onSelectAll: () => { setQuery(''); onTagChange(null); } }}>
       <SidebarPanel name="论文" label={`论文${status === 'ready' && (tagId === null || valid) ? ` · ${filtered.length}` : ''}`} open={papersOpen} onToggle={() => setPapersOpen(value => !value)} weight={2}>
       <div className="space-y-1" aria-label="当前范围的论文">
-        {status === 'loading' ? <p role="status" className="p-2 text-xs text-muted-foreground">正在读取论文…</p>
+        <RetainedPaperRows active={active}>{() => status === 'loading' ? <p role="status" className="p-2 text-xs text-muted-foreground">正在读取论文…</p>
           : status === 'error' ? <p role="alert" className="p-2 text-xs text-destructive">{error || '读取失败，请重新打开资料库。'}</p>
           : tagId !== null && !valid ? <p className="p-2 text-xs text-muted-foreground">此标签已移入回收站或不可用。恢复标签，或选择其他标签继续阅读。</p>
           : filtered.length === 0 ? <p className="p-2 text-xs text-muted-foreground">{query.trim() ? '没有匹配的论文。' : '当前范围暂无论文。可在条目库为论文添加此标签。'}</p>
@@ -104,7 +106,7 @@ export function SameTagSidebar({ entries, tags, tagId, descendants, status, erro
                 onOpenContent={(contentId, pane) => onOpenContent(entry, contentId, pane)}
                 onOpen={() => onRead(entry, 'left')} onSplit={() => onRead(entry, 'right')} onDetails={() => onDetails(entry)} />
             </div>;
-          })}
+          })}</RetainedPaperRows>
       </div>
       </SidebarPanel>
       {onOpenTagNote ? <TagNotesSidebarSection tagId={tagId} descendants={descendants} tags={tags} contextKey={contextKey} status={status}

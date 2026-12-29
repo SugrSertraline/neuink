@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { alignSavedTranslation, splitAcademicSentences } from './sentenceAlignment';
+import { alignHoverTranslation, alignSavedTranslation, splitAcademicSentences } from './sentenceAlignment';
 
 const textPairs = (pairs: ReturnType<typeof alignSavedTranslation>) =>
   pairs?.map(({ id, source, translation }) => ({ id, source, translation }));
 
 describe('local sentence reading', () => {
+  it('keeps the saved text but excludes only the mismatched line from hover', () => {
+    const source = 'Traffic changes. See Table 42. Accuracy improves.';
+    const translation = '车流变化。参见表 9。准确率提高。';
+    expect(alignSavedTranslation(source, translation)).toBeNull();
+    const rows = alignHoverTranslation(source, translation);
+    expect(rows?.map(row => row.translation).join('')).toBe(translation);
+    expect(rows?.map(row => row.match?.sourceStartIndex ?? null)).toEqual([0, null, 2]);
+  });
+
+  it('resumes after a gap only at an unambiguous numeric anchor', () => {
+    const source = 'Start here. Missing detail. Compare 42 samples. Accuracy improves.';
+    expect(alignHoverTranslation(source, '前文被合并。比较 42 个样本。准确率提高。')
+      ?.map(row => row.match?.sourceStartIndex ?? null)).toEqual([null, 2, 3]);
+    expect(alignHoverTranslation(source, '前文被合并。比较 42 个样本。新增 42 例。')).toBeNull();
+    expect(alignHoverTranslation('First 3. Detail. Next 7.', '先看 7。再看 3。')).toBeNull();
+  });
+
   it('keeps academic abbreviations, numbers, math and citations with their sentences', () => {
     expect(splitAcademicSentences('See Fig. 2 and Eq. 3, i.e. the $x = 1. 2$ model [1]. It works!')).toEqual([
       'See Fig. 2 and Eq. 3, i.e. the $x = 1. 2$ model [1].', 'It works!',

@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -47,6 +48,7 @@ export function TagReadingWorkspaceView({ root, tagId, tags, refreshKey, active,
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [modes, setModes] = useState<Record<string, ReadingMode>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const announce = useActionNotice(setNotice);
   const [width, setWidth] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const memberHistory = useRef(new Map<string, TagReadingMember>());
@@ -115,7 +117,7 @@ export function TagReadingWorkspaceView({ root, tagId, tags, refreshKey, active,
     void commit((current) => ({ ...current, active_note: null, auxiliary_view: 'compare' })).then((saved) => { if (saved) setDisplay('current'); });
   }, noteScopes);
   const openSource = (source: SourceLinkOpenTarget) => {
-    if (!source.sourceEntryId || !availableEntryIds.has(source.sourceEntryId)) { setNotice('来源条目不可用，请先从回收站恢复。'); return; }
+    if (!source.sourceEntryId || !availableEntryIds.has(source.sourceEntryId)) { announce('来源条目不可用，请先从回收站恢复。', 'danger'); return; }
     const id = source.sourceEntryId;
     if (!members.some((member) => member.entry_id === id && isReadableMember(member))) {
       onOpenSourceLink?.(source); return;
@@ -168,7 +170,7 @@ export function TagReadingWorkspaceView({ root, tagId, tags, refreshKey, active,
           void commit(() => next).then((saved) => {
             if (!saved) return;
             setDisplay('current'); setFocusedId(next.active_entry_id);
-            setNotice(next.active_entry_id === state?.active_entry_id ? '主读论文已标为已读。没有下一篇未读论文，可从论文列表选择其他论文。' : null);
+            announce(next.active_entry_id === state?.active_entry_id ? '主读论文已标为已读。没有下一篇未读论文，可从论文列表选择其他论文。' : '', 'info');
           });
       }, readerScopes(state?.active_entry_id))}
       onIncludeDescendants={(include_descendants) => guarded(() => { void commit((current) => ({ ...current, include_descendants })).then((saved) => { if (saved) void model.reload(true); }); })}

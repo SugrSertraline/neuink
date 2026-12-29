@@ -25,7 +25,8 @@ async function open({ connected = true, url = 'https://admin.example/admin/' } =
   w.fetch = async (url, options) => {
     calls.push({ url, options });
     let status = 200, body = {};
-    if (url.endsWith('/session')) { status = connected ? 200 : 401; body = { csrf: 'csrf-test' }; }
+    if (url.endsWith('/logout')) body = {ok:true};
+    else if (url.endsWith('/session')) { status = connected ? 200 : 401; body = { csrf: 'csrf-test' }; }
     else if (url.endsWith('/login')) { status = 401; }
     else if (url.endsWith('/backup')) body = { state: 'not_configured' };
     else if (url.endsWith('/registration')) body = { max_accounts: 100, registered: 1 };
@@ -90,4 +91,42 @@ test('admin creates a normal account and safely renders stored file names', asyn
  assert.match(w.document.getElementById('details-body').textContent, /<img src=x>.pdf/);
  assert.equal(w.document.getElementById('details-body').querySelector('img'),null);
  dom.window.close();
+});
+
+test('a failed backup cannot block accounts or audit, and its notice can be dismissed', async () => {
+  const { dom, w, calls } = await open();
+  const byId = id => w.document.getElementById(id);
+  assert.equal(calls.some(c=>c.url.endsWith('/backup')),false);
+  const original = w.fetch;
+  w.fetch = (url, options) => url.endsWith('/backup')
+    ? Promise.resolve({ ok:false,status:503,json:async()=>({}) })
+    : original(url, options);
+  w.document.querySelector('[data-tab=operations]').click();
+  await idle(w);
+  assert.match(byId('audit').textContent,/暂无管理操作记录/);
+  assert.match(byId('backup').textContent,/读取失败/);
+  assert.equal(byId('feedback').hidden,false);
+  byId('dismiss').click();
+  assert.equal(byId('feedback').hidden,true);
+  w.document.querySelector('[data-tab=users]').click();
+  await idle(w);
+  assert.match(byId('users').textContent,/admin.preview/);
+  byId('logout').click();
+  await idle(w);
+  assert.equal(byId('users').textContent,'');
+  assert.equal(byId('summary').textContent,'');
+  assert.equal(byId('login').hidden,false);
+  dom.window.close();
+});
+
+test('failed refresh preserves the current page and case-insensitive filter',async()=>{
+  const { dom, w }=await open();
+  const byId=id=>w.document.getElementById(id);
+  byId('filter').value='ADMIN';
+  w.fetch=async()=>{throw new Error('offline');};
+  byId('refresh').click();await idle(w);
+  byId('filter').dispatchEvent(new w.Event('input'));
+  assert.match(byId('users').textContent,/admin.preview/);
+  assert.equal(byId('refresh').disabled,false);
+  dom.window.close();
 });

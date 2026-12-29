@@ -8,10 +8,6 @@ export function getReadingProgress(state?: EntryReadingState) {
   return Math.min(100, Math.round((state.visited_pages.length / state.page_count) * 100));
 }
 
-export function getReadingTimestamp(state?: EntryReadingState) {
-  return state?.last_read_at ? new Date(state.last_read_at).getTime() : 0;
-}
-
 export function formatReadingDuration(milliseconds: number) {
   if (milliseconds < 60_000) {
     return milliseconds > 0 ? '< 1 分钟' : '0 分钟';

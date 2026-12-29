@@ -72,7 +72,7 @@ export function ZoteroNoteSaveDialog({ open, onOpenChange, root, entryId, noteId
         {sourceReadError && <div role="status" aria-label="Zotero 原文读取状态" className="space-y-1 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
           <p className="font-medium text-foreground">暂时无法获取 Zotero 最新原文，不影响保存到本地。</p>
           <p>直接点击下方“保存到本地”即可。需要替换原笔记时，再打开 Zotero 并刷新原文。</p>
-          <details><summary className="cursor-pointer">查看读取详情</summary><p className="mt-1 break-words">{sourceReadError}</p></details>
+          <p className="mt-1 break-words text-xs">{sourceReadError}</p>
         </div>}
         {!preview && beforeHtml != null && <p className="text-xs text-warning">当前比较使用 NeuInk 上次保留的 Zotero 原文，可能与来源最新内容不同。读取当前原文后才能确认替换；仍可直接保存到本地。</p>}
         {beforeHtml != null && proposedHtml !== null ? <ZoteroNoteChangePreview beforeHtml={beforeHtml} afterHtml={proposedHtml} /> : <p className="text-xs text-muted-foreground">{loading ? '正在读取原文并生成差异…' : '没有可比较的来源原文。打开 Zotero 后可刷新差异，或直接保存到本地。'}</p>}

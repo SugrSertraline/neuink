@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   fileToBase64,
-  firstImageFromClipboard,
+  imagesFromTransfer,
   imageAltFromPath
 } from './useMarkdownNoteImages';
 
@@ -17,8 +17,15 @@ describe('Markdown note image input', () => {
       items: []
     } as unknown as DataTransfer;
 
-    expect(firstImageFromClipboard(clipboard)).toBe(imageFile);
-    expect(firstImageFromClipboard(null)).toBeNull();
+    expect(imagesFromTransfer(clipboard)).toEqual([imageFile]);
+    expect(imagesFromTransfer(null)).toEqual([]);
+  });
+
+  it('preserves image order without duplicating files exposed as both items and files', () => {
+    const first = new File(['pixels'], 'a.png', { type: 'image/png' });
+    const second = new File(['pixels'], 'b.JPG');
+    expect(imagesFromTransfer({ files: [first, second], items: [{ kind: 'file', getAsFile: () => first }] } as unknown as DataTransfer))
+      .toEqual([first, second]);
   });
 
   it('falls back to image clipboard items when the file list is empty', () => {
@@ -31,7 +38,7 @@ describe('Markdown note image input', () => {
       ]
     } as unknown as DataTransfer;
 
-    expect(firstImageFromClipboard(clipboard)).toBe(imageFile);
+    expect(imagesFromTransfer(clipboard)).toEqual([imageFile]);
   });
 
   it('creates readable alt text for both Windows and POSIX paths', () => {

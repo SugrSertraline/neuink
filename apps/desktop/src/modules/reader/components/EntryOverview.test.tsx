@@ -38,7 +38,6 @@ describe('EntryOverview', () => {
           onUpdateEntry={async () => undefined}
           onCreatePdfVersion={vi.fn()}
           onOpenContent={onOpenContent}
-          sourceBacklinksBySegmentUid={{}}
           tags={[
             { id: 'tag-root', name: '研究', parent_id: null, created_at: '', updated_at: '' },
             { id: 'tag-mid', name: '人工智能', parent_id: 'tag-root', created_at: '', updated_at: '' },
@@ -60,22 +59,14 @@ describe('EntryOverview', () => {
     expect(getByText('10.1000/example')).toBeTruthy();
     expect(getByText('张三、李四')).toBeTruthy();
     fireEvent.click(getByRole('button', { name: '打开 PDF' }));
-    fireEvent.click(getByRole('button', { name: '打开重排视图' }));
-    fireEvent.click(getByRole('button', { name: '查看片段记录' }));
-    fireEvent.click(getByRole('button', { name: '查看引用笔记' }));
-    expect(onOpenContent.mock.calls).toEqual([
-      ['pdf'],
-      ['reflow'],
-      ['segment-notes'],
-      ['source-links']
-    ]);
+    expect(onOpenContent.mock.calls).toEqual([['pdf']]);
+    expect(container.querySelector('.entry-overview-stats')).toBeNull();
     expect(container.querySelector('.entry-overview')).toBeTruthy();
     expect(container.querySelector('.entry-overview-body')?.className).toContain('overflow-x-hidden');
-    expect(container.querySelector('.entry-overview-stats')?.children).toHaveLength(4);
-    expect(container.querySelectorAll('.entry-overview-fields')).toHaveLength(2);
+    expect(container.querySelectorAll('.entry-overview-fields')).toHaveLength(1);
     expect(getByText('研究/人工智能/智能体').className).toContain('entry-overview-breakable');
     expect(getByText('10.1000/example').className).toContain('entry-overview-breakable');
-    expect(getByRole('button', { name: '创建新版 PDF' })).toBeTruthy();
+    expect(getByRole('button', { name: '管理文件' })).toBeTruthy();
   });
 
   it('opens inline editing and returns focus to the overview action after a save', async () => {
@@ -83,7 +74,7 @@ describe('EntryOverview', () => {
     const view = render(<ToastContext.Provider value={{ dismiss: vi.fn(), notify: () => 'toast' }}>
       <EntryOverview entry={{ id: 'inline', title: '条目', fields: {}, tagIds: ['tag'], tags: ['旧标签', '新添加标签'], contents: [], pdfFileName: null,
         status: 'No PDF', progress: 0, createdAt: '', updatedAt: '', parseMessage: null, parseEndpoint: null }}
-        onUpdateEntry={onUpdateEntry} sourceBacklinksBySegmentUid={{}} onOpenContent={vi.fn()}
+        onUpdateEntry={onUpdateEntry} onOpenContent={vi.fn()}
         tags={[{ id: 'tag', name: '旧标签', parent_id: null, created_at: '', updated_at: '' }]} />
     </ToastContext.Provider>);
     expect(view.getByText('新添加标签')).toBeTruthy();

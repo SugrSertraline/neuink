@@ -5,6 +5,7 @@ import type { EntryMeta } from '../types/domain';
 import { useWorkspaceResourceActions } from './useWorkspaceResourceActions';
 
 const api = vi.hoisted(() => ({
+  createAnnotation: vi.fn(), updateAnnotation: vi.fn(), deleteAnnotation: vi.fn(), listAnnotations: vi.fn(),
   replaceEntryReadingPdf: vi.fn(),
   verifyEntryReadingPdfReplacement: vi.fn(),
   verifyMineruZipReadingPdf: vi.fn(),
@@ -14,6 +15,10 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../ipc/workspaceApi', async (original) => ({
   ...(await original<typeof import('../ipc/workspaceApi')>()),
+  createAnnotation: api.createAnnotation,
+  updateAnnotation: api.updateAnnotation,
+  deleteAnnotation: api.deleteAnnotation,
+  listAnnotations: api.listAnnotations,
   replaceEntryReadingPdf: api.replaceEntryReadingPdf,
   checkMineruZipReadingPdf: api.checkMineruZipReadingPdf,
   checkPdfDuplicate: api.checkPdfDuplicate,
@@ -38,7 +43,6 @@ const entryWithHash = (hash: string): EntryMeta =>
 
 function setup(entries: EntryMeta[]) {
   const deps = {
-    refreshAnnotationCatalog: vi.fn(),
     refreshEntries: vi.fn(async () => {}),
     refreshTrashItems: vi.fn(),
     root: 'D:/library',
@@ -65,6 +69,22 @@ beforeEach(() => {
   api.verifyEntryReadingPdfReplacement.mockResolvedValue({ candidate: {}, origin: {} });
 });
 afterEach(cleanup);
+
+it('returns the updated paper annotations without rescanning the library', async () => {
+  const { result, deps } = setup([]);
+  const draft = { segmentUid: 's1', kind: 'note', content: 'draft', importance: 'normal' as const };
+  const saved = { ...draft, annotationId: 'a1' };
+  const edited = { ...saved, content: 'edited' };
+  api.createAnnotation.mockResolvedValue([saved]);
+  api.updateAnnotation.mockResolvedValue([edited]);
+  api.deleteAnnotation.mockResolvedValue([]);
+  await expect(result.current.saveAnnotation('entry-1', draft)).resolves.toEqual([saved]);
+  await expect(result.current.saveAnnotation('entry-1', edited)).resolves.toEqual([edited]);
+  expect(deps.refreshTrashItems).not.toHaveBeenCalled();
+  await expect(result.current.removeAnnotation('entry-1', 'a1')).resolves.toEqual([]);
+  expect(deps.refreshTrashItems).toHaveBeenCalledWith('D:/library');
+  expect(api.listAnnotations).not.toHaveBeenCalled();
+});
 
 it('checks duplicates against the original PDF before combined MinerU import', async () => {
   const summary = { candidate: {}, origin: {} };

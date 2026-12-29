@@ -16,6 +16,10 @@ export function usePdfParseQueue(root: string | null, endpoint: string, apiKey: 
   const currentRoot = useRef(root);
   currentRoot.current = root;
   const moveLock = useRef(false);
+  const submitting = useRef(false);
+  const cancelling = useRef(new Set<string>());
+  const scope = useRef(0);
+  useEffect(() => { scope.current++; }, [root]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -23,30 +27,35 @@ export function usePdfParseQueue(root: string | null, endpoint: string, apiKey: 
     if (!root) { setState({ root, queue: empty, error: '', loading: false }); return; }
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let submitting = false;
+    const owner = scope.current;
+    let readFailures = 0;
     let fingerprint = '';
     const read = async () => {
       try {
         const queue = await readPdfParseQueue(root);
         if (disposed) return;
+        readFailures = 0;
         const next = JSON.stringify(queue);
         setState({ root, queue, error: '', loading: false });
         if (fingerprint && fingerprint !== next) void Promise.resolve().then(() => {
           if (!disposed) return changed.current();
         }).catch(() => {});
         fingerprint = next;
-        if (endpoint.trim() && !submitting && ((!queue.active.length && queue.waiting.length) || queue.active.some(e => !e.pdf?.parse.task_id || (endpoint === 'neuink-account' && e.pdf?.parse.status === 'uploading' && e.pdf.parse.endpoint?.startsWith('neuink-account:'))))) {
-          submitting = true;
+        if (endpoint.trim() && !submitting.current && ((!queue.active.length && queue.waiting.length) || queue.active.some(e => !e.pdf?.parse.task_id || (endpoint === 'neuink-account' && e.pdf?.parse.status === 'uploading' && e.pdf.parse.endpoint?.startsWith('neuink-account:'))))) {
+          submitting.current = true;
           void processPdfParseQueue(root, endpoint, apiKey).then(async () => {
-            if (!disposed) await changed.current();
+            if (mounted.current && scope.current === owner) await changed.current();
           }).catch(error => {
-            if (!disposed) setState(s => ({ ...s, error: String(error) }));
-          }).finally(() => { submitting = false; });
+            if (mounted.current && scope.current === owner) setState(s => ({ ...s, error: String(error) }));
+          }).finally(() => { submitting.current = false; });
         }
         // No idle polling, no overlapping snapshots, and one timer per mounted App.
-        if (queue.waiting.length || queue.active.length || submitting) timer = setTimeout(read, 2000);
+        if (queue.waiting.length || queue.active.length || submitting.current) timer = setTimeout(read, 2000);
       } catch (error) {
-        if (!disposed) setState(s => ({ root, queue: s.root === root ? s.queue : empty, loading: false, error: String(error) }));
+        if (disposed) return;
+        setState(s => ({ root, queue: s.root === root ? s.queue : empty, loading: false, error: String(error) }));
+        // A temporary metadata lock must not strand the rest of the queue.
+        timer = setTimeout(read, Math.min(30000, 2000 * 2 ** Math.min(readFailures++, 4)));
       }
     };
     void read();
@@ -71,9 +80,20 @@ export function usePdfParseQueue(root: string | null, endpoint: string, apiKey: 
   }, [root]);
 
   const cancelAccount = useCallback(async (id: string) => {
+    if (!root || cancelling.current.has(id)) return;
+    const owner = scope.current;
+    const current = () => mounted.current && owner === scope.current;
+    cancelling.current.add(id);
     setActionError({ root, message: '' });
-    try { await cloudAccount({ action: 'parse_task_cancel', id }); await changed.current(); setRevision(v => v + 1); }
-    catch (error) { setActionError({ root, message: String(error) }); }
+    try {
+      await cloudAccount({ action: 'parse_task_cancel', id });
+      if (current()) await changed.current();
+    } catch (error) {
+      if (current()) setActionError({ root, message: String(error) });
+    } finally {
+      cancelling.current.delete(id);
+      if (current()) setRevision(v => v + 1);
+    }
   }, [root]);
   return { queue: state.root === root ? state.queue : empty,
     error: (actionError.root === root ? actionError.message : '') || (state.root === root ? state.error : ''),

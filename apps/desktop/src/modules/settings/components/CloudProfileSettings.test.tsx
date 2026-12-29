@@ -10,12 +10,12 @@ const storage={quota:2147483648,used_bytes:2147483648,reserved_bytes:0,available
 it('keeps profile optional and warns when quota is exhausted',async()=>{
   call.mockResolvedValueOnce(profile).mockResolvedValueOnce(storage);
   render(<CloudProfileSettings account={{endpoint:'https://example.test',server_id:'s',account_id:'a',username:'alice'}}/>);
-  await screen.findByRole('button',{name:'编辑'});
-  expect(screen.getAllByText('未填写')).toHaveLength(4);
-  expect(screen.getByRole('heading', { name: '默认昵称' })).toBeTruthy();
-  expect(screen.getByText('账号：alice')).toBeTruthy();
+  await screen.findByRole('button',{name:'编辑资料'});
+  expect(screen.queryByText('未填写')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'alice' })).toBeTruthy();
+  expect(screen.getByText('已登录')).toBeTruthy();
   expect(screen.queryByLabelText('昵称')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'编辑'}));
+  fireEvent.click(screen.getByRole('button',{name:'编辑资料'}));
   expect(await screen.findByLabelText('昵称')).toHaveProperty('value','');
   expect(screen.getByText(/可用空间已用完/)).toBeTruthy();
   expect(screen.getByText(/邮箱尚未验证/)).toBeTruthy();
@@ -23,7 +23,7 @@ it('keeps profile optional and warns when quota is exhausted',async()=>{
 it('sends the revision and retains unsaved edits on conflict',async()=>{
   call.mockResolvedValueOnce(profile).mockResolvedValueOnce(storage);
   render(<CloudProfileSettings account={{endpoint:'https://example.test',server_id:'s',account_id:'a',username:'alice'}}/>);
-  fireEvent.click(await screen.findByRole('button',{name:'编辑'}));
+  fireEvent.click(await screen.findByRole('button',{name:'编辑资料'}));
   fireEvent.change(await screen.findByLabelText('昵称'),{target:{value:'新昵称'}});
   call.mockRejectedValueOnce('资料已在其他设备修改');
   fireEvent.click(screen.getByRole('button',{name:'保存'}));
@@ -35,9 +35,18 @@ it('sends the revision and retains unsaved edits on conflict',async()=>{
 it('keeps dirty dialog open on Escape and explicitly discards edits',async()=>{
  call.mockResolvedValueOnce(profile).mockResolvedValueOnce(storage);
  render(<CloudProfileSettings account={{endpoint:'https://example.test',server_id:'s',account_id:'a',username:'alice'}}/>);
- fireEvent.click(await screen.findByRole('button',{name:'编辑'}));fireEvent.change(screen.getByLabelText('昵称'),{target:{value:'Unsaved'}});
+ fireEvent.click(await screen.findByRole('button',{name:'编辑资料'}));fireEvent.change(screen.getByLabelText('昵称'),{target:{value:'Unsaved'}});
  fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});
  expect(screen.getByLabelText('昵称')).toHaveProperty('value','Unsaved');
  fireEvent.click(screen.getByRole('button',{name:'放弃修改'}));await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
- expect(screen.getAllByText('未填写')).toHaveLength(4);
+ expect(screen.queryByText('未填写')).toBeNull();
+});
+
+it('keeps profile editing available when quota lookup fails and retries only storage', async () => {
+  call.mockResolvedValueOnce(profile).mockRejectedValueOnce('offline').mockResolvedValueOnce(storage);
+  render(<CloudProfileSettings account={{ endpoint: 'https://example.test', server_id: 's', account_id: 'a', username: 'alice' }} />);
+  expect(await screen.findByRole('button', { name: '编辑资料' })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+  expect(await screen.findByLabelText('云端空间使用量')).toBeTruthy();
+  expect(call.mock.calls.filter(([r]) => r.action === 'profile')).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ClipboardCopy, MoreHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -29,24 +30,25 @@ export function SourceLinkPreviewPanel({
   onDelete: () => void;
 }) {
   const [feedback, setFeedback] = useState('');
+  const announce = useActionNotice(setFeedback);
   const sourceStatus = useNoteSourceStatus(attrs.anchorId);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(feedbackTimer.current), []);
   const text = attrs.snapshotText?.trim() ?? '';
-  const title = snapshotAssetContext && snapshotAssetContext.entryId === attrs.sourceEntryId
-    ? snapshotAssetContext.entryTitle || '来源文献' : '来源文献';
+  const entryTitle = snapshotAssetContext?.entryId === attrs.sourceEntryId ? snapshotAssetContext?.entryTitle : null;
+  const title = entryTitle || attrs.displayText?.trim() || '来源文献';
   const types: Record<string, string> = { paragraph: '段落', title: '标题', table: '表格', image: '图片', figure: '图片', math: '公式', equation: '公式', formula: '公式', code: '代码', list: '列表' };
   const description = [attrs.page ? '第 ' + attrs.page + ' 页' : '页码未知', types[attrs.segmentType ?? ''] ?? '原文片段'].join(' · ');
   const copy = async (citation = false) => {
     const value = citation
-      ? [title, description, attrs.displayText, text].filter(Boolean).join('\n')
+      ? [title, description, attrs.displayText?.trim() !== title && attrs.displayText, text].filter(Boolean).join('\n')
       : text;
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
       await navigator.clipboard.writeText(value);
-      setFeedback(citation ? '引用信息已复制' : '摘录已复制');
+      announce(citation ? '引用信息已复制' : '摘录已复制');
     } catch {
-      setFeedback('复制失败，请选择文字后按 Ctrl/Cmd+C 复制。');
+      announce('复制失败，请选择文字后按 Ctrl/Cmd+C 复制。', 'danger');
     }
     clearTimeout(feedbackTimer.current);
     feedbackTimer.current = setTimeout(() => setFeedback(''), 2200);
@@ -55,14 +57,14 @@ export function SourceLinkPreviewPanel({
     data-allow-context-menu="true" contentEditable={false}>
     <div className="flex min-w-0 shrink-0 items-center gap-1 border-b bg-muted px-2 py-1.5">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-semibold" title={title}>{title}</div>
+        <div className="line-clamp-2 text-xs font-semibold [overflow-wrap:anywhere]" title={title}>{title}</div>
         <div className="truncate text-[11px] text-muted-foreground">{description} · 只读预览</div>
       </div>
       <Button size="xs" variant="ghost" disabled={!canOpenSource} title={canOpenSource ? '在另一侧 PDF 中定位，保留笔记位置' : '来源信息不完整，仍可查看已保存的摘录'} onClick={onOpenSource}>定位原文</Button>
       <Button size="icon-xs" variant="ghost" aria-label={inline ? '收起引用' : '关闭预览'} title={inline ? '收起引用' : '关闭预览（Esc）'} onClick={onClose}><X /></Button>
     </div>
-    <div className="flex min-w-0 shrink-0 items-center gap-1 border-b bg-popover px-2 py-1">
-      <div role="group" aria-label="来源查看方式" className="flex min-w-0 flex-1 gap-1">
+    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b bg-popover px-2 py-1">
+      <div role="group" aria-label="来源查看方式" className="flex min-w-0 grow flex-wrap gap-1">
         <Button size="xs" variant={mode === 'parsed' ? 'secondary' : 'ghost'} aria-pressed={mode === 'parsed'} onClick={() => onModeChange('parsed')}>文本摘录</Button>
         <Button size="xs" disabled={Boolean(sourceStatus && !sourceStatus.can_locate)} variant={mode === 'original' ? 'secondary' : 'ghost'} aria-pressed={mode === 'original'} onClick={() => onModeChange('original')}>PDF 截图</Button>
       </div>

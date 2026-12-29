@@ -1,6 +1,7 @@
 import { preferredScrollBehavior } from '@/shared/lib/motionPolicy';
 import type { Editor } from '@tiptap/core';
-import { TextSelection } from '@tiptap/pm/state';
+import { closeHistory } from '@tiptap/pm/history';
+import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 
 import type { SourceLink } from '@/shared/types/domain';
 
@@ -173,22 +174,14 @@ export function reorderTopLevelBlocks(editor: Editor, sourceIndex: number, targe
     return;
   }
 
-  const nodes = Array.from({ length: childCount }, (_, index) => doc.child(index));
-  const moved = nodes[sourceIndex];
-  if (!moved) {
-    return;
-  }
-
-  const sourcePos = nodes
-    .slice(0, sourceIndex)
-    .reduce((position, node) => position + node.nodeSize, 0);
-  const remainingNodes = nodes.filter((_, index) => index !== sourceIndex);
-  const insertPos = remainingNodes
-    .slice(0, adjustedTarget)
-    .reduce((position, node) => position + node.nodeSize, 0);
-  const tr = editor.state.tr.delete(sourcePos, sourcePos + moved.nodeSize).insert(insertPos, moved);
-
-  tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size))));
+  const moved = doc.child(sourceIndex);
+  const start = doc.resolve(0);
+  const sourcePos = start.posAtIndex(sourceIndex);
+  const insertPos = start.posAtIndex(targetIndex) - (targetIndex > sourceIndex ? moved.nodeSize : 0);
+  const tr = closeHistory(editor.state.tr).delete(sourcePos, sourcePos + moved.nodeSize).insert(insertPos, moved);
+  tr.setSelection(moved.type.name === 'image'
+    ? NodeSelection.create(tr.doc, insertPos)
+    : TextSelection.near(tr.doc.resolve(Math.min(insertPos + 1, tr.doc.content.size))));
   editor.view.dispatch(tr.scrollIntoView());
   editor.view.focus();
 }

@@ -1,3 +1,5 @@
+import { metric } from '@/shared/lib/performanceLog';
+
 export type PdfRenderJobKind = 'preload-raster' | 'text-layer' | 'visible-raster';
 
 type PdfRenderJob = {
@@ -109,7 +111,11 @@ export class PdfRenderQueue {
     const [entry] = this.entries.splice(nextIndex, 1);
     const controller = new AbortController();
     this.active = { controller, entry };
-    void entry.run(controller.signal).catch(() => undefined).finally(() => {
+    const started = performance.now();
+    let failed = false;
+    const kind = entry.kind;
+    void entry.run(controller.signal).catch(() => { failed = true; }).finally(() => {
+      metric('pdf.' + kind, performance.now() - started, this.entries.length, !failed && !controller.signal.aborted);
       const shouldRetry = entry.preempted && entry.retryOnPreempt && !entry.cancelled;
       entry.preempted = false;
       this.active = null;

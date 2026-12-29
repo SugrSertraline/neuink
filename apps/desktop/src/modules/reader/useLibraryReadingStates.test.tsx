@@ -36,3 +36,16 @@ it('clears old workspace progress and ignores its delayed response after switchi
   await act(async () => resolveOld([state]));
   expect(view.result.current.states).toEqual({});
 });
+
+it('shares a pending list and resumes with live progress without reading again', async () => {
+  vi.mocked(listReadingStates).mockResolvedValue([state]);
+  const view = renderHook(({ enabled }) => [
+    useLibraryReadingStates('shared', enabled), useLibraryReadingStates('shared', enabled),
+  ], { initialProps: { enabled: true } });
+  await waitFor(() => expect(view.result.current[0].loading).toBe(false));
+  view.rerender({ enabled: false });
+  act(() => emitReadingStateUpdated({ ...state, current_page_idx: 8 }));
+  view.rerender({ enabled: true });
+  expect(view.result.current[1].states.paper.current_page_idx).toBe(8);
+  expect(listReadingStates).toHaveBeenCalledOnce();
+});

@@ -66,7 +66,7 @@ Its selected units in reading order. Each unit is a paragraph; each unit's sente
 
 ${blocks.join('\n')}
 
-A reader zooms out of this paper level by level: full text, then key sentences, then brief, then takeaway, then topic. Write the short levels for every unit.
+The reader sees progressively shorter versions of each paragraph. The brief is made from the exact evidence sentences. The key point combines the takeaway and its supporting reason. The next levels show the takeaway alone, then the topic. Keep these levels consistent, with the same scope and degree of certainty.
 
 For each unit:
 - role: the unit's job in the paper's argument, one of: context (background, prior work), gap (what prior work lacks or gets wrong), claim (a thesis or hypothesis the paper puts forward), method (what the authors built or how it works), setup (data, parameters, protocol), result (a measured finding), analysis (an interpretation, mechanism or theory), limitation (a caveat or future work).
@@ -74,7 +74,9 @@ For each unit:
 - topic: the unit's subject as a bare noun phrase of at most ${budget.topic} ${count}, copied VERBATIM from inside the takeaway.
 - reason: ${more} of at most ${budget.reason} ${count} that reads on from the takeaway and gives its main reason, mechanism, condition or consequence; do not restate the takeaway. Use "" when the unit is a single short sentence.
 - evidence: the numbers of the 1 or 2 sentences (3 only when the unit has 7 or more) whose verbatim text best backs the takeaway, ascending; prefer sentences that state a result, a definition or a decision over sentences that only set up or list.
-- A unit that is not a passage of the text (a label, a heading read as a line of text, an author's note or address, a date), or that is already as short as its takeaway would be, stays as written: give its takeaway, topic and reason as "".${cjk ? CJK_RULES : ''}
+- Every selected body paragraph needs a nonempty takeaway, a nonempty topic and valid evidence. If the point is already concise, reuse its shortest self-contained source clause and leave only the reason empty.
+- For methods or background, state the procedure or premise. Preserve conditional language, negation, units, sample scope and comparison direction. Never turn an example or hypothesis into an observed result.
+- The cited sentences must support the takeaway and any reason. Draw facts only from the current paragraph. Paper metadata only clarifies terminology.${cjk ? CJK_RULES : ''}
 
 Style: ${cjk ? "use the punctuation of the text's own language" : 'no em or en dashes as punctuation, use commas or colons'} (hyphenated terms such as "zero-shot" are fine). Units show math as $...$; when a symbol is essential to a takeaway or reason, copy its $...$ exactly as it appears in the unit, otherwise avoid math. No citations; no figure or table numbers except in a caption's own lines.
 

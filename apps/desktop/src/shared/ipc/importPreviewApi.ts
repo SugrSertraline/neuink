@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 export type ImportPreviewRequest = { root: string; snapshot_id: string } & (
   | { source: 'mineru'; item_id: string }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { Editor } from '@tiptap/core';
+import Image from '@tiptap/extension-image';
 import StarterKit from '@tiptap/starter-kit';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
@@ -47,12 +48,15 @@ function DragHarness({ targetEditor }: { targetEditor: Editor }) {
     <div
       ref={scrollRef}
       data-drag-scroll="true"
+      onPointerDownCapture={drag.handleImagePointerDown}
       onMouseLeave={drag.handleEditorMouseLeave}
       onMouseMove={drag.handleEditorMouseMove}
       onScroll={drag.handleEditorScroll}
     >
       <div className="tiptap" data-drag-root="true">
-        <p data-block-top="0">One</p>
+        {targetEditor.state.doc.firstChild?.type.name === 'image'
+          ? <div data-block-top="0" data-note-image=""><img alt="chart" /></div>
+          : <p data-block-top="0">One</p>}
         <p data-block-top="48">Two</p>
         <p data-block-top="96">Three</p>
       </div>
@@ -115,7 +119,7 @@ beforeEach(() => {
 
   editor = new Editor({
     content: '<p>One</p><p>Two</p><p>Three</p>',
-    extensions: [StarterKit]
+    extensions: [StarterKit, Image]
   });
 });
 
@@ -130,13 +134,42 @@ afterEach(() => {
 });
 
 describe('useMarkdownBlockDrag pointer contract', () => {
+  it('selects on click and drags an image without the gutter handle at 125% zoom', () => {
+    editor!.commands.setContent('<img src="chart.png" /><p>Two</p><p>Three</p>');
+    const result = render(<DragHarness targetEditor={editor!} />);
+    const owner = result.container.querySelector<HTMLElement>('[data-drag-scroll]')!;
+    Object.defineProperty(owner, 'offsetWidth', { value: 480 });
+    owner.scrollTop = 30;
+    const image = result.getByAltText('chart');
+    const down = () => fireEvent.pointerDown(image, { button: 0, pointerId: 1, clientX: 80, clientY: 12 });
+    down();
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(editor!.isActive('image')).toBe(true);
+    down();
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 80, clientY: 82 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 80, clientY: 82 });
+    expect(editor!.state.doc.child(1).attrs.src).toBe('chart.png');
+    expect(editor!.isActive('image')).toBe(true);
+    editor!.commands.undo();
+    expect(editor!.state.doc.firstChild?.attrs.src).toBe('chart.png');
+  });
+
+  it('cancels a stale reorder if the document changes during the gesture', () => {
+    const result = render(<DragHarness targetEditor={editor!} />);
+    beginGesture(result);
+    fireEvent.pointerMove(window, { clientX: 80, clientY: 130, pointerId: 7 });
+    editor!.commands.insertContentAt(1, 'New ');
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 130 });
+    expect(editor!.state.doc.firstChild?.textContent).toBe('New One');
+  });
+
   it('does not start or reorder before the activation threshold', () => {
     const result = render(<DragHarness targetEditor={editor!} />);
     beginGesture(result);
 
     fireEvent.pointerMove(window, { clientX: 83, clientY: 22, pointerId: 7 });
     expect(result.getByTestId('drag-state').textContent).toBe('idle');
-    fireEvent.pointerUp(window, { pointerId: 7 });
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 130 });
 
     expect(editor!.getText({ blockSeparator: '|' })).toBe('One|Two|Three');
     expect(document.body.style.userSelect).toBe('');
@@ -149,7 +182,7 @@ describe('useMarkdownBlockDrag pointer contract', () => {
     fireEvent.pointerMove(window, { clientX: 80, clientY: 130, pointerId: 7 });
     expect(result.getByTestId('drag-state').textContent).toBe('dragging');
     expect(document.body.style.cursor).toBe('grabbing');
-    fireEvent.pointerUp(window, { pointerId: 7 });
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 130 });
 
     expect(editor!.getText({ blockSeparator: '|' })).toBe('Two|Three|One');
     expect(result.getByTestId('drag-state').textContent).toBe('idle');
@@ -218,7 +251,7 @@ describe('useMarkdownBlockDrag pointer contract', () => {
 
     expect(document.body.style.userSelect).toBe('');
     expect(document.body.style.cursor).toBe('');
-    fireEvent.pointerUp(window, { pointerId: 7 });
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 80, clientY: 130 });
     expect(editor!.getText({ blockSeparator: '|' })).toBe('One|Two|Three');
   });
 });

@@ -100,7 +100,7 @@ function Opening({ request, close }: { request: Request; close: () => void }) {
       window.removeEventListener('resize', interrupt); document.removeEventListener('visibilitychange', hide); };
   }, [request, close, mounted]);
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className="book-opening-stage" overlayClassName="book-opening-shade" showCloseButton={false}
+    <DialogContent className="book-opening-stage" overlayClassName="book-opening-shade"
       aria-describedby={undefined}
       onCloseAutoFocus={event => { event.preventDefault(); if (committed.current) Array.from(document.querySelectorAll<HTMLElement>('[data-reader-scroll]')).find(element => element.getClientRects().length)?.focus({ preventScroll: true }); else request.source.closest<HTMLElement>('[data-book-index]')?.focus({ preventScroll: true }); }}>
       <div ref={bindStage} className="book-opening-viewport">

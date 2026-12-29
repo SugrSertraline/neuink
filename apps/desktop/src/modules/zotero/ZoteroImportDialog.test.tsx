@@ -182,7 +182,7 @@ describe('Zotero selection import', () => {
     pick.mockResolvedValue('C:\\Zotero');
     api.saveZoteroSettings.mockResolvedValue({ data_directory: 'C:\\Zotero', linked_attachment_directory: null });
     fireEvent.click(screen.getByRole('button', { name: '选择目录' }));
-    await screen.findByText('目录已保存');
+    await screen.findByText('Zotero 目录已保存');
     expect(screen.getByRole('checkbox', { name: '选择 Alpha paper' }).getAttribute('aria-checked')).toBe('true');
     expect(api.scanZotero).toHaveBeenCalledTimes(2);
   });

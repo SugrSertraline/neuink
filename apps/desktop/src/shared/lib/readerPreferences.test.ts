@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { equalReaderPreferences, persistReaderPreferences, readStoredReaderPreferences } from './readerPreferences';
+import { canHighlightPdfRegion, copyPdfMode, removePdfMode, readingMode, withReadingMode, equalReaderPreferences, persistReaderPreferences, readStoredReaderPreferences } from './readerPreferences';
 
 beforeEach(() => window.localStorage.clear());
 
@@ -15,6 +15,15 @@ it('keeps automatic reading-detail generation disabled by default and persists a
 });
 
 describe('reader preferences', () => {
+  it('migrates the shared click gesture once, then keeps reflow independent of PDF plans', () => {
+    localStorage.setItem('neuink.reader.preferences', JSON.stringify({ segmentNoteOpenGesture: 'modifier', pdfMode: 'hover' }));
+    const old = readStoredReaderPreferences();
+    expect(old.reflowNoteOpenGesture).toBe('modifier');
+    const cards = withReadingMode(old, 'cards');
+    expect(cards.segmentNoteOpenGesture).toBe('single');
+    persistReaderPreferences(cards);
+    expect(readStoredReaderPreferences().reflowNoteOpenGesture).toBe('modifier');
+  });
   it('defaults to scroll linking, persists click linking and rejects invalid modes', () => {
     const original = readStoredReaderPreferences();
     expect(original.readingLinkMode).toBe('scroll');
@@ -253,4 +262,44 @@ describe('reader preferences', () => {
     expect(stored.figure).toEqual({ visible: false, size: 'standard' });
     expect(stored.diagramVisible).toBe(true);
   });
+});
+
+it('persists independent PDF profiles while keeping reflow separate', () => {
+  const initial = { ...readStoredReaderPreferences(), pdfHoverPreviewSize: 125 };
+  const hover = { ...withReadingMode(initial, 'hover'), pdfHoverPreviewSize: 113, hoverPreviewEnabled: false };
+  expect(readingMode(hover)).toBe('hover');
+  const focus = withReadingMode(hover, 'focus');
+  expect(equalReaderPreferences(hover, focus)).toBe(false);
+  persistReaderPreferences(focus);
+  const saved = readStoredReaderPreferences();
+  expect(readingMode(saved)).toBe('focus');
+  expect(saved.reflowComponents).toEqual(initial.reflowComponents);
+  expect(withReadingMode(saved, 'hover')).toMatchObject({ pdfHoverPreviewSize: 113, hoverPreviewEnabled: false });
+  expect(withReadingMode(saved, 'cards')).toMatchObject({ pdfHoverPreviewSize: 125, segmentNoteOpenGesture: 'single' });
+});
+
+it('keeps named PDF copies independent across switching, reload and removal', () => {
+  const base = readStoredReaderPreferences();
+  const copy = { ...copyPdfMode(base, '精读 A'), pdfHoverPreviewSize: 123 };
+  persistReaderPreferences(withReadingMode(copy, 'cards'));
+  const saved = readStoredReaderPreferences();
+  expect(saved.pdfHoverPreviewSize).toBe(base.pdfHoverPreviewSize);
+  const restored = withReadingMode(saved, 'custom:精读 A');
+  expect(restored.pdfHoverPreviewSize).toBe(123);
+  const removed = removePdfMode(restored, 'custom:精读 A');
+  expect(removed.pdfProfiles?.['custom:精读 A']).toBeUndefined();
+  expect(readingMode(removed)).toBe('cards');
+});
+
+it('preserves highlight-only behavior when copying a plan, switching and reopening', () => {
+  const cards = withReadingMode(readStoredReaderPreferences(), 'cards');
+  const custom = copyPdfMode(cards, '精读副本');
+  persistReaderPreferences(withReadingMode(custom, 'focus'));
+  const focus = readStoredReaderPreferences();
+  expect(canHighlightPdfRegion(focus)).toBe(false);
+  expect(copyPdfMode(focus, '安静').hoverPreviewShowRegion).toBe(false);
+  const reopened = withReadingMode(focus, 'custom:精读副本');
+  expect(canHighlightPdfRegion(reopened)).toBe(true);
+  expect(reopened.hoverPreviewShowRegion).toBe(true);
+  expect(reopened.hoverPreviewEnabled).toBe(false);
 });

@@ -7,6 +7,10 @@ const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const DEFAULT_SOURCE = path.resolve(__dirname, '../src-tauri/resources/reader-licenses');
 const MANIFEST = 'manifest.json';
 const COMPONENTS = {
+  pretext: {
+    version: '1.0.0', license: 'MIT',
+    source: 'https://registry.npmjs.org/@chenglou/pretext/-/pretext-1.0.0.tgz',
+  },
   readability: {
     version: '0.6.0', license: 'Apache-2.0',
     source: 'https://github.com/mozilla/readability/tree/0.6.0',
@@ -23,6 +27,7 @@ const COMPONENTS = {
 
 // Exact upstream bytes are preserved. Updating a dependency requires reviewing its notices and hashes.
 const FILES = [
+  ['pretext/LICENSE', 'pretext', 'LICENSE', 'b0bc6870efb4e667f911d5f6b52fc9b321d634a0469a17464e35da244c28f128'],
   ['readability/LICENSE.md', 'readability', 'LICENSE.md', 'a5b1e8181751ce05b85b7bfaa832b785e87086250a5148e679d17ca9bdcfa958'],
   ['readability/LICENSE-APACHE', 'pdfjs-dist', 'LICENSE', '0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594'],
   ['pdfjs-dist/LICENSE', 'pdfjs-dist', 'LICENSE', '0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594'],
@@ -87,11 +92,14 @@ function findSubtpRoot() {
 }
 
 function prepareResources({ source = DEFAULT_SOURCE, vendoredRoot = DEFAULT_SOURCE,
+  pretextRoot = path.resolve(path.dirname(require.resolve('@chenglou/pretext')), '..'),
   pdfjsRoot = path.dirname(require.resolve('pdfjs-dist/package.json')),
   readabilityRoot = path.join(PROJECT_ROOT, 'crates/neuink-ipc/src/commands/vendor/readability'),
   subtpRoot = findSubtpRoot() } = {}) {
   if (fs.existsSync(source)) return verifyResources(source);
-  const roots = { readability: readabilityRoot, 'pdfjs-dist': pdfjsRoot, subtp: subtpRoot };
+  const roots = { pretext: pretextRoot, readability: readabilityRoot, 'pdfjs-dist': pdfjsRoot, subtp: subtpRoot };
+  const pretextPackage = JSON.parse(fs.readFileSync(path.join(pretextRoot, 'package.json'), 'utf8'));
+  if (pretextPackage.version !== COMPONENTS.pretext.version) throw new Error('Pretext 版本已变化，请更新读取组件许可清单。');
   const pdfPackage = JSON.parse(fs.readFileSync(path.join(pdfjsRoot, 'package.json'), 'utf8'));
   if (pdfPackage.version !== COMPONENTS['pdfjs-dist'].version) throw new Error('PDF.js 版本已变化，请更新读取组件许可清单。');
   // Read and verify everything before creating output; existing directories are never overwritten.
@@ -112,15 +120,7 @@ function prepareResources({ source = DEFAULT_SOURCE, vendoredRoot = DEFAULT_SOUR
     }
     fs.writeFileSync(path.join(staging, MANIFEST), `${JSON.stringify(expectedManifest(), null, 2)}\n`, { flag: 'wx' });
     verifyResources(staging);
-    // Windows may deny renaming a populated directory. Claim a new destination exclusively,
-    // then publish the manifest last; an interrupted copy always fails packaging verification.
-    fs.mkdirSync(target);
-    for (const [name] of FILES) {
-      fs.mkdirSync(path.dirname(path.join(target, name)), { recursive: true });
-      fs.copyFileSync(path.join(staging, name), path.join(target, name), fs.constants.COPYFILE_EXCL);
-    }
-    fs.copyFileSync(path.join(staging, MANIFEST), path.join(target, MANIFEST), fs.constants.COPYFILE_EXCL);
-    return verifyResources(target);
+    return copyResources(staging, target);
   } finally {
     // Only this operation's freshly allocated sibling staging directory can be removed.
     if (path.dirname(staging) === path.dirname(target) && path.basename(staging).startsWith('.reader-licenses-')) {
@@ -137,7 +137,15 @@ function resourcePaths({ source = DEFAULT_SOURCE } = {}) {
 function copyResources(source, destination) {
   verifyResources(source);
   if (fs.existsSync(destination)) throw new Error(`拒绝覆盖已存在的许可目录：${destination}`);
-  fs.cpSync(source, destination, { recursive: true, errorOnExist: true, force: false });
+  // Claim an empty destination, copy only verified files, and publish the
+  // manifest last. Avoid recursive cpSync on Windows across volumes.
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.mkdirSync(destination);
+  for (const [name] of FILES) {
+    fs.mkdirSync(path.dirname(path.join(destination, name)), { recursive: true });
+    fs.copyFileSync(path.join(source, name), path.join(destination, name), fs.constants.COPYFILE_EXCL);
+  }
+  fs.copyFileSync(path.join(source, MANIFEST), path.join(destination, MANIFEST), fs.constants.COPYFILE_EXCL);
   return verifyResources(destination);
 }
 
@@ -147,6 +155,6 @@ module.exports = { DEFAULT_SOURCE, COMPONENTS, FILES, MANIFEST, expectedManifest
 if (require.main === module) {
   try {
     const result = process.argv.includes('--prepare') ? prepareResources() : verifyResources();
-    console.log(`读取组件许可已校验：${Object.keys(result.files).length} 份原文，3 个固定版本组件。`);
+    console.log(`读取组件许可已校验：${Object.keys(result.files).length} 份原文，${Object.keys(result.components).length} 个固定版本组件。`);
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

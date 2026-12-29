@@ -1,9 +1,9 @@
 /** @vitest-environment jsdom */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SegmentSourceContextPreview } from './SegmentSourceContextPreview';
+import { RecordPdfDemand, SegmentSourceContextPreview } from './SegmentSourceContextPreview';
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
@@ -29,6 +29,31 @@ describe('SegmentSourceContextPreview', () => {
     expect(container.querySelector('[title="展开原文"]')).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(container.querySelector('[title="单击查看完整 PDF 原文"]')).toBeNull();
+  });
+
+  it('requests a document only while the source is visible', () => {
+    const demand = vi.fn();
+    const view = render(<RecordPdfDemand.Provider value={demand}>
+      <SegmentSourceContextPreview segment={{ bbox: [10, 10, 20, 20], page_idx: 0, segment_type: 'paragraph',
+        text: 'Source', markdown: null, uid: 'demand' }} sourceEntryId="entry-1" workspaceRoot={null} />
+    </RecordPdfDemand.Provider>);
+    expect(demand).not.toHaveBeenCalled();
+    fireEvent.click(view.getByTitle('展开原文'));
+    expect(demand).toHaveBeenCalledWith(1);
+    view.unmount();
+    expect(demand).toHaveBeenLastCalledWith(-1);
+  });
+
+  it('defers PDF page rendering until the original is expanded', () => {
+    const getPage = vi.fn(() => new Promise(() => {}));
+    const pdfDocument = { getPage } as unknown as import('pdfjs-dist').PDFDocumentProxy;
+    const view = render(<SegmentSourceContextPreview pdfDocument={pdfDocument}
+      segment={{ bbox: [100, 100, 200, 200], page_idx: 0, segment_type: 'paragraph',
+        text: 'Source', markdown: null, uid: 'deferred-source' }}
+      sourceEntryId="entry-1" workspaceRoot={null} />);
+    expect(getPage).not.toHaveBeenCalled();
+    fireEvent.click(view.getByTitle('展开原文'));
+    expect(getPage).toHaveBeenCalledWith(1);
   });
 
   it('opens the source in record views and highlights selected text in full context', () => {

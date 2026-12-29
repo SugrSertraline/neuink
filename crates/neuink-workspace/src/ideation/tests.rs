@@ -140,7 +140,9 @@ fn generated_drafts_are_separate_from_user_cards_and_guard_concurrent_writes() {
     let saved = workspace
         .save_ideation_draft("missing", draft.clone())
         .unwrap();
-    assert_eq!(workspace.list_ideation_drafts().unwrap()[0].count, 1);
+    let list = workspace.list_ideation_drafts().unwrap();
+    assert_eq!(list.summaries[0].count, 1);
+    assert!(list.errors.is_empty());
     assert!(workspace.read_ideation().unwrap().state.cards.is_empty());
     assert!(workspace
         .save_ideation_draft("missing", draft.clone())
@@ -324,10 +326,189 @@ fn user_can_delete_last_draft_card_without_triggering_automatic_regeneration() {
         cards: Vec::new(),
     };
     workspace.save_ideation_draft("missing", draft).unwrap();
-    let records = workspace.list_ideation_drafts().unwrap();
+    let list = workspace.list_ideation_drafts().unwrap();
+    assert!(list.errors.is_empty());
+    let records = list.summaries;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].count, 0);
     assert_eq!(records[0].status, "ready");
+}
+
+fn limit_test_cards(entry_id: &str) -> Vec<IdeationCard> {
+    (0..101)
+        .map(|i| IdeationCard {
+            id: format!("card-{i}"),
+            entry_id: entry_id.into(),
+            title: "方法".into(),
+            body: String::new(),
+            kind: "method".into(),
+            origin: None,
+            pattern_ids: Vec::new(),
+            sources: Vec::new(),
+        })
+        .collect()
+}
+
+fn fill_card_bodies(cards: &mut [IdeationCard], mut bytes: usize) {
+    for card in cards {
+        let len = bytes.min(100_000);
+        card.body = "x".repeat(len);
+        bytes -= len;
+    }
+    assert_eq!(bytes, 0);
+}
+
+#[test]
+fn state_pretty_bytes_govern_limit_before_writing_state_or_migration_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::create(dir.path()).unwrap();
+    let path = dir.path().join("ideation/state.json");
+    let backup = path.with_file_name("state.v1.backup.json");
+    let original = br#"{"version":1,"cards":[],"placements":[]}"#;
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, original).unwrap();
+    let current = workspace.read_ideation().unwrap();
+
+    let mut state = current.state;
+    state.cards = limit_test_cards("paper");
+    let overhead = serde_json::to_vec_pretty(&state).unwrap().len();
+    fill_card_bodies(&mut state.cards, MAX_IDEATION_BYTES - overhead);
+    let expected = serde_json::to_vec_pretty(&state).unwrap();
+    assert_eq!(expected.len(), MAX_IDEATION_BYTES);
+
+    let mut oversized = state.clone();
+    oversized.cards.last_mut().unwrap().body.push('x');
+    assert!(serde_json::to_vec(&oversized).unwrap().len() <= MAX_IDEATION_BYTES);
+    assert_eq!(
+        serde_json::to_vec_pretty(&oversized).unwrap().len(),
+        MAX_IDEATION_BYTES + 1
+    );
+    let err = workspace
+        .save_ideation(&current.revision, oversized)
+        .unwrap_err();
+    assert!(err.to_string().contains("研究构思数据过大，原文件已保留"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(!backup.exists());
+    assert_eq!(
+        workspace.read_ideation().unwrap().revision,
+        current.revision
+    );
+
+    let saved = workspace.save_ideation(&current.revision, state).unwrap();
+    assert_ne!(saved.revision, current.revision);
+    assert_eq!(fs::read(&path).unwrap(), expected);
+    let reopened = workspace.read_ideation().unwrap();
+    assert_eq!(reopened.revision, saved.revision);
+    assert_eq!(
+        serde_json::to_vec_pretty(&reopened.state).unwrap(),
+        expected
+    );
+    assert!(backup.is_file());
+}
+
+fn ready_draft(entry_id: &str, cards: Vec<IdeationCard>) -> IdeationDraft {
+    IdeationDraft {
+        entry_id: entry_id.into(),
+        status: "ready".into(),
+        partial: false,
+        model: "model".into(),
+        error_code: None,
+        relations: Vec::new(),
+        cards,
+    }
+}
+
+#[test]
+fn draft_pretty_bytes_govern_limit_before_replacing_existing_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::create(dir.path()).unwrap();
+    let path = workspace.ideation_draft_path("paper").unwrap();
+    let current = workspace
+        .save_ideation_draft("missing", ready_draft("paper", Vec::new()))
+        .unwrap();
+    let original = fs::read(&path).unwrap();
+
+    let mut draft = ready_draft("paper", limit_test_cards("paper"));
+    let overhead = serde_json::to_vec_pretty(&draft).unwrap().len();
+    fill_card_bodies(&mut draft.cards, MAX_DRAFT_BYTES - overhead);
+    let expected = serde_json::to_vec_pretty(&draft).unwrap();
+    assert_eq!(expected.len(), MAX_DRAFT_BYTES);
+
+    let mut oversized = draft.clone();
+    oversized.cards.last_mut().unwrap().body.push('x');
+    assert!(serde_json::to_vec(&oversized).unwrap().len() <= MAX_DRAFT_BYTES);
+    assert_eq!(
+        serde_json::to_vec_pretty(&oversized).unwrap().len(),
+        MAX_DRAFT_BYTES + 1
+    );
+    let err = workspace
+        .save_ideation_draft(&current.revision, oversized)
+        .unwrap_err();
+    assert!(err.to_string().contains("卡片草稿过大，原文件已保留"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(
+        workspace.read_ideation_draft("paper").unwrap().revision,
+        current.revision
+    );
+
+    let saved = workspace
+        .save_ideation_draft(&current.revision, draft)
+        .unwrap();
+    assert_ne!(saved.revision, current.revision);
+    assert_eq!(fs::read(&path).unwrap(), expected);
+    let reopened = workspace.read_ideation_draft("paper").unwrap();
+    assert_eq!(reopened.revision, saved.revision);
+    assert_eq!(
+        serde_json::to_vec_pretty(&reopened.draft.unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn lists_valid_drafts_and_isolates_broken_draft_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::create(dir.path()).unwrap();
+    let saved = workspace
+        .save_ideation_draft("missing", ready_draft("paper", Vec::new()))
+        .unwrap();
+    let oversized_path = workspace.ideation_draft_path("z-oversized").unwrap();
+    let corrupt_path = workspace.ideation_draft_path("a-corrupt").unwrap();
+    let oversized = vec![b' '; MAX_DRAFT_BYTES + 1];
+    let corrupt = b"{broken}";
+    fs::write(&oversized_path, &oversized).unwrap();
+    fs::write(&corrupt_path, corrupt).unwrap();
+
+    let list = workspace.list_ideation_drafts().unwrap();
+    assert_eq!(list.summaries.len(), 1);
+    assert_eq!(list.summaries[0].entry_id, "paper");
+    assert_eq!(list.summaries[0].revision, saved.revision);
+    assert_eq!(list.errors.len(), 2);
+    assert_eq!(list.errors[0].entry_id, "a-corrupt");
+    assert_eq!(
+        list.errors[0].error,
+        workspace
+            .read_ideation_draft("a-corrupt")
+            .unwrap_err()
+            .to_string()
+    );
+    assert_eq!(list.errors[1].entry_id, "z-oversized");
+    assert!(list.errors[1].error.contains("卡片草稿过大"));
+    assert_eq!(fs::read(&corrupt_path).unwrap(), corrupt);
+    assert_eq!(fs::read(&oversized_path).unwrap(), oversized);
+}
+
+#[test]
+fn missing_draft_directory_is_empty_but_non_directory_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::create(dir.path()).unwrap();
+    let list = workspace.list_ideation_drafts().unwrap();
+    assert!(list.summaries.is_empty());
+    assert!(list.errors.is_empty());
+
+    let path = dir.path().join("ideation/drafts");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"not a directory").unwrap();
+    assert!(workspace.list_ideation_drafts().is_err());
 }
 
 #[test]

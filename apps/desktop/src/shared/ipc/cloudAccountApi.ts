@@ -1,5 +1,5 @@
 import { runLocalBackgroundJob } from '../lib/localBackgroundJobs';
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import { listen } from '@tauri-apps/api/event';
 import { sameWorkspacePath } from '../lib/workspacePath';
 
@@ -25,7 +25,7 @@ export type CloudSyncState = {
   schedule: { blocked: boolean; retry_at: number | null };
   task: {
     id: number;
-    progress: { phase: string; scanned?: number; scan_total?: number; confirmed_bytes: number; total_bytes: number; published: number; received: number; applied: number };
+    progress: { phase: string; conflicts?: number; scanned?: number; scan_total?: number; confirmed_bytes: number; total_bytes: number; published: number; received: number; applied: number };
     running: boolean; cancelled: boolean; error: string | null;
     result: { pending?: number; uploads_blocked?: boolean; published: number; received: number; applied: number; conflicts: number; failures: [string, string][] } | null;
   };
@@ -66,7 +66,6 @@ export type AccountRequest =
 export function cloudAccount<T>(request: AccountRequest): Promise<T> {
   const titles: Partial<Record<AccountRequest['action'], string>> = {
     connect: '连接同步服务器',
-    sync_cloud_contents: '读取云端内容',
     storage_cleanup: '清理云端旧版本', sync_rebaseline: '重新核对同步资料',
     sync_resolve: '处理同步冲突', sync_merge_note: '合并同步笔记',
     sync_resolve_deletion_group: '处理同步删除冲突', recovery_retry: '恢复资料库写入',
@@ -101,6 +100,7 @@ export function onCloudLibraryChanged(root: string, onChange: () => void, onErro
 }
 
 export type CloudConflict = {
+  merge_blocked?: string | null;
   notes?: [CloudConflictNote | null, CloudConflictNote | null, CloudConflictNote | null];
   base: unknown; local: unknown;
   remote: { object_id: string; content: unknown; deleted: boolean; revision: number };

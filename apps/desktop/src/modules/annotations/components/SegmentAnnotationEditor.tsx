@@ -1,9 +1,7 @@
 import {
-  AlertTriangle,
   Loader2,
   Pencil,
   Plus,
-  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -16,14 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { useEditRecovery } from '@/shared/hooks/useEditRecovery';
 import { checkpointEditRecovery, recoveryDraftKey } from '@/shared/lib/editRecovery';
 import { EditRecoveryNotice } from '@/shared/components/EditRecoveryNotice';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DestructiveActionDialog } from '@/shared/components/DestructiveActionDialog';
+import { AnnotationTypeBadge, ImportanceBadge, ImportanceRating, annotationDisplayLabel } from './AnnotationIndicators';
 import { cn } from "@/lib/utils";
 import { annotationPaperProps } from '../annotationPaper';
 import { pageLabel } from "@/shared/lib/uiTerminology";
@@ -36,14 +28,12 @@ import type {
 
 import {
   ANNOTATION_TYPES,
-  IMPORTANCE_OPTIONS,
-  annotationImportanceLabel,
   annotationImportanceRank,
-  annotationKindLabel,
   getAnnotationTypeDefinition,
 } from "../annotationRegistry";
 import { segmentTypeLabel } from "../../reader/components/pdf-reader/readerUtils";
 import { ReadingExportButton } from '../../reader/export/ReadingExportButton';
+import { RecordEditorDialog } from "../../reader/components/pdf-reader/RecordEditorDialog";
 import { SegmentSourceContextPreview } from "../../reader/components/pdf-reader/SegmentSourceContextPreview";
 import {
   registerSegmentEditorCloseHandler,
@@ -64,6 +54,7 @@ type AnnotationDraft = {
 };
 
 export function SegmentAnnotationEditor({
+  dialogMode = false,
   compact = false,
   annotations,
   busy: externalBusy,
@@ -78,13 +69,16 @@ export function SegmentAnnotationEditor({
   relatedSegmentUids,
   selectedAnnotationId: focusedAnnotationId,
   showCloseButton = true,
+  showModeSwitch = !compact,
   sourceInitiallyExpanded = false,
   segment,
   segments,
   sourceEntryId,
   workspaceRoot,
 }: {
+  dialogMode?: boolean;
   compact?: boolean;
+  showModeSwitch?: boolean;
   annotations: Annotation[];
   busy: boolean;
   className?: string;
@@ -112,7 +106,7 @@ export function SegmentAnnotationEditor({
 }) {
   const ownerId = `segment-annotation:${useId()}`;
   const editorElement = useRef<HTMLElement | null>(null);
-  const [editorMode, setEditorMode] = useState<EditorMode>("idle");
+  const [editorMode, setEditorMode] = useState<EditorMode>(dialogMode && !focusedAnnotationId ? "create" : "idle");
   const [selectedAnnotationId, setSelectedAnnotationId] =
     useState<AnnotationId | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Annotation | null>(null);
@@ -165,11 +159,11 @@ export function SegmentAnnotationEditor({
   useEffect(() => {
     appliedFocusedAnnotationIdRef.current = null;
     pendingSaveRef.current = null;
-    setEditorMode("idle");
+    setEditorMode(dialogMode && !focusedAnnotationId ? "create" : "idle");
     setSelectedAnnotationId(null);
     setDeleteTarget(null);
     setDraft(emptyDraft());
-  }, [currentSegmentUid]);
+  }, [currentSegmentUid, dialogMode]);
 
   useEffect(() => {
     if (!segment || dirtyRef.current || savingRef.current) {
@@ -186,11 +180,11 @@ export function SegmentAnnotationEditor({
       if (focusedAnnotation) {
         appliedFocusedAnnotationIdRef.current = focusedAnnotationId;
         setSelectedAnnotationId(focusedAnnotation.annotation_id);
-        setEditorMode("idle");
-        setDraft(emptyDraft());
+        setEditorMode(dialogMode ? "edit" : "idle");
+        setDraft(dialogMode ? draftFromAnnotation(focusedAnnotation) : emptyDraft());
       }
     }
-  }, [currentSegmentAnnotations, focusedAnnotationId, segment]);
+  }, [currentSegmentAnnotations, focusedAnnotationId, segment, dialogMode]);
 
   useEffect(() => {
     if (dirtyRef.current || savingRef.current || !selectedAnnotationId || currentSegmentAnnotations.length === 0) {
@@ -358,32 +352,32 @@ export function SegmentAnnotationEditor({
     });
   }, [draftScopeKey, ownerId, saveDraft]);
 
-  const confirmDelete = () => {
-    if (!deleteTarget) {
+  const remove = (target: Annotation, confirmed = false) => {
+    if (busy || savingRef.current) return;
+    if (!confirmed && dirty && (dialogMode || draft.annotationId === target.annotation_id)) {
+      setDeleteTarget(target);
       return;
     }
-
-    onDelete(deleteTarget.annotation_id);
-    if (selectedAnnotationId === deleteTarget.annotation_id) {
-      setSelectedAnnotationId(null);
-    }
-    if (draft.annotationId === deleteTarget.annotation_id) {
+    onDelete(target.annotation_id);
+    if (selectedAnnotationId === target.annotation_id) setSelectedAnnotationId(null);
+    if (draft.annotationId === target.annotation_id) {
       setEditorMode("idle");
       setDraft(emptyDraft());
     }
     setDeleteTarget(null);
+    if (dialogMode) onClose();
   };
 
-  return (
+  const content = (
     <aside ref={editorElement} data-compact-annotation={compact || undefined} data-guide={segment ? 'annotation-editor' : undefined} className={cn(
-      "grid min-h-0 min-w-0 max-w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-white",
-      className,
+      "grid min-h-0 min-w-0 max-w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-l bg-card",
+      dialogMode && "h-full border-l-0", className,
     )}>
-      <div className="min-w-0 border-b bg-muted/40 px-3 py-2">
+      <div className={cn("min-w-0 border-b bg-muted/40 px-3 py-2", dialogMode && "pr-12")}>
         <EditRecoveryNotice recovery={recovery} />
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">{compact ? "当前批注" : "当前片段批注"}</div>
+            <div className="truncate text-sm font-semibold">{dialogMode ? (focusedAnnotationId ? "编辑批注" : "新增批注") : compact ? "当前批注" : "当前片段批注"}</div>
             <div className="mt-0.5 truncate text-xs text-muted-foreground">
               {segment
                 ? `${segmentTypeLabel(segment.segment_type)} · ${pageLabel(segment.page_idx)}`
@@ -392,13 +386,13 @@ export function SegmentAnnotationEditor({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <ReadingExportButton entryId={sourceEntryId} workspaceRoot={workspaceRoot} compact
+            {!dialogMode && <ReadingExportButton entryId={sourceEntryId} workspaceRoot={workspaceRoot} compact
               scope={{ kinds: ['annotation'], item_ids: currentSegmentAnnotations.map((item) => `annotation:${item.annotation_id}`) }}
               scopeLabel="导出当前片段批注" disabled={busy || dirty || !segment || currentSegmentAnnotations.length === 0}
-              disabledReason={dirty ? '请先保存批注再导出' : busy ? '请等待保存完成' : '当前片段没有已保存批注'} preselectScope />
+              disabledReason={dirty ? '请先保存批注再导出' : busy ? '请等待保存完成' : '当前片段没有已保存批注'} preselectScope />}
             {busy ? <Badge variant="outline">保存中</Badge> : null}
             {!busy && dirty ? <Badge variant="secondary">未保存</Badge> : null}
-            {!busy && !dirty ? (
+            {!dialogMode && !busy && !dirty ? (
               <Badge variant="outline">
                 {currentSegmentAnnotations.length} 条
               </Badge>
@@ -417,7 +411,7 @@ export function SegmentAnnotationEditor({
           </div>
         </div>
 
-        {!compact && <ReaderModeSwitch
+        {showModeSwitch && <ReaderModeSwitch
           className="mt-2"
           items={[
             { label: "片段笔记", value: "segment" },
@@ -491,7 +485,7 @@ export function SegmentAnnotationEditor({
                           annotation={annotation}
                           key={annotation.annotation_id}
                           selected={isSelected}
-                          onDelete={() => setDeleteTarget(annotation)}
+                          onDelete={() => remove(annotation)}
                           onEdit={() => startEditAnnotation(annotation)}
                           onSelect={() => {
                             setSelectedAnnotationId(annotation.annotation_id);
@@ -506,25 +500,26 @@ export function SegmentAnnotationEditor({
             </section>
           </div>
         ) : (
-          <div className="grid min-h-full min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-2">
-            <SegmentSourceContextPreview
+          <div className={cn("grid min-h-full min-w-0 gap-2", compact ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]")}>
+            {!compact && <SegmentSourceContextPreview
               defaultExpanded={sourceInitiallyExpanded}
               highlightSelections={highlightSelections}
               pdfDocument={pdfDocument}
               segment={segment}
               sourceEntryId={sourceEntryId}
               workspaceRoot={workspaceRoot}
-            />
+            />}
               <AnnotationForm
                 busy={busy || recovery.loading || Boolean(recovery.pending)}
                 draft={draft}
                 paperProps={annotationPaperProps(editingAnnotation ?? draft)}
                 mode={editorMode}
                 selectionScoped={Boolean(editingAnnotation?.text_selection)}
-              onCancel={cancelEditing}
+                quote={dialogMode ? editingAnnotation?.text_selection?.text : undefined}
+              onCancel={dialogMode ? undefined : cancelEditing}
               onDelete={
                 editingAnnotation
-                  ? () => setDeleteTarget(editingAnnotation)
+                  ? () => remove(editingAnnotation)
                   : undefined
               }
               onDraftChange={setDraft}
@@ -533,7 +528,7 @@ export function SegmentAnnotationEditor({
         )}
       </div>
 
-      <div className="flex min-w-0 items-center justify-between gap-2 border-t bg-muted/30 px-3 py-2">
+      {!dialogMode && <div className="flex min-w-0 items-center justify-between gap-2 border-t bg-muted/30 px-3 py-2">
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {editorMode === "create"
             ? "正在创建当前片段的新批注"
@@ -569,20 +564,25 @@ export function SegmentAnnotationEditor({
             </Button>
           </div>
         )}
-      </div>
+      </div>}
 
-      <DeleteAnnotationDialog
-        busy={busy}
-        target={deleteTarget}
-        onConfirm={confirmDelete}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDeleteTarget(null);
-          }
-        }}
-      />
+      <DestructiveActionDialog open={Boolean(deleteTarget)} title="删除批注" busy={busy}
+        description="删除会丢弃尚未保存的修改。撤销只能恢复上次保存的内容。"
+        subject={deleteTarget?.content.slice(0, 120) || "这条批注将被删除。"}
+        confirmLabel="删除" onConfirm={() => { if (deleteTarget) remove(deleteTarget, true); }} onCancel={() => setDeleteTarget(null)} />
     </aside>
   );
+  if (!dialogMode) return content;
+  return <RecordEditorDialog title={focusedAnnotationId ? "编辑批注" : "新增批注"}
+    dirty={dirty} busy={busy} onClose={onClose}
+    onDiscard={() => { cancelEditing(); onClose(); }}
+    onSave={async () => {
+      if (!canSave || recovery.pending || recovery.loading || !await saveDraft()) return false;
+      onClose();
+      return true;
+    }}>
+    {content}
+  </RecordEditorDialog>;
 }
 
 function AnnotationCard({
@@ -611,6 +611,12 @@ function AnnotationCard({
       onClick={onSelect}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
+        if (event.key === "Delete" && !event.repeat) {
+          event.preventDefault();
+          event.stopPropagation();
+          onDelete();
+          return;
+        }
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         onSelect();
@@ -637,7 +643,7 @@ function AnnotationCard({
           <Button
             className="text-muted-foreground hover:text-destructive"
             size="icon-xs"
-            title="删除批注"
+            title="删除批注" aria-label="删除批注"
             type="button"
             variant="ghost"
             onClick={(event) => {
@@ -653,7 +659,7 @@ function AnnotationCard({
         {annotation.content}
       </div>
       {annotation.text_selection?.text ? (
-        <div className="line-clamp-3 rounded border-l-2 border-amber-300 bg-amber-50/70 px-2 py-1 text-xs leading-5 text-muted-foreground">
+        <div className="line-clamp-3 rounded border-l-2 border-warning-border bg-warning-surface px-2 py-1 text-xs leading-5 text-muted-foreground">
           “{annotation.text_selection.text}”
         </div>
       ) : null}
@@ -670,6 +676,7 @@ function AnnotationForm({
   paperProps,
   mode,
   selectionScoped,
+  quote,
   onCancel,
   onDelete,
   onDraftChange,
@@ -679,7 +686,8 @@ function AnnotationForm({
   paperProps: ReturnType<typeof annotationPaperProps>;
   mode: Exclude<EditorMode, "idle">;
   selectionScoped: boolean;
-  onCancel: () => void;
+  quote?: string;
+  onCancel?: () => void;
   onDelete?: () => void;
   onDraftChange: (
     draft: AnnotationDraft | ((current: AnnotationDraft) => AnnotationDraft),
@@ -688,10 +696,12 @@ function AnnotationForm({
   const selectedType = getAnnotationTypeDefinition(draft.kind);
 
   return (
-    <section {...paperProps} className="grid min-h-full grid-rows-[auto_auto_minmax(0,1fr)] gap-3 rounded-md border bg-white p-3">
+    <section {...paperProps} className="grid min-h-full grid-rows-[auto_auto_minmax(0,1fr)] gap-3 rounded-md border bg-card p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground">
+          {quote ? <blockquote className="line-clamp-3 border-l-2 border-primary/40 pl-3 text-sm leading-6 text-muted-foreground">
+            {quote}
+          </blockquote> : onCancel ? <><div className="text-sm font-semibold text-foreground">
             {mode === "create"
               ? "新建片段批注"
               : selectionScoped
@@ -702,7 +712,7 @@ function AnnotationForm({
             {selectionScoped
               ? "这条批注作用于选中的文字，可补充说明、类型和重要性。"
               : "这条批注作用于整个片段。先选类型和重要性，再写批注正文。"}
-          </div>
+          </div></> : <span className="text-xs text-muted-foreground">整段批注</span>}
         </div>
         <div className="flex items-center gap-1">
           {onDelete ? (
@@ -710,7 +720,7 @@ function AnnotationForm({
               className="text-muted-foreground hover:text-destructive"
               disabled={busy}
               size="icon-sm"
-              title="删除批注"
+              title="删除批注" aria-label="删除批注"
               type="button"
               variant="ghost"
               onClick={onDelete}
@@ -718,7 +728,7 @@ function AnnotationForm({
               <Trash2 size={14} aria-hidden="true" />
             </Button>
           ) : null}
-          <Button
+          {onCancel && <Button
             disabled={busy}
             size="icon-sm"
             title="取消"
@@ -727,7 +737,7 @@ function AnnotationForm({
             onClick={onCancel}
           >
             <X size={14} aria-hidden="true" />
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -748,6 +758,8 @@ function AnnotationForm({
                       : "border-border bg-muted/20 text-foreground",
                   )}
                   key={item.id}
+                  disabled={busy}
+                  aria-pressed={selected}
                   title={item.description}
                   type="button"
                   onClick={() =>
@@ -765,10 +777,10 @@ function AnnotationForm({
           <div className="text-xs font-medium text-muted-foreground">
             重要性
           </div>
-          <StarRating
+          <ImportanceRating disabled={busy}
             value={draft.importance}
             onChange={(importance) =>
-              onDraftChange((current) => ({ ...current, importance }))
+              !busy && onDraftChange((current) => ({ ...current, importance }))
             }
           />
         </div>
@@ -782,6 +794,7 @@ function AnnotationForm({
         <span>批注内容</span>
         <Textarea
           className="min-h-[220px] resize-y px-3 text-sm leading-6"
+          disabled={busy}
           placeholder="写下你对这个片段的理解、问题、方法亮点或后续动作..."
           value={draft.content}
           onChange={(event) =>
@@ -793,132 +806,6 @@ function AnnotationForm({
         />
       </label>
     </section>
-  );
-}
-
-function StarRating({
-  value,
-  onChange,
-}: {
-  value: AnnotationImportance;
-  onChange: (importance: AnnotationImportance) => void;
-}) {
-  const rank = annotationImportanceRank(value);
-
-  return (
-    <div className="flex items-center gap-2">
-      <div className="inline-flex rounded-md border bg-muted/20 px-2 py-1">
-        {IMPORTANCE_OPTIONS.map((item) => {
-          const itemRank = annotationImportanceRank(item.value);
-          return (
-            <button
-              className="grid size-7 place-items-center rounded text-amber-500 transition-colors hover:bg-amber-100"
-              key={item.value}
-              title={item.label}
-              type="button"
-              onClick={() => onChange(item.value)}
-              onMouseEnter={() => onChange(item.value)}
-            >
-              <Star
-                className={
-                  itemRank <= rank ? "fill-current" : "text-muted-foreground/35"
-                }
-                size={17}
-                aria-hidden="true"
-              />
-            </button>
-          );
-        })}
-      </div>
-      <span className="text-xs font-medium text-muted-foreground">
-        {annotationImportanceLabel(value)}
-      </span>
-    </div>
-  );
-}
-
-function DeleteAnnotationDialog({
-  busy,
-  target,
-  onConfirm,
-  onOpenChange,
-}: {
-  busy: boolean;
-  target: Annotation | null;
-  onConfirm: () => void;
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <Dialog open={Boolean(target)} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <AlertTriangle size={16} aria-hidden="true" />
-            删除批注
-          </DialogTitle>
-          <DialogDescription>
-            确认后会进入短暂倒计时，在右下角通知中仍可撤销。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="rounded-md border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm leading-6 text-destructive">
-          {target?.content.slice(0, 120) || "这条批注将被删除。"}
-        </div>
-        <DialogFooter>
-          <Button
-            disabled={busy}
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            取消
-          </Button>
-          <Button
-            disabled={busy}
-            type="button"
-            variant="destructive"
-            onClick={onConfirm}
-          >
-            <Trash2 size={14} aria-hidden="true" />
-            删除
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AnnotationTypeBadge({ label }: { label: string }) {
-  return (
-    <span className="inline-flex items-center rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold text-primary">
-      {label}
-    </span>
-  );
-}
-
-function annotationDisplayLabel(annotation: Annotation) {
-  if (annotation.text_selection) {
-    return annotation.content.trim() ? "选区批注" : "高亮";
-  }
-  return annotationKindLabel(annotation.kind);
-}
-
-function ImportanceBadge({ importance }: { importance: AnnotationImportance }) {
-  const rank = annotationImportanceRank(importance);
-
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/50 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700">
-      {annotationImportanceLabel(importance)}
-      <span className="inline-flex items-center gap-0.5">
-        {[1, 2, 3].map((item) => (
-          <Star
-            className={item <= rank ? "fill-current" : "text-amber-300/40"}
-            key={item}
-            size={10}
-            aria-hidden="true"
-          />
-        ))}
-      </span>
-    </span>
   );
 }
 

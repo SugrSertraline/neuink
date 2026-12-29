@@ -9,6 +9,30 @@ export function ReaderSurfaceFrame({ toolbar, children, className }: {
   const frameRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const { appearance } = useAppearance();
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame?.classList.contains('pdf-reader-surface')) return;
+    const find = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) ||
+          event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f' || !frame.getClientRects().length) return;
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest('[contenteditable="true"],textarea,[role="dialog"],[role="menu"]')) return;
+      if (!frame.contains(target)) {
+        if (target !== document.body) return;
+        const visible = Array.from(document.querySelectorAll('[data-reader-frame]')).filter(el => el.getClientRects().length);
+        if (visible.length !== 1 || visible[0] !== frame) return;
+      }
+      const control = toolbarRef.current?.querySelector<HTMLElement>('[data-reader-find]');
+      if (!control || control.matches(':disabled')) return;
+      event.preventDefault();
+      if (control instanceof HTMLInputElement) {
+        control.focus();
+        control.select();
+      } else control.click();
+    };
+    document.addEventListener('keydown', find);
+    return () => document.removeEventListener('keydown', find);
+  }, []);
 
   useLayoutEffect(() => {
     const frame = frameRef.current, toolbar = toolbarRef.current;

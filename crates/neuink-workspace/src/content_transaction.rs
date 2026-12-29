@@ -39,7 +39,7 @@ struct Transaction {
 pub(crate) fn sync_entity_keys(
     raw: &serde_json::Value,
 ) -> Result<BTreeSet<String>, WorkspaceError> {
-    let transaction: Transaction = serde_json::from_value(raw.clone())?;
+    let transaction = Transaction::deserialize(raw)?;
     if transaction.version != 1 || transaction.changes.is_empty() {
         return Err(failure("本地保存记录格式不兼容，未确认同步交接"));
     }

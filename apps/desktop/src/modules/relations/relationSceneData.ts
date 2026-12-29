@@ -6,6 +6,9 @@ export type SceneLink = LinkObject<SceneNode> & { data: RelationEdge };
 export type SceneData = { nodes: SceneNode[]; links: SceneLink[] };
 export type NodeProjection = { id: string; x: number; y: number; visible: boolean; depth: number };
 
+export const branchTokens = ['--chart-1', '--relation-violet', '--chart-4', '--relation-coral', '--chart-2', '--relation-berry'];
+export const branchToken = (index: number) => branchTokens[index % branchTokens.length];
+
 /** The force engine mutates its inputs; domain objects and saved evidence stay untouched. */
 export function sceneData(graph: RelationGraph, previous: SceneNode[] = []): SceneData {
   const cache = new Map(previous.map(node => [node.id, node]));

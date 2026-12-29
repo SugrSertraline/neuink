@@ -134,6 +134,8 @@ export function useSegmentNoteDraft({
       selectedSegment &&
       logicalSegmentUid(selectedSegment) === logicalSegmentUid(segment)
     ) {
+      // Continued paragraphs share a draft but have distinct physical anchors.
+      if (selectedSegment.uid !== segment.uid) setSelectedSegment(segment);
       return true;
     }
     if (

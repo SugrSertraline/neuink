@@ -13,19 +13,19 @@ export function home(pages) {
     <p class="eyebrow">LOCAL FIRST · READING WORKSPACE</p>
     <h1>从读懂一篇论文，<br>到积累自己的<span>知识。</span></h1>
     <p class="home-lead">把翻译、阅读、笔记与 AI 放在同一个本地工作台。接入 MinerU 与 Zotero，继续使用已有资料，按需要选择解析服务和大模型。</p>
-    <div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 便携版 ↗</a><a class="button secondary" href="${repo}/releases/tag/build-20261118.234832">GitHub Releases ↗</a><a class="button secondary" href="start.html">开始使用 →</a></div>
-    <p class="hero-note">Windows 10 / 11 x64 · 本地阅读无需登录 · 云端同步按需开启</p>
+    <div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 预览版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a><a class="button secondary" href="start.html">开始使用 →</a></div>
+    <p class="hero-note">0.1.5-alpha.1 · Windows 10 / 11 x64 · 本地阅读无需登录</p>
     <figure class="home-overview"><a href="assets/diagrams/neuink-feature-overview.png" aria-label="查看 Neuink 功能总览原图"><img src="assets/diagrams/neuink-feature-overview.png" width="1672" height="941" fetchpriority="high" decoding="async" alt="Neuink 功能总览：翻译与双语、MinerU 与 Zotero 接入、阅读与来源笔记、自选大模型与 Codex、本地保存及可选同步"></a></figure>
   </section>
 
   <section class="home-feature section" id="translation" aria-labelledby="translation-title">
-    <div class="home-feature-copy"><p class="eyebrow">01 / 多种翻译</p><h2 id="translation-title">从一个单词，到整篇论文。</h2><p>查询单词、划词翻译、翻译段落与全文，也可以逐句对照。保留 PDF 原始版式，或在重排视图中切换原文、译文和双语。</p><p>小牛、DeepL、Azure、Qwen-MT 及自配大模型可按需选择，不同翻译场景也可以使用不同来源。</p><a class="text-link" href="translation.html">了解翻译与对照阅读 →</a></div>
+    <div class="home-feature-copy"><p class="eyebrow">01 / 多种翻译</p><h2 id="translation-title">从一个单词，到整篇论文。</h2><p>查询单词、划词翻译、翻译段落与全文，也可以逐句对照。保留 PDF 原始版式，或在重排视图中切换原文、译文和双语。</p><p>小牛翻译与东北大学接口可以分别配置。划词、段落和全文翻译也能各自选择 DeepL、Azure、Qwen-MT 或已配置的大模型。</p><a class="text-link" href="translation.html">了解翻译与对照阅读 →</a></div>
     ${shot('current-translation-parallel.png', 'Neuink 中论文的原文和译文对照阅读界面', '原文与译文并排阅读，在同一个工作台核对细节。')}
     ${shot('current-selection-translation.png', '阅读论文时选中文字并查看翻译', '选中文字，查看翻译和上下文。')}
   </section>
 
   <section class="home-feature section" id="sources" aria-labelledby="sources-title">
-    <div class="home-feature-copy"><p class="eyebrow">02 / MINERU × ZOTERO</p><h2 id="sources-title">已有资料，接着阅读。</h2><p>导入 MinerU 解析结果，为重排阅读、翻译与来源笔记提供结构化内容；也可选择兼容的自建服务或已部署后端的账号解析队列。</p><p>连接本机 Zotero 后浏览来源与笔记。只有主动导入的条目才成为 Neuink 的独立本地副本。</p><div class="home-links"><a class="text-link" href="import.html">了解解析与导入 →</a><a class="text-link" href="zotero.html">了解 Zotero 接入 →</a></div></div>
+    <div class="home-feature-copy"><p class="eyebrow">02 / MINERU × ZOTERO</p><h2 id="sources-title">已有资料，接着阅读。</h2><p>导入 MinerU 解析结果，为重排阅读、翻译与来源笔记提供结构化内容；也可在 PDF 解析设置中选择 MinerU 官方服务、NeuInk 账号、OXR 或 SoMark。</p><p>连接本机 Zotero 后浏览来源与笔记。只有主动导入的条目才成为 Neuink 的独立本地副本。</p><div class="home-links"><a class="text-link" href="import.html">了解解析与导入 →</a><a class="text-link" href="zotero.html">了解 Zotero 接入 →</a></div></div>
     ${shot('current-mineru-source.png', 'Neuink 中的 MinerU 结果来源界面', '读取已解析的 MinerU 结果，再选择需要的论文导入。')}
     ${shot('current-zotero-source.png', 'Neuink 中的 Zotero 来源界面', '浏览已有 Zotero 资料，按需导入本地。')}
   </section>
@@ -53,5 +53,5 @@ export function home(pages) {
   </div><a class="text-link" href="screenshots.html">查看图文使用教程 →</a></section>
 
   <section class="directory-section" id="features"><div class="section directory"><div class="directory-heading"><div><p class="eyebrow">完整功能手册</p><h2>每一个功能，<br>都有具体的用法。</h2></div><p>从入口到操作，从结果到边界。<br>${pages.length} 篇专题指南，按你的任务逐步阅读。</p></div><div class="directory-grid">${groups.map((group, i) => `<section class="directory-group"><h3><span>${String(i + 1).padStart(2, '0')}</span>${esc(group)}</h3>${pages.filter(p => p.group === group).map(p => `<a href="${esc(p.id)}.html"><strong>${esc(p.title)}<span>↗</span></strong><p>${esc(p.description)}</p></a>`).join('')}</section>`).join('')}</div></div></section>
-  <section class="section closing"><p class="eyebrow">从一篇论文开始</p><h2>让每次阅读，<br>成为可以继续的研究。</h2><div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 便携版 ↗</a><a class="button secondary" href="${repo}/releases/tag/build-20261118.234832">GitHub Releases ↗</a></div><p>支持 Windows 10 / 11 x64。更新前请备份并保留自己的 data 文件夹。</p></section>`;
+  <section class="section closing"><p class="eyebrow">从一篇论文开始</p><h2>让每次阅读，<br>成为可以继续的研究。</h2><div class="hero-actions"><a class="button primary" href="${portable}">下载 Windows 预览版 ↗</a><a class="button secondary" href="updates.html">本版更新与校验 →</a></div><p>支持 Windows 10 / 11 x64。更新前请备份并保留自己的 data 文件夹。</p></section>`;
 }

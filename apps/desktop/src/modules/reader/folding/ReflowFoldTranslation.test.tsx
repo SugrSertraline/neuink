@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { AnnotationDeleteContext } from '@/modules/annotations/components/QuickAnnotationDelete';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ToastContext } from '@/shared/hooks/useToast';
@@ -35,7 +36,7 @@ function fixture(level: FoldLevel, mode: 'source' | 'bilingual', value: FoldReco
   const fold = { level, overrides: override ? { p: override } : {}, records: { p: value }, setOverride: noop, setLevel: noop, running: false, title: 'Paper' } as unknown as FoldReader;
   return <TooltipProvider><ToastContext.Provider value={{ notify: () => 'test', dismiss: noop }}><FoldReaderProvider value={fold}>
     <ReflowSegmentGroupView active={false} flashed={false} entryId="e" workspaceRoot="fixture" hoverPreviewEnabled={false} pdfDocument={null}
-      reflowTranslationMode={mode} segmentGroup={group} annotationsBySegmentUid={new Map([['p', [{} as Annotation]]])} notesBySegmentUid={new Map()}
+      reflowTranslationMode={mode} segmentGroup={group} annotationsBySegmentUid={new Map([['p', [{ annotation_id: 'a1', content: 'comment' } as Annotation]]])} notesBySegmentUid={new Map()}
       translationBySegmentUid={new Map([['p', full]])} sourceLinkCountBySegmentUid={new Map()} sourceBacklinksBySegmentUid={{}}
       onActivateSegment={noop} onOpenSegmentAnnotation={noop} onOpenSegmentNote={noop} onPreviewChange={noop} onRequirePdfDocument={noop}
       onHideSegment={noop} onCopyContent={noop} onCopySourceLink={noop} onOpenSourceBacklink={noop} />
@@ -61,9 +62,14 @@ it('shows the matching Chinese level and never substitutes a stale or full trans
 });
 
 it('keeps Annotation and MinerU metadata in the right-side group without an AI badge', () => {
-  const { container } = render(fixture('key', 'source'));
+  const remove = vi.fn();
+  const { container } = render(<AnnotationDeleteContext.Provider value={remove}>
+    {fixture('key', 'source')}
+  </AnnotationDeleteContext.Provider>);
   const trailing = container.querySelector('[data-reflow-metadata-trailing]')!;
-  expect(trailing.textContent).toContain('Annotation 1');
+  expect(trailing.textContent).toContain('批注 1');
+  fireEvent.click(screen.getByRole('button', { name: '删除批注' }));
+  expect(remove).toHaveBeenCalledWith('a1');
   expect(trailing.textContent).toContain('MinerU: text');
   expect(trailing.className).toContain('ml-auto');
   expect(container.querySelector('[data-slot="badge"]')?.parentElement?.textContent).not.toContain('AI 生成');

@@ -9,6 +9,8 @@ import {
   SourceSnapshotPreview,
 } from "@/shared/components/SourceSnapshotPreview";
 import type { Annotation, SourceSegment } from "@/shared/types/domain";
+import { visualComponentKey } from './buildReflowBlocks';
+import { BilingualHeadingPreview } from '../BilingualHeading';
 
 import {
   segmentDisplayLabel,
@@ -71,8 +73,11 @@ export function ReflowSourcePreview({
 
   const showNotePreview = showNote && Boolean(noteText?.trim());
   const showAnnotationPreview = showAnnotation && annotations.length > 0;
-  const showTranslationPreview = showTranslation && Boolean(translatedText?.trim());
-  if (!showOriginal && !showNotePreview && !showAnnotationPreview && !showTranslationPreview) {
+  const figure = visualComponentKey(segment) === 'figure';
+  const showOriginalPreview = !figure && showOriginal;
+  const showTranslationPreview = !figure && showTranslation && Boolean(translatedText?.trim());
+  const headingTranslation = segment.segment_type === 'heading' && showOriginalPreview && showTranslationPreview ? translatedText : null;
+  if (!showOriginalPreview && !showNotePreview && !showAnnotationPreview && !showTranslationPreview) {
     return null;
   }
 
@@ -88,7 +93,9 @@ export function ReflowSourcePreview({
         <span className="text-muted-foreground">片段</span>
       </div>
       <div className="grid min-w-0 gap-3 p-3 text-muted-foreground">
-        {showOriginal ? (
+        {headingTranslation ? (
+          <BilingualHeadingPreview segment={segment} translation={headingTranslation} sourceEntryId={sourceEntryId} workspaceRoot={workspaceRoot} />
+        ) : showOriginalPreview ? (
           <PreviewSection label="解析后原文">
             <ReflowSourcePreviewContent
               relatedImagePath={relatedImagePath}
@@ -99,7 +106,7 @@ export function ReflowSourcePreview({
             />
           </PreviewSection>
         ) : null}
-        {showTranslationPreview && translatedText ? (
+        {!headingTranslation && showTranslationPreview && translatedText ? (
           <PreviewSection label="译文">
             <SourceSnapshotPreview
               allowScroll

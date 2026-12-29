@@ -1,4 +1,5 @@
 import type { FoldRecord } from '@/shared/ipc/foldingApi';
+import { hasTranslationText } from '../translation/translationEligibility';
 
 export const FOLD_TRANSLATION_LEVELS = ['brief', 'key', 'takeaway', 'topic'] as const;
 export type FoldTranslationLevel = typeof FOLD_TRANSLATION_LEVELS[number];
@@ -19,6 +20,7 @@ export function missingFoldTranslationTasks(record: FoldRecord): Array<{ level: 
   const targets: FoldTranslationLanguage[] = language === 'zh' ? ['en'] : language === 'en' ? ['zh'] : ['zh', 'en'];
   return FOLD_TRANSLATION_LEVELS.flatMap(level => {
     const source = level === 'brief' ? record.brief.join(' ') : record[level];
+    if (!hasTranslationText(source)) return [];
     return targets.filter(target => {
       const saved = record.translations?.[foldTranslationKey(level, target)];
       return !saved?.translated_text.trim() || saved.source_text !== source;

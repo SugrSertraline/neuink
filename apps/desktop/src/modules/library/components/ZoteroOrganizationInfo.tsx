@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,6 +24,7 @@ export function ZoteroOrganizationInfo({ organization, tagPaths, tags, onAddTagP
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const announce = useActionNotice(setNotice);
   const sourceTags = [...new Set(organization.flatMap(source => source.tags))];
   const collections = [...new Set(organization.flatMap(source => source.collections))];
   const hiddenCount = compact ? Math.max(0, collections.length - 2) + Math.max(0, sourceTags.length - 3) : 0;
@@ -39,7 +41,7 @@ export function ZoteroOrganizationInfo({ organization, tagPaths, tags, onAddTagP
       setError('请输入有效的标签路径，层级用 / 分隔，名称不能包含逗号或换行。'); return;
     }
     pending.current = true; setBusy(true); setError(null);
-    try { await onAddTagPath(normalized); setNotice(draft ? `已加入标签草稿，保存条目后生效：${normalized}` : `已添加到我的标签：${normalized}`); setSelected(null); }
+    try { await onAddTagPath(normalized); announce(draft ? `已加入标签草稿，保存条目后生效：${normalized}` : `已添加到我的标签：${normalized}`); setSelected(null); }
     catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
     finally { pending.current = false; setBusy(false); }
   };

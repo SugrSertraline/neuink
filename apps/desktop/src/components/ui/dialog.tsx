@@ -38,7 +38,7 @@ const DialogOverlay = React.forwardRef<
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-[var(--z-dialog)] bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-[var(--z-dialog)] bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-[3px] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       ref={ref}
@@ -51,12 +51,14 @@ function DialogContent({
   className,
   children,
   overlayClassName,
-  showCloseButton = true,
+  closeDisabled = false,
+  closeLabel = "关闭对话框",
   layout = "default",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   overlayClassName?: string
-  showCloseButton?: boolean
+  closeDisabled?: boolean
+  closeLabel?: string
   /** Stable viewport-bounded frame with DialogBody as its only scroll owner. */
   layout?: "default" | "bounded"
 }) {
@@ -73,21 +75,29 @@ function DialogContent({
           className
         )}
         {...props}
+        onEscapeKeyDown={event => {
+          if (closeDisabled) event.preventDefault()
+          else props.onEscapeKeyDown?.(event)
+        }}
+        onInteractOutside={event => {
+          if (closeDisabled) event.preventDefault()
+          else props.onInteractOutside?.(event)
+        }}
       >
         <OverlayLayerProvider value="dialog-popover">{children}</OverlayLayerProvider>
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
-            <Button
-              variant="ghost"
-              className="absolute top-2 right-2"
-              size="icon-sm"
-            >
-              <XIcon
-              />
-              <span className="sr-only">Close</span>
-            </Button>
-          </DialogPrimitive.Close>
-        )}
+        <DialogPrimitive.Close data-slot="dialog-close" asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            className="absolute top-2 right-2 z-10"
+            size="icon-sm"
+            aria-label={closeLabel}
+            title={closeLabel}
+            disabled={closeDisabled}
+          >
+            <XIcon aria-hidden="true" />
+          </Button>
+        </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPortal>
   )
@@ -103,7 +113,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2 pr-8", className)}
       {...props}
     />
   )
@@ -129,7 +139,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">关闭</Button>
         </DialogPrimitive.Close>
       )}
     </div>

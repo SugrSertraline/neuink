@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyCardError, generatePaperCards, parseCardRelations, parseCardSuggestions } from './generateCards';
+import { modelTaskOutputTokens } from '@/modules/assistant/sdk/contextBudget';
 import { researchPatterns } from './patterns/researchPatterns';
 
 const mocks = vi.hoisted(() => ({ settings: vi.fn(), read: vi.fn(), run: vi.fn() }));
@@ -28,9 +29,9 @@ describe('model generated card validation', () => {
   });
   it('keeps only known pattern matches on method components', () => {
     const cards = parseCardSuggestions({ cards: [
-      { kind: 'component', title: '组件', body: '机制', pattern_ids: ['heterogeneous_decomposition', 'invented_pattern'] },
-      { kind: 'problem', title: '问题', body: '困难', pattern_ids: ['heterogeneous_decomposition'] }
-    ] }, '', sources, 'paper');
+      { kind: 'component', title: '组件', body: '机制', source_markers: ['S1'], pattern_ids: ['heterogeneous_decomposition', 'invented_pattern'] },
+      { kind: 'problem', title: '问题', body: '困难', source_markers: ['S1'], pattern_ids: ['heterogeneous_decomposition'] }
+    ] }, '[S1] segment_uid: seg-1\n原文', sources, 'paper');
     expect(cards[0].pattern_ids).toEqual(['heterogeneous_decomposition']);
     expect(cards[1].pattern_ids).toEqual([]);
   });
@@ -109,5 +110,50 @@ describe('model generated card validation', () => {
     controller.abort();
     await expect(request).rejects.toBeDefined();
     expect(mocks.run).not.toHaveBeenCalled();
+  });
+});
+
+describe('full paper rescans', () => {
+  const markdown = `[S1] segment_uid: seg-1\n${'原文'.repeat(6000)}`;
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.settings.mockResolvedValue({ assistant_profile: { model: 'model', max_context_length: 8000 } });
+    mocks.read.mockResolvedValue({ entry_title: '论文', parsed_segment_count: 1, markdown, sources });
+  });
+
+  it('includes a bounded coverage prefix in the budget without dropping paper text', async () => {
+    mocks.run.mockResolvedValue({ cards: [], relations: [] });
+    const signal = new AbortController().signal;
+    await generatePaperCards('root', 'paper', signal);
+    const baseCalls = mocks.run.mock.calls.length;
+    mocks.run.mockClear();
+    const existing = Array.from({ length: 30 }, (_, i) => ({ kind: 'method' as const, title: `已有标题 ${i}`, body: '已覆盖的摘要'.repeat(150) }));
+    await expect(generatePaperCards('root', 'paper', signal, undefined, existing)).resolves.toMatchObject({ cards: [], relations: [], partial: false });
+    expect(mocks.run.mock.calls.length).toBeGreaterThan(baseCalls);
+    const prompts = mocks.run.mock.calls.map(([args]) => {
+      const prefix = args.prompt.split('已入库卡片')[1].split(/第 \d+\/\d+ 批/)[0] as string;
+      expect(prefix.length + '已入库卡片'.length).toBeLessThanOrEqual(2400);
+      expect(prefix).toContain('已有标题 0');
+      expect(prefix).not.toContain('已有标题 29');
+      expect(modelTaskOutputTokens({ maxContextLength: 8000, maxOutputTokens: 8000, system: args.system, prompt: args.prompt })).toBeGreaterThan(1000);
+      return args.prompt.split('[S1] segment_uid: seg-1\n')[1];
+    });
+    expect(prompts.join('')).toBe('原文'.repeat(6000));
+  });
+
+  it.each([
+    { output: undefined, error: '请求失败' },
+    { output: '{malformed', error: '返回格式' },
+    { output: { cards: [{ kind: 'method', title: '无来源', body: '正文', source_markers: ['S99'] }] }, error: '没有带来源' },
+  ])('recognizes failed batches despite successful empty batches ($error)', async ({ output, error }) => {
+    if (output === undefined) mocks.run.mockRejectedValueOnce(new Error(error));
+    else mocks.run.mockResolvedValueOnce(output);
+    mocks.run.mockResolvedValue({ cards: [] });
+    await expect(generatePaperCards('root', 'paper', new AbortController().signal)).resolves.toMatchObject({ cards: [], partial: true });
+  });
+
+  it('throws when every batch returns malformed output', async () => {
+    mocks.run.mockResolvedValue({ relations: [] });
+    await expect(generatePaperCards('root', 'paper', new AbortController().signal)).rejects.toThrow('返回格式');
   });
 });

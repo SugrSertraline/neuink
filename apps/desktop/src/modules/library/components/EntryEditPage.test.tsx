@@ -20,6 +20,45 @@ function page(props: Partial<React.ComponentProps<typeof EntryEditPage>> = {}) {
 }
 
 describe('entry page editing', () => {
+  it('edits tag chips and clears ratings while leaving legacy and hidden values intact', async () => {
+    vi.mocked(readFieldDefinitions).mockResolvedValueOnce([
+      { name: 'CCF 等级', kind: 'select', hidden: false, options: ['A', 'B'] },
+      { name: '备注', kind: 'text', hidden: true, options: [] },
+    ]);
+    const onUpdateEntry = vi.fn();
+    const view = render(page({ focusTags: true, onUpdateEntry, entry: { ...entry,
+      fields: { 'CCF 等级': 'A', 收录情况: '["SCI","EI"]', 备注: '已隐藏' } } }));
+    const input = view.getByLabelText('我的标签');
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: '研究/实验' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(view.getByRole('button', { name: '移除标签 研究/实验' })).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: '移除标签 研究' }));
+    fireEvent.click(await view.findByRole('button', { name: '清空CCF 等级' }));
+    expect(view.getByText('SCI、EI')).toBeTruthy();
+    expect(view.queryByText('已隐藏')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(onUpdateEntry).toHaveBeenCalledWith(entry.id, {
+      title: entry.title, fields: { 收录情况: '["SCI","EI"]', 备注: '已隐藏' }, tagPaths: ['研究/实验'],
+    }));
+  });
+
+  it('places both lookup actions with the fields and recovers them together after a single retry', async () => {
+    vi.mocked(readFieldDefinitions).mockClear().mockRejectedValueOnce(new Error('读取失败'));
+    const view = render(page());
+    const fields = view.getByRole('region', { name: '条目属性' });
+    const lookup = view.getByRole('button', { name: '在线查找属性' }) as HTMLButtonElement;
+    const ai = view.getByRole('button', { name: 'AI 补全属性' }) as HTMLButtonElement;
+    expect(fields.contains(lookup) && fields.contains(ai)).toBe(true);
+    expect(fields.contains(view.getByRole('button', { name: '保存修改' }))).toBe(false);
+    const retry = await view.findByRole('button', { name: '重试读取' });
+    expect(readFieldDefinitions).toHaveBeenCalledOnce();
+    expect(lookup.disabled && ai.disabled).toBe(true);
+    fireEvent.click(retry);
+    await waitFor(() => expect(lookup.disabled || ai.disabled).toBe(false));
+    expect(readFieldDefinitions).toHaveBeenCalledTimes(2);
+  });
+
   it('puts verified lookup results into the draft without overwriting and saves only on request', async () => {
     vi.mocked(readFieldDefinitions).mockResolvedValue([
       { name: 'DOI', kind: 'text', hidden: false, options: [] },
@@ -32,7 +71,7 @@ describe('entry page editing', () => {
     fireEvent.click(view.getByRole('button', { name: '查找' }));
     fireEvent.click(await view.findByRole('button', { name: '填充空白' }));
     expect(onUpdateEntry).not.toHaveBeenCalled();
-    fireEvent.click(view.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
     fireEvent.keyDown(view.getByLabelText('标题'), { key: 's', ctrlKey: true });
     await waitFor(() => expect(onUpdateEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({ fields: expect.objectContaining({ DOI: '10.123/example', 发表年份: '2024' }) })));
     vi.mocked(readFieldDefinitions).mockReset().mockResolvedValue([]); vi.mocked(runResearchTool).mockReset();
@@ -45,7 +84,9 @@ describe('entry page editing', () => {
     fireEvent.click(view.getByRole('button', { name: '添加标签 来源标签 到我的标签' }));
     fireEvent.click(view.getByRole('button', { name: '确认添加' }));
     await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
-    expect(view.getByLabelText('我的标签')).toHaveProperty('value', '研究, 来源标签');
+    expect(view.getByRole('button', { name: '移除标签 研究' })).toBeTruthy();
+    expect(view.getByRole('button', { name: '移除标签 来源标签' })).toBeTruthy();
+    expect(view.getByLabelText('我的标签')).toHaveProperty('value', '');
     expect(onUpdateEntry).not.toHaveBeenCalled();
     fireEvent.keyDown(view.getByLabelText('标题'), { key: 's', ctrlKey: true });
     await waitFor(() => expect(onUpdateEntry).toHaveBeenCalledWith(entry.id, expect.objectContaining({ title: '未保存的新标题', tagPaths: ['研究', '来源标签'] })));

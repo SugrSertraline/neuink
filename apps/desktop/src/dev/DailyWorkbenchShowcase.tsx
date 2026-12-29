@@ -16,13 +16,11 @@ import { DailyDashboardView } from '@/modules/daily/DailyDashboard';
 import { ResearchPaperActionsProvider } from '@/modules/assistant/components/ResearchPaperActions';
 import { AssistantPanel } from '@/modules/assistant/components/AssistantPanel';
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
-import type { LlmProfile } from '@/shared/ipc/assistantApi';
 import { fixture, installDailyFixture } from './dailyFixture';
 import '../styles/globals.css';
 
 installDailyFixture();
 const entries = [{id:'example',title:'示例论文 · Diffusion Models for Time Series',tagIds:[],tags:[],contents:[],fields:{}}] as unknown as LibraryEntry[];
-const profiles = [{id:'example',name:'已配置模型',model:'OpenAI compatible',api_protocol:'openai_compatible'}] as LlmProfile[];
 function ResearchPreview() {
   const { assistantContext, replaceAssistantContext } = useAssistantContextState();
   const [draft, setDraft] = useState<AssistantComposerDraft | null>(null);

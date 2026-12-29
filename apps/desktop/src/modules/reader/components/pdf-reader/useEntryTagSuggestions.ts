@@ -1,3 +1,5 @@
+import { useTabVisible } from '../RetainedReaderTab';
+import { taskProfile } from '@/shared/lib/modelRouting';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { analyzeEntryTags, getLlmSettings, subscribeLlmSettings, type TagRecommendation } from '@/shared/ipc/assistantApi';
 import { useToast } from '@/shared/hooks/useToast';
@@ -6,14 +8,15 @@ import { useReadingViewSession } from '../navigation/readingViewContext';
 import { useReadingSession } from '../../parallel-reading/ReadingSessionContext';
 import { beginTagSuggestionTask, pendingTagRecommendations, readTagSuggestions, subscribeTagSuggestions, tagSuggestionKey, updateTagSuggestions } from './entryTagSuggestionStore';
 
-export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceRoot }: {
+export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceRoot, automatic = true }: {
+  automatic?: boolean;
   entry: LibraryEntry; workspaceRoot: string | null;
   onApplyEntryTagPaths?: (entryId: string, paths: string[]) => Promise<unknown> | unknown;
 }) {
   const { notify } = useToast();
   const view = useReadingViewSession();
   const session = useReadingSession();
-  const active = view?.active ?? session?.active ?? true;
+  const active = useTabVisible() && (view?.active ?? session?.active ?? true);
   const [open, setOpen] = useState(false);
   const [profile, setProfile] = useState<string | null | undefined>(undefined);
   const key = tagSuggestionKey(workspaceRoot, entry.id);
@@ -24,15 +27,15 @@ export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceR
   const selectedPaths = useMemo(() => new Set(recommendations.filter(tag => snapshot.selectedPaths.includes(tag.path)).map(tag => tag.path)), [recommendations, snapshot.selectedPaths]);
   const selectedRecommendations = recommendations.filter(tag => selectedPaths.has(tag.path));
   const disabledReason = !workspaceRoot ? '请先打开资料库。' : entry.status !== 'Parsed' ? 'PDF 解析完成后可以生成推荐标签。'
-    : profile === undefined ? '正在读取模型设置…' : !profile ? '请先在设置中配置助手模型。' : null;
+    : profile === undefined ? '正在读取模型设置…' : !profile ? '请先在设置中配置任务模型。' : null;
   useEffect(() => {
     live.current = true; let cancelled = false, updated = false;
     const applySettings = (settings: Awaited<ReturnType<typeof getLlmSettings>>) => {
-      const model = settings.assistant_profile ?? settings.profiles.find(item => item.id === settings.assistant_profile_id);
+      const model = taskProfile(settings, 'tags');
       if (!cancelled) setProfile(model?.model.trim() && model.base_url.trim() ? model.id : null);
     };
     const unsubscribe = subscribeLlmSettings(settings => { updated = true; applySettings(settings); });
-    void getLlmSettings().then(settings => { if (!updated) applySettings(settings); }).catch(() => { if (!cancelled && !updated) setProfile(null); });
+    void Promise.resolve().then(() => cancelled ? undefined : getLlmSettings()).then(settings => { if (settings && !updated) applySettings(settings); }).catch(() => { if (!cancelled && !updated) setProfile(null); });
     return () => { live.current = false; cancelled = true; unsubscribe(); };
   }, []);
   useEffect(() => { setOpen(false); }, [key]);
@@ -50,12 +53,12 @@ export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceR
     finally { updateTagSuggestions(key, { phase: 'idle' }); }
   }, [disabledReason, entry.id, key, workspaceRoot]);
   useEffect(() => {
-    if (!active || disabledReason) return;
+    if (!automatic || !active || disabledReason) return;
     // Check the shared snapshot, not this render: split readers and StrictMode
     // must not start duplicate requests, including after a failed attempt.
     const current = readTagSuggestions(key);
     if (!current.decision && !current.generatedAt && !current.autoAttempted) void generate();
-  }, [active, disabledReason, generate, key]);
+  }, [active, automatic, disabledReason, generate, key]);
   const toggleRecommendation = (tag: TagRecommendation) => {
     if (snapshot.phase !== 'idle' || !recommendations.some(item => item.path === tag.path)) return;
     const paths = new Set(readTagSuggestions(key).selectedPaths);
@@ -63,7 +66,7 @@ export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceR
     updateTagSuggestions(key, { selectedPaths: [...paths] }, true);
   };
   const apply = async () => {
-    if (!selectedRecommendations.length || !workspaceRoot || !onApplyEntryTagPaths || !beginTagSuggestionTask(key, 'applying')) return;
+    if (!selectedRecommendations.length || !workspaceRoot || !onApplyEntryTagPaths || !beginTagSuggestionTask(key, 'applying')) return false;
     try {
       const paths = selectedRecommendations.map(tag => tag.path);
       await onApplyEntryTagPaths(entry.id, paths);
@@ -73,8 +76,11 @@ export function useEntryTagSuggestions({ entry, onApplyEntryTagPaths, workspaceR
       if (live.current && currentKey.current === key) {
         setOpen(false); notify({ tone: 'success', title: '推荐标签已保存', description: `已添加 ${paths.length} 个所选标签。` });
       }
-    } catch (caught) { updateTagSuggestions(key, { error: `保存推荐标签失败：${caught instanceof Error ? caught.message : String(caught)}` }); }
-    finally { updateTagSuggestions(key, { phase: 'idle' }); }
+      return true;
+    } catch (caught) {
+      updateTagSuggestions(key, { error: `保存推荐标签失败：${caught instanceof Error ? caught.message : String(caught)}` });
+      return false;
+    } finally { updateTagSuggestions(key, { phase: 'idle' }); }
   };
   const discard = () => {
     if (readTagSuggestions(key).phase !== 'idle') return;

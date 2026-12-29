@@ -118,10 +118,9 @@ function Prototype() {
               <div className="fn-note-actions"><Button size="icon-xs" variant="ghost" aria-label={n.locked ? `解锁笔记 B${n.block + 1}` : `锁定笔记 B${n.block + 1}`} aria-pressed={n.locked} onClick={() => update(n.id, { locked: !n.locked })}><Pin fill={n.locked ? 'currentColor' : 'none'}/></Button><Button size="icon-xs" variant="ghost" aria-label={n.folded ? `展开笔记 B${n.block + 1}` : `折叠笔记 B${n.block + 1}`} onClick={() => update(n.id, { folded: !n.folded })}>{n.folded ? <ChevronDown/> : <ChevronUp/>}</Button><Button size="icon-xs" variant="ghost" aria-label={`收起笔记 B${n.block + 1}`} onClick={() => update(n.id, { open: false })}><X/></Button></div>
             </div>
             {!n.folded && <><div className="fn-note-title">{n.title}</div><button className="fn-note-source" onClick={() => locate(n)}>第 1 页 · 段落块 B{n.block + 1}<span><MoveUpRight size={12}/>定位整个块</span></button><div className="fn-real-note-editor"><BlockNotePanel
-                annotationCount={0} busy={false} dirty={saved.get(n.id) !== n.text} noteText={n.text}
+                busy={false} dirty={saved.get(n.id) !== n.text} noteText={n.text}
                 segment={{ bbox: null, continuation_group_id: null, uid: `demo-block-${n.block}`, text: paragraphs[n.block], markdown: paragraphs[n.block], page_idx: 0, segment_type: 'paragraph' }}
-                sourceEntryId="floating-notes-prototype" workspaceRoot={null} showCloseButton={false} showModeSwitch={false}
-                onClose={() => update(n.id, { open: false })} onModeChange={() => {}}
+                sourceEntryId="floating-notes-prototype" workspaceRoot={null}
                 onNoteTextChange={text => update(n.id, { text })}
                 onSave={() => { setSaved(current => new Map(current).set(n.id, n.text)); setMessage('已保存到本次演示 · 不写入真实笔记'); return true; }}
               /></div><footer><Button size="xs" variant="ghost" onClick={() => update(n.id, { position: null })}><RotateCcw/>归位</Button><span>{n.locked ? '位置已锁定' : '标题栏可拖动'} · {n.text.length} 字</span></footer></>}

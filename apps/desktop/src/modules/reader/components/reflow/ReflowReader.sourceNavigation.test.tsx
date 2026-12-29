@@ -15,7 +15,8 @@ vi.mock('../navigation/useReflowReadingNavigation', () => ({ useReflowReadingNav
 vi.mock('../pdf-reader/useReadingActivityTracker', () => ({ useReadingActivityTracker: () => null }));
 vi.mock('../pdf-reader/SegmentRail', () => ({ SegmentRail: () => null }));
 vi.mock('@/shared/hooks/useToast', () => ({ useToast: () => ({ notify: navigation.notify, dismiss: vi.fn() }) }));
-vi.mock('@tanstack/react-virtual', () => ({ useVirtualizer: () => ({
+vi.mock('@tanstack/react-virtual', () => ({ defaultRangeExtractor: vi.fn(), useVirtualizer: () => ({
+  getVirtualItemForOffset: () => undefined,
   measure: virtualizerMeasure, measureElement: virtualizerMeasureElement, getVirtualItems: () => [], getTotalSize: () => 0, scrollToIndex: vi.fn()
 }) }));
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
@@ -49,7 +50,7 @@ it('scrolls to the linked sentence after its paragraph is available', () => {
   vi.useFakeTimers();
   const base = props();
   const ui = render(<ReflowReader {...base} />, { wrapper: TooltipProvider });
-  const scroll = ui.container.querySelector('.overflow-y-auto') as HTMLElement;
+  const scroll = ui.container.querySelector('[data-reader-scroll]') as HTMLElement;
   const target = document.createElement('div');
   target.dataset.readingSegmentUid = 's';
   target.dataset.readingSentenceIndex = '1';

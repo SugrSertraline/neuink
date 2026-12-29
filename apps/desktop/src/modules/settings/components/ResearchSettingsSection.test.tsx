@@ -9,6 +9,23 @@ const initial = { papers_enabled: true, web_enabled: true, has_web_key: false, u
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(getResearchSettings).mockResolvedValue(initial); });
 afterEach(cleanup);
 describe('research service settings', () => {
+  it('saves a separate journal key and removes it only after confirmation', async () => {
+    const view = render(<ResearchSettingsSection active />);
+    const input = await view.findByLabelText('Clarivate Journals API Key');
+    fireEvent.click(view.getByText('刊会评级'));
+    fireEvent.change(input, { target:{value:'journal-secret'} });
+    expect(hasUnsavedSegmentEditors('settings')).toBe(true);
+    vi.mocked(saveResearchSettings).mockResolvedValue({...initial,has_jcr_key:true});
+    fireEvent.click(view.getByText('保存 JCR 密钥'));
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
+    expect(saveResearchSettings).toHaveBeenCalledWith({papers_enabled:true,web_enabled:true,use_tavily:false,jcr_key:'journal-secret'});
+    fireEvent.click(view.getByText('移除密钥'));
+    expect(saveResearchSettings).toHaveBeenCalledOnce();
+    vi.mocked(saveResearchSettings).mockResolvedValue(initial);
+    fireEvent.click(view.getByText('确认移除 JCR 密钥'));
+    await waitFor(() => expect(view.queryByText('移除密钥')).toBeNull());
+    expect(saveResearchSettings).toHaveBeenLastCalledWith(expect.objectContaining({jcr_key:''}));
+  });
   it('loads only when visible and never enables a paid provider implicitly', async () => {
     const view = render(<ResearchSettingsSection active={false} />);
     expect(getResearchSettings).not.toHaveBeenCalled();
@@ -22,7 +39,7 @@ describe('research service settings', () => {
   });
   it('keeps failed credentials as an unsaved draft, then clears them after a verified save', async () => {
     const view = render(<ResearchSettingsSection active />);
-    const input = await view.findByLabelText('Tavily API Key（未配置）');
+    const input = await view.findByLabelText('Tavily API Key');
     fireEvent.click(view.getByText('Tavily'));
     fireEvent.change(input, { target: { value: 'test-secret' } });
     expect(hasUnsavedSegmentEditors('settings')).toBe(true);

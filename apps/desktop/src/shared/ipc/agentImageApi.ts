@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 
 import type { AssistantImageAttachment, AssistantImageSummaryStatus } from '../types/assistant';
 

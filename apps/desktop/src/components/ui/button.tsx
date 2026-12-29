@@ -5,20 +5,20 @@ import { Slot } from "radix-ui"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:active:translate-y-0 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80",
+        default: "bg-primary text-primary-foreground hover:not-aria-disabled:bg-primary/80",
         outline:
-          "border-[var(--control-border)] bg-[var(--control-surface)] text-foreground shadow-xs hover:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
+          "border-[var(--control-border)] bg-[var(--control-surface)] text-foreground shadow-xs hover:not-aria-disabled:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
         secondary:
-          "border-[var(--control-border)] bg-[var(--control-surface)] text-foreground hover:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
+          "border-[var(--control-border)] bg-[var(--control-surface)] text-foreground hover:not-aria-disabled:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
         ghost:
-          "text-foreground hover:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
-        plain: "bg-transparent text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
+          "text-foreground hover:not-aria-disabled:bg-[var(--control-hover)] aria-expanded:bg-[var(--control-active)] aria-expanded:text-foreground",
+        plain: "bg-transparent text-muted-foreground hover:not-aria-disabled:text-foreground aria-expanded:text-foreground",
         destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
+          "bg-destructive/10 text-destructive hover:not-aria-disabled:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:not-aria-disabled:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

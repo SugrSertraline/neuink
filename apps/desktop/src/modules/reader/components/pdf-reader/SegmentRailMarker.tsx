@@ -89,6 +89,7 @@ export function SegmentRailMarker({
           onClick={() => onJumpToSegment(target.uid)}
           onFocus={() => onPointerFocus((top / 100) * railHeight)}
         >
+          {isCurrent && <span aria-hidden="true" className="pointer-events-none absolute -right-1 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-primary ring-1 ring-card" />}
           <span
             aria-hidden="true"
             className={cn(

@@ -23,30 +23,26 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function Surface({ onUpdate = vi.fn() }: { onUpdate?: () => void }) {
   return <TagPreferencesProvider>
-    <section aria-label="条目侧栏"><CompactEntryTags tags={paths} /></section>
     <section aria-label="列表标签"><EntryTagBadges tags={paths} /></section>
     <section aria-label="条目概览测试"><ToastContext.Provider value={{ notify: vi.fn(() => 'toast'), dismiss: vi.fn() }}>
-      <EntryOverview entry={entry} tags={[]} onUpdateEntry={onUpdate} onOpenContent={vi.fn()} sourceBacklinksBySegmentUid={{}} />
+      <EntryOverview entry={entry} tags={[]} onUpdateEntry={onUpdate} onOpenContent={vi.fn()} />
     </ToastContext.Provider></section>
   </TagPreferencesProvider>;
 }
 
 describe('shared paper tag display settings', () => {
-  it('updates the sidebar, table and overview together without updating saved entry tags', () => {
+  it('updates the table and overview together without updating saved entry tags', () => {
     const onUpdate = vi.fn();
     const view = render(<Surface onUpdate={onUpdate} />);
-    const sidebar = within(view.getByRole('region', { name: '条目侧栏' }));
     const table = within(view.getByRole('region', { name: '列表标签' }));
     const overview = within(view.getByRole('region', { name: '条目概览测试' }));
-    expect(sidebar.getByText('代码生成')).toBeTruthy();
-    expect(sidebar.queryByText('软件工程')).toBeNull();
-    expect(sidebar.getByText('待读')).toBeTruthy();
-    expect(sidebar.getByText('已隐藏 2 个上级标签')).toBeTruthy();
+    expect(overview.getByText('研究/软件工程/代码生成')).toBeTruthy();
+    expect(overview.queryByText('研究/软件工程')).toBeNull();
+    expect(overview.getByText('待读')).toBeTruthy();
     expect(table.getByRole('button', { name: '查看全部 2 个标签' })).toBeTruthy();
-    expect(overview.getByText('显示 2 个最具体标签，隐藏 2 个重复上级标签；实际归属不变。')).toBeTruthy();
-    fireEvent.keyDown(sidebar.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
+    expect(overview.getByText('已隐藏 2 个上级标签')).toBeTruthy();
+    fireEvent.keyDown(overview.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
     fireEvent.click(view.getByRole('menuitemcheckbox', { name: '只显示最具体的标签' }));
-    expect(sidebar.getByText('软件工程')).toBeTruthy();
     expect(table.getByRole('button', { name: '查看全部 4 个标签' })).toBeTruthy();
     expect(overview.getByText('研究/软件工程')).toBeTruthy();
     expect(JSON.parse(window.localStorage.getItem(TAG_PREFERENCES_STORAGE_KEY)!).onlyMostSpecificTags).toBe(false);
@@ -82,11 +78,11 @@ describe('shared paper tag display settings', () => {
   it('applies changes in memory and reports persistence failure without mutating a paper', () => {
     const view = render(<Surface />);
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
-    const sidebar = within(view.getByRole('region', { name: '条目侧栏' }));
-    fireEvent.keyDown(sidebar.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
+    const overview = within(view.getByRole('region', { name: '条目概览测试' }));
+    fireEvent.keyDown(overview.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
     fireEvent.click(view.getByRole('menuitemcheckbox', { name: '只显示最具体的标签' }));
-    expect(sidebar.getByText('软件工程')).toBeTruthy();
-    fireEvent.keyDown(sidebar.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
+    expect(overview.getByText('研究/软件工程')).toBeTruthy();
+    fireEvent.keyDown(overview.getByRole('button', { name: '论文标签显示设置' }), { key: 'Enter' });
     expect(view.getByRole('alert').textContent).toContain('无法保存');
   });
 
@@ -95,7 +91,7 @@ describe('shared paper tag display settings', () => {
     window.localStorage.setItem(TAG_PREFERENCES_STORAGE_KEY, JSON.stringify({ onlyMostSpecificTags: false }));
     const write = vi.spyOn(Storage.prototype, 'setItem');
     act(() => window.dispatchEvent(new StorageEvent('storage', { key: TAG_PREFERENCES_STORAGE_KEY })));
-    expect(within(view.getByRole('region', { name: '条目侧栏' })).getByText('软件工程')).toBeTruthy();
+    expect(within(view.getByRole('region', { name: '条目概览测试' })).getByText('研究/软件工程')).toBeTruthy();
     expect(write).not.toHaveBeenCalled();
   });
 });

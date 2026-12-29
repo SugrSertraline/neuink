@@ -150,6 +150,8 @@ pub(super) fn cancelled(root: &Path, generation: u64) -> Result<(), String> {
     schedule.started = true;
     schedule.next_attempt = now().saturating_add(60000);
     schedule.last_run = now();
+    // claim() consumed the observed edit. Keep it pending after the cancellation cooldown.
+    schedule.remote_pending = true;
     schedule.retry_pending = false;
     Ok(())
 }
@@ -171,6 +173,24 @@ pub(super) fn view(root: &Path) -> Result<View, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wake_preserves_backoff_and_cancel_does_not_lose_claimed_edits() {
+        let root = Path::new("scheduler-test-cancel");
+        reset(root).unwrap();
+        let id = generation(root).unwrap();
+        assert!(claim(root, "note".into()).unwrap());
+        complete(root, id, true, true).unwrap();
+        remote_changed(root, id).unwrap();
+        assert!(!claim(root, "note".into()).unwrap());
+        cancelled(root, id).unwrap();
+        let mut map = schedules().lock().unwrap();
+        let mut schedule = map.remove(root).unwrap();
+        let due = schedule.next_attempt;
+        assert!(!schedule.claim("note".into(), due - 1));
+        assert!(schedule.claim("note".into(), due));
+        assert!(!schedule.claim("note".into(), due + 1));
+    }
+
     #[test]
     fn idle_library_does_not_start_another_full_sync_each_minute() {
         let mut schedule = Schedule::default();

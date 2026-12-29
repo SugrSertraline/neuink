@@ -1,73 +1,19 @@
-import { Search, Sparkles } from 'lucide-react';
-
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { cn } from '@/lib/utils';
 import type { SearchMode } from '@/shared/ipc/workspaceApi';
 
-type SearchModeControlProps = {
-  className?: string;
-  disabled?: boolean;
+export function SearchModeControl({ disabled, mode, onModeChange }: {
+  disabled: boolean;
   mode: SearchMode;
   onModeChange: (mode: SearchMode) => void;
-};
-
-const OPTIONS: Array<{
-  icon: typeof Search;
-  label: string;
-  mode: SearchMode;
-}> = [
-  {
-    icon: Sparkles,
-    label: '混合检索',
-    mode: 'hybrid'
-  },
-  {
-    icon: Search,
-    label: '关键词',
-    mode: 'keyword'
-  }
-];
-
-export function SearchModeControl({
-  className,
-  disabled,
-  mode,
-  onModeChange
-}: SearchModeControlProps) {
-  return (
-    <ToggleGroup
-      aria-label="检索模式"
-      className={cn('rounded-md border bg-muted p-0.5', className)}
-      disabled={disabled}
-      size="sm"
-      spacing={0}
-      type="single"
-      value={mode}
-      variant="default"
-      onValueChange={(value) => {
-        if (value === 'hybrid' || value === 'keyword') {
-          onModeChange(value);
-        }
-      }}
-    >
-      {OPTIONS.map((option) => {
-        const Icon = option.icon;
-        const selected = mode === option.mode;
-        return (
-          <ToggleGroupItem
-            aria-label={option.label}
-            className={cn(
-              'h-6 px-2 text-[11px]',
-              selected ? 'bg-background shadow-sm hover:bg-background' : 'text-muted-foreground'
-            )}
-            key={option.mode}
-            value={option.mode}
-          >
-            <Icon size={12} aria-hidden="true" />
-            {option.label}
-          </ToggleGroupItem>
-        );
-      })}
-    </ToggleGroup>
-  );
+}) {
+  return <ToggleGroup aria-label="检索模式" className="h-8 shrink-0 rounded-md border bg-muted p-0.5"
+    type="single" size="sm" spacing={0} disabled={disabled} value={mode}
+    onValueChange={value => { if (value === 'hybrid' || value === 'keyword') onModeChange(value); }}>
+    {([['hybrid', '混合检索'], ['keyword', '关键词']] as const).map(([value, label]) =>
+      <ToggleGroupItem key={value} value={value} aria-label={label}
+        title={value === 'hybrid' ? '结合关键词和文本向量搜索' : '仅按关键词查找'}
+        className="h-full rounded-sm px-2 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-primary data-[state=on]:shadow-xs">
+        {label}
+      </ToggleGroupItem>)}
+  </ToggleGroup>;
 }

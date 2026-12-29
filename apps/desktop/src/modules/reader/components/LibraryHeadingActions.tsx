@@ -1,8 +1,22 @@
-import { Children, Fragment, isValidElement, useState, type ReactNode } from 'react';
-import { MoreHorizontal } from 'lucide-react';
+import { Children, Fragment, isValidElement, useState, type ComponentProps, type ReactNode } from 'react';
+import { MoreHorizontal, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useReflowToolbarLayout } from './reflow/useReflowToolbarLayout';
+
+type ActionProps = Omit<ComponentProps<typeof Button>, 'variant' | 'size' | 'children' | 'ref'> & {
+  icon: LucideIcon; label: string; compact?: boolean; spinning?: boolean;
+};
+
+export function LibraryHeadingAction({ icon: Icon, label, compact, spinning, className, ...props }: ActionProps) {
+  return <Button size="default" variant="outline" aria-label={label} title={compact ? label : undefined}
+    className={cn('gap-1.5 text-xs', compact && '@max-[900px]/library-heading:w-8 @max-[900px]/library-heading:px-0', className)}
+    {...props}>
+    <Icon size={14} className={spinning ? 'animate-spin' : undefined} aria-hidden="true" />
+    <span className={compact ? '@max-[900px]/library-heading:hidden' : undefined}>{label}</span>
+  </Button>;
+}
 
 function flatten(nodes: ReactNode): ReactNode[] {
   return Children.toArray(nodes).flatMap(node => isValidElement<{ children?: ReactNode }>(node) && node.type === Fragment

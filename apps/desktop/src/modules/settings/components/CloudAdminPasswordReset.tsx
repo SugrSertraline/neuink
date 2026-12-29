@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +16,7 @@ export function CloudAdminPasswordReset({ navigationTarget, account, onChanged }
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const announce = useActionNotice(setMessage);
   useEffect(() => {
     if (navigationTarget?.id !== ADMIN_PASSWORD_RESET_TARGET) return;
     setPassword(''); setConfirm(''); setMessage(''); setOpen(true);
@@ -36,7 +38,7 @@ export function CloudAdminPasswordReset({ navigationTarget, account, onChanged }
       setPassword(''); setConfirm('');
       await cloudAccount({ action: 'logout' });
       await onChanged();
-      setMessage('密码已重置，全部设备需重新登录。本地资料保留。');
+      announce('密码已重置，全部设备需重新登录。本地资料保留。');
     } catch { setMessage('重置未完成，请核对管理员登录状态后重试。'); }
     finally { setBusy(false); }
   }

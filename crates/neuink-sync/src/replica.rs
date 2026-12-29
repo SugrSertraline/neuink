@@ -317,29 +317,34 @@ impl Replica {
             return Err("远端对象类型发生变化，已停止应用".into());
         }
         let incoming = change.content.as_ref().map(encode).transpose()?;
-        let current: Option<(Option<String>, Option<u64>, bool)> = tx
+        let current: Option<(Option<String>, Option<u64>, bool, bool)> = tx
             .query_row(
-                "SELECT content,revision,dirty FROM documents WHERE id=?1",
-                [&change.object_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                "SELECT content,revision,dirty,base_content IS NOT NULL AND base_content IS ?2 FROM documents WHERE id=?1",
+                params![change.object_id, incoming],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
             .map_err(error)?;
         if current
             .as_ref()
-            .is_some_and(|(_, version, _)| version.is_some_and(|v| v >= change.revision))
+            .is_some_and(|(_, version, _, _)| version.is_some_and(|v| v >= change.revision))
         {
             // Already acknowledged this revision; local edits after it remain dirty.
         } else if current
             .as_ref()
-            .is_some_and(|(content, _, dirty)| *dirty && *content != incoming)
+            .is_some_and(|(content, _, dirty, _)| *dirty && *content != incoming)
         {
-            let merged = if change.kind == ObjectKind::ReadingState {
-                current.as_ref().and_then(|(local,_,_)| local.as_deref())
+            // A newer revision can undo a previous remote edit. Only rebase an
+            // existing live document whose confirmed bytes match exactly.
+            // Deletes and restores still require the normal conflict review.
+            let merged = if let Some((Some(local), Some(_), true, true)) = &current {
+                Some(local.clone())
+            } else if change.kind == ObjectKind::ReadingState {
+                current.as_ref().and_then(|(local, ..)| local.as_deref())
                     .zip(change.content.as_ref()).and_then(|(local,remote)| reading::merge(local,remote))
+                    .as_ref().map(encode).transpose()?
             } else { None };
             if let Some(merged) = merged {
-                let merged = encode(&merged)?;
                 tx.execute("UPDATE documents SET content=?2,base_content=?3,revision=?4,dirty=?5 WHERE id=?1",
                     params![change.object_id,merged,incoming,change.revision,Some(&merged)!=incoming.as_ref()]).map_err(error)?;
                 tx.execute("DELETE FROM outbox WHERE object_id=?1",[&change.object_id]).map_err(error)?;

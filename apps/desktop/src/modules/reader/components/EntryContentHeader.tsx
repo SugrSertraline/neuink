@@ -1,7 +1,17 @@
+import { FileText } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+
+function DocumentTitleTooltip({ title }: { title: string }) {
+  return <TooltipContent
+    side="bottom" align="start" data-hover-surface="true"
+    className="block max-h-[min(50vh,20rem,var(--radix-tooltip-content-available-height))] max-w-[min(30rem,var(--radix-tooltip-content-available-width))] overflow-x-hidden overflow-y-auto overscroll-contain whitespace-pre-wrap text-balance leading-5"
+  >
+    {title.split('_').map((word, index) => <Fragment key={index}>{index > 0 && <>_<wbr /></>}{word}</Fragment>)}
+  </TooltipContent>;
+}
 
 export function EntryContentHeader({
   entryTitle,
@@ -36,7 +46,7 @@ export function EntryContentHeader({
         </div>
         {showEntryTitle ? entryTitleTooltip ? <TooltipProvider><Tooltip>
           <TooltipTrigger asChild>{title}</TooltipTrigger>
-          <TooltipContent side="bottom" align="start" className="max-h-[min(50vh,20rem)] max-w-[min(30rem,var(--radix-tooltip-content-available-width))] overflow-auto whitespace-pre-wrap break-words">{entryTitle}</TooltipContent>
+          <DocumentTitleTooltip title={entryTitle} />
         </Tooltip></TooltipProvider> : title : null}
       </div>
       {children ? (
@@ -46,4 +56,24 @@ export function EntryContentHeader({
       ) : null}
     </div>
   );
+}
+
+export function ReaderDocumentHeading({ title, action, children }: {
+  title: string; action?: ReactNode; children: ReactNode;
+}) {
+  return <div className="pdf-reader-document-heading">
+    <div className="flex min-w-0 items-center gap-2">
+      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <TooltipProvider><Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="min-w-0 truncate rounded-sm focus-visible:outline-2 focus-visible:outline-ring">{title}</span>
+        </TooltipTrigger>
+        <DocumentTitleTooltip title={title} />
+      </Tooltip></TooltipProvider>
+      {action}
+    </div>
+    <div className="pdf-reader-document-meta flex min-w-0 items-center gap-2 text-xs font-normal text-muted-foreground">
+      {children}
+    </div>
+  </div>;
 }

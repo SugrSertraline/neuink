@@ -14,7 +14,7 @@ it('sequential batch deletes keep every completed removal even when the caller r
   const view = renderHook(() => {
     const [entries, setEntries] = useState(initial), [trash, setTrashedEntries] = useState<EntryMeta[]>([]);
     const actions = useWorkspaceResourceActions({ entries, setEntries, setTrashedEntries, root: 'library', tags: [], selectedEntryId: null,
-      selectFirstEntry, refreshEntries: vi.fn(async () => undefined), refreshAnnotationCatalog: vi.fn(async () => []), refreshTrashItems: vi.fn(async () => []),
+      selectFirstEntry, refreshEntries: vi.fn(async () => undefined), refreshTrashItems: vi.fn(async () => []),
       setError: vi.fn(), setTags: vi.fn(), setSelectedEntryId: vi.fn(), setParseSubmissionCount: vi.fn() });
     return { actions, entries, trash };
   });

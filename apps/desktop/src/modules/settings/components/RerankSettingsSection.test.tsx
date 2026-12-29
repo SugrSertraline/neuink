@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RerankSettingsSection } from './RerankSettingsSection';
+import { revealServiceApiKey } from '@/shared/ipc/serviceKeyApi';
 import {
   getRerankSettings,
   installRecommendedRerankModel,
@@ -10,6 +11,7 @@ import {
   saveRerankSettings
 } from '@/shared/ipc/workspaceApi';
 
+vi.mock('@/shared/ipc/serviceKeyApi', () => ({ revealServiceApiKey: vi.fn() }));
 vi.mock('@/shared/ipc/workspaceApi', () => ({
   getRerankSettings: vi.fn(),
   listInstalledRerankModels: vi.fn(),
@@ -66,7 +68,7 @@ describe('RerankSettingsSection', () => {
     vi.mocked(getRerankSettings).mockResolvedValue(base);
     render(<RerankSettingsSection active />);
     await waitFor(() =>
-      expect(screen.getByTestId('rerank-model-status').textContent).toContain('未启用 Reranker')
+      expect(screen.getByTestId('rerank-model-status').textContent).toContain('未启用结果重排')
     );
   });
 
@@ -154,6 +156,29 @@ describe('RerankSettingsSection', () => {
         })
       )
     );
+  });
+
+  it('never autosaves the stored preview or saves while moving between input and eye', async () => {
+    const endpoint = 'https://example.invalid/rerank';
+    vi.mocked(getRerankSettings).mockResolvedValue({
+      ...base, mode: 'cross_encoder', transport: 'api', api_endpoint: endpoint, has_api_key: true
+    });
+    vi.mocked(revealServiceApiKey).mockResolvedValue('saved-example');
+    render(<RerankSettingsSection active />);
+    const input = await screen.findByLabelText('重排 API 密钥');
+    const eye = screen.getByRole('button', { name: '查看重排服务密钥' });
+    fireEvent.click(eye);
+    await screen.findByDisplayValue('saved-example');
+    expect(revealServiceApiKey).toHaveBeenCalledWith({ service: 'rerank', endpoint });
+    fireEvent.blur(eye);
+    expect(saveRerankSettings).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'new-example' } });
+    fireEvent.blur(input, { relatedTarget: eye });
+    fireEvent.click(eye);
+    expect(saveRerankSettings).not.toHaveBeenCalled();
+    expect(revealServiceApiKey).toHaveBeenCalledTimes(1);
+    fireEvent.blur(eye);
+    await waitFor(() => expect(saveRerankSettings).toHaveBeenCalledWith(expect.objectContaining({ api_key: 'new-example' })));
   });
 
   it('surfaces backend validation errors on rejected save', async () => {

@@ -124,6 +124,12 @@ mod tests {
             .unwrap();
         drop(replica);
         let comparison = detail(&workspace, &binding, &id).unwrap();
+        assert!(comparison.merge_blocked.is_none());
+        let mut changed = comparison.notes[2].clone().unwrap();
+        changed["title"] = serde_json::json!("Different title");
+        assert!(notes::merge_inputs(
+            &comparison.detail, comparison.notes[1].as_ref().unwrap(), &changed,
+        ).is_err());
         assert_eq!(
             comparison.notes[2].as_ref().unwrap()["markdown"],
             "Remote text"

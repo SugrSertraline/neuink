@@ -22,6 +22,7 @@ use crate::{
 };
 use neuink_sync_protocol::{Binding, Mutation};
 use neuink_workspace::{sync_journal::WorkspaceSyncBinding, Workspace};
+#[cfg(test)]
 use observe::observe;
 use std::collections::BTreeMap;
 
@@ -91,6 +92,7 @@ pub async fn synchronize_workspace_with_retry(
     let mut result = WorkspaceSyncResult::default();
     let mut scan = observe::observe_with_progress(workspace, &mut replica, binding, true,
         |current, total| client.scan_progress(current, total))?;
+    client.conflict_progress(replica.conflict_count()?);
     let available = if replica.has_upload_gate()? && !explicit_retry {
         client
             .request(reqwest::Method::GET, "/v1/storage", Some(access), None)
@@ -207,6 +209,7 @@ pub async fn synchronize_workspace_with_retry(
     client.phase("observing");
     let before_apply = observe::observe_with_progress(workspace, &mut replica, binding, false,
         |current, total| client.scan_progress(current, total))?;
+    client.conflict_progress(replica.conflict_count()?);
     client.phase("applying");
     client.object_progress(result.published, result.received, 0);
     inbound::apply(
@@ -229,7 +232,8 @@ pub async fn synchronize_workspace_with_retry(
     } else {
         result.failures.extend(before_apply.failures);
     }
-    result.conflicts = replica.conflicts()?.len();
+    result.conflicts = replica.conflict_count()?;
+    client.conflict_progress(result.conflicts);
     result.failures.sort();
     result.failures.dedup();
     client.object_progress(result.published, result.received, result.applied);

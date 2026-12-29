@@ -7,8 +7,9 @@ import type { CardKind, IdeationBoard, IdeationState } from '@/shared/ipc/ideati
 import { copyBoard, projectBoard, updateBoardGraph } from './ideationBoards';
 import type { BranchSlot } from './ideationBranches';
 import { useIdeationLayout } from './useIdeationLayout';
+import { useCardBasket } from './useCardBasket';
 
-type IdeationContextValue = ReturnType<typeof useIdeation> & ReturnType<typeof useIdeationLayout> & {
+type IdeationContextValue = ReturnType<typeof useIdeation> & ReturnType<typeof useIdeationLayout> & ReturnType<typeof useCardBasket> & {
   updateCollection: (change: (current: IdeationState) => IdeationState) => void;
   workspaceRoot: string;
   collection: IdeationState | null;
@@ -34,12 +35,12 @@ type IdeationContextValue = ReturnType<typeof useIdeation> & ReturnType<typeof u
   background: ReturnType<typeof useIdeationBackground>;
 };
 const Context = createContext<IdeationContextValue | null>(null);
-const emptyEntries: LibraryEntry[] = [];
 type Props = { root: string; children: ReactNode; entries?: LibraryEntry[]; libraryReady?: boolean; onShowSidebar?: () => void; onOpenWorkspace?: () => boolean };
 
-function ActiveProvider({ root, children, entries, libraryReady, onShowSidebar, onOpenWorkspace }: Props) {
+function ActiveProvider({ root, children, entries, onShowSidebar, onOpenWorkspace }: Props) {
   const store = useIdeation(root);
-  const background = useIdeationBackground(root, entries ?? emptyEntries, store.state, Boolean(libraryReady), Boolean(entries));
+  const basket = useCardBasket(root, store.savedState, store.hasSavedCard);
+  const background = useIdeationBackground(root, store.getCollection, Boolean(entries), store.getSavedCollection);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'boards' | 'cards'>('boards');
   const [entryId, setEntryId] = useState('');
@@ -89,7 +90,7 @@ function ActiveProvider({ root, children, entries, libraryReady, onShowSidebar, 
   const requestBranch = (id: string) => { if (!branchSourceId || !activeBoard) return; const slot = layout.branchSlots.find(item => item.id === id); if (slot) { const used = retainedSlots.filter(item => item.sourceId !== slot.sourceId || item.id !== slot.id); let y = slot.y; while (used.some(item => Math.abs(item.x - slot.x) < 320 && Math.abs(item.y - y) < 280) && y < 9700) y += 300; retainSlots(current => ({ ...current, [activeBoard.id]: [...used, { ...slot, y }] })); } setCandidateRequest(value => value + 1); setBranchTarget({ id, sourceId: branchSourceId }); setSidebarTab('cards'); onShowSidebar?.(); };
   const requestWorksheetCards = (section: WorksheetSection) => { setWorksheetSection(section); setSelectedSlot(null); setBranchTarget(null); setBranchSourceId(null); setCandidateRequest(value => value+1); setSidebarTab('cards'); onShowSidebar?.(); };
   const requestCard = (kind: CardKind) => { setCardRequest(current => ({ id: (current?.id ?? 0) + 1, kind })); setSidebarTab('cards'); onShowSidebar?.(); };
-  return <Context.Provider value={{ ...store, ...layout, workspaceRoot: root, updateCollection: store.update, collection: store.state, state, update, activeBoard, selectBoard, createBoard, editBoard, duplicateBoard,
+  return <Context.Provider value={{ ...store, ...layout, ...basket, workspaceRoot: root, updateCollection: store.update, collection: store.state, state, update, activeBoard, selectBoard, createBoard, editBoard, duplicateBoard,
     retainedSlots, deleteSlot, sidebarTab, setSidebarTab, showSidebar: () => onShowSidebar?.(), entryId, setEntryId, selectedCardId, setSelectedCardId, selectionSource, selectCanvasCard, selectedSlot, selectSlot,
     worksheetSection, requestWorksheetCards, branchSourceId, selectBranchSource, candidateRequest, branchTarget: currentBranchTarget, selectBranchTarget, completeBranchTarget, requestBranch, cardRequest, requestCard, background }}>{children}</Context.Provider>;
 }

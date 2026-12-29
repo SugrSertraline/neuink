@@ -1,3 +1,6 @@
+import { venueField } from '@/modules/library/components/venueRatings';
+import { LibraryTableRows } from './LibraryTableRows';
+import { RetainedPaperRows } from '@/modules/library/components/RetainedPaperRows';
 import type { FieldDefinition } from '@/shared/ipc/fieldDefinitionsApi';
 import { entryCloudLabels, useEntryCloudStatus } from './useEntryCloudStatus';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
@@ -24,17 +27,28 @@ import { libraryEntrySourceLabel, nextLibraryEntrySort, type LibraryEntrySort } 
 
 export const ENTRY_LIBRARY_COLUMNS: Array<{ id: EntryLibraryColumnId; label: string }> = [
   { id: 'title', label: '标题' },
-  { id: 'source', label: '来源' },
-  { id: 'cloud', label: '云端状态' },
-  { id: 'reading-progress', label: '阅读进度' },
-  { id: 'last-read', label: '最近阅读' },
-  { id: 'reading-time', label: '阅读时长' },
   { id: 'tags', label: '标签' },
-  { id: 'file', label: '文件' },
-  { id: 'parser', label: '解析器' },
+  { id: 'parser', label: '解析状态' },
+  { id: 'reading-progress', label: '阅读进度' },
+  { id: 'cloud', label: '云端状态' },
+  { id: 'last-read', label: '最近阅读' },
+  { id: 'source', label: '来源' },
   { id: 'updated', label: '更新时间' },
+  { id: 'reading-time', label: '阅读时长' },
+  { id: 'file', label: '文件' },
   { id: 'actions', label: '操作' }
 ];
+
+export const primaryLibraryFields = ['发表年份', venueField];
+
+export function libraryColumns(fields: readonly string[], root?: string | null) {
+  const field = (name: string) => ({ id: fieldColumnId(name, root), label: name });
+  return ENTRY_LIBRARY_COLUMNS.flatMap(column => {
+    if (column.id === 'cloud') return [...primaryLibraryFields.filter(name => fields.includes(name)).map(field), column];
+    if (column.id === 'actions') return [...fields.filter(name => !primaryLibraryFields.includes(name)).map(field), column];
+    return [column];
+  });
+}
 
 export function fieldColumnId(name: string, root?: string | null): EntryLibraryColumnId { return `field:${encodeURIComponent(root ?? '')}:${encodeURIComponent(name)}`; }
 export function fieldColumnName(id: EntryLibraryColumnId): string | null {
@@ -76,24 +90,26 @@ const numericColumns = new Set<EntryLibraryColumnId>(['last-read', 'reading-time
 export function LibraryPaperTable({ workspaceRoot, active, entries, status, emptyMessage, readingStates, selectedEntryId, draggingEntryId, visibleColumns, fieldNames, fieldDefinitions, onEditField, pinnedEdges, reparseDisabled, getRowProps, onOpen, onRead, onOpenInSidePane, onReparse, onDelete, onToggleSourceHidden, externalEntryIds, sourceHiddenByEntry, sourceKindsByEntry, sourceChangedEntryIds, onReviewSourceChanges, pdfParseAction, deleteDisabled, onSelect, selection, sort, onSortChange }: LibraryPaperTableProps) {
   const cloud = useEntryCloudStatus(workspaceRoot, active && visibleColumns.has('cloud'), entries);
   const actions = { reparseDisabled, deleteDisabled, onOpen, onRead, onOpenInSidePane, onReparse, onDelete, onToggleSourceHidden, externalEntryIds, sourceHiddenByEntry, onSelect };
-  const dynamicColumns = [...visibleColumns].flatMap(id => { const name = fieldColumnName(id); return name && id === fieldColumnId(name, workspaceRoot) && (!fieldNames || fieldNames.includes(name)) ? [{ id, label: name }] : []; });
-  const columns = [...ENTRY_LIBRARY_COLUMNS.filter(column => column.id !== 'actions' && visibleColumns.has(column.id)), ...dynamicColumns, ...ENTRY_LIBRARY_COLUMNS.filter(column => column.id === 'actions' && visibleColumns.has(column.id))];
+  const columns = useMemo(() => {
+    const fields = fieldNames ?? [...visibleColumns].flatMap(id => fieldColumnName(id) ?? []);
+    return libraryColumns(fields, workspaceRoot).filter(column => visibleColumns.has(column.id));
+  }, [fieldNames, visibleColumns, workspaceRoot]);
   const { order } = useEntryLibraryColumnOrder(workspaceRoot, columns.map(column => column.id).filter(id => id !== 'title' && id !== 'actions'));
   const shownColumns = resolveColumnOrder(columns, order);
   const leftPinnedColumnId = pinnedEdges.has('left') ? shownColumns[0]?.id ?? null : null;
   const lastColumnId = shownColumns[shownColumns.length - 1]?.id ?? null;
   const rightPinnedColumnId = pinnedEdges.has('right') && lastColumnId !== leftPinnedColumnId ? lastColumnId : null;
   const selectionWidth = selection?.enabled ? 42 : 0;
-  const actualColumns = useMemo(() => new Set(columns.map(column => column.id)), [visibleColumns, fieldNames, workspaceRoot]);
-  const { getColumnWidth, getResizeHandleProps, hasHorizontalOverflow, tableShellRef } = useEntryLibraryColumnWidths({ active, leftPinnedColumnId, rightPinnedColumnId, visibleColumns: actualColumns, reservedWidth: selectionWidth });
+  const actualColumns = useMemo(() => new Set(columns.map(column => column.id)), [columns]);
+  const { getColumnWidth, getResizeHandleProps, hasHorizontalOverflow, activeRightPin, tableShellRef } = useEntryLibraryColumnWidths({ active, leftPinnedColumnId, rightPinnedColumnId, visibleColumns: actualColumns, reservedWidth: selectionWidth });
   const tableWidth = selectionWidth + Math.round(shownColumns.reduce((total, column) => total + getColumnWidth(column.id), 0));
-  const getPin = (id: EntryLibraryColumnId) => !hasHorizontalOverflow ? undefined : id === leftPinnedColumnId ? 'left' : id === rightPinnedColumnId ? 'right' : undefined;
+  const getPin = (id: EntryLibraryColumnId) => !hasHorizontalOverflow ? undefined : id === leftPinnedColumnId ? 'left' : id === activeRightPin ? 'right' : undefined;
   const alignment = (id: EntryLibraryColumnId) => numericColumns.has(id) ? 'text-right tabular-nums' : id === 'actions' ? 'text-center' : 'text-left';
 
   return <div ref={tableShellRef}
     style={{
       '--library-scroll-left': `${hasHorizontalOverflow && leftPinnedColumnId ? getColumnWidth(leftPinnedColumnId) + selectionWidth : 0}px`,
-      '--library-scroll-right': `${hasHorizontalOverflow && rightPinnedColumnId ? getColumnWidth(rightPinnedColumnId) : 0}px`
+      '--library-scroll-right': `${activeRightPin ? getColumnWidth(activeRightPin) : 0}px`
     } as CSSProperties}
     onFocusCapture={event => {
       const header = event.target.closest('th');
@@ -101,7 +117,8 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
       if (header && !header.dataset.pinned) event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }}
     className="entry-library-table-shell min-h-0 min-w-0 flex-1 [&>[data-slot=table-container]]:isolate [&>[data-slot=table-container]]:h-full [&>[data-slot=table-container]]:overflow-auto [&>[data-slot=table-container]]:overscroll-contain [&>[data-slot=table-container]]:[scroll-padding-left:var(--library-scroll-left)] [&>[data-slot=table-container]]:[scroll-padding-right:var(--library-scroll-right)]">
-    <Table aria-label="论文列表" className="table-fixed border-separate border-spacing-0 text-[13px]" data-layout-width={tableWidth}
+    <Table aria-label="论文列表" aria-rowcount={status === 'ready' && entries.length ? entries.length + 1 : undefined}
+      className="table-fixed border-separate border-spacing-0 text-[13px]" data-layout-width={tableWidth}
       style={{ width: `max(100%, ${tableWidth}px)`, minWidth: `${tableWidth}px`, maxWidth: 'none' }}>
       <colgroup>
         {selection?.enabled && <col style={{ width: selectionWidth }} />}
@@ -135,14 +152,15 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
           })}
         </TableRow>
       </TableHeader>
-      <TableBody>
-        {status !== 'ready' || !entries.length ? <TableRow>
+      <RetainedPaperRows active={active} key={workspaceRoot}>{() => status !== 'ready' || !entries.length ? <TableBody><TableRow>
           <TableCell colSpan={shownColumns.length + (selection?.enabled ? 1 : 0)} role={status === 'error' ? 'alert' : undefined}
             className={cn('whitespace-normal px-3 py-8 text-center text-xs', status === 'error' ? 'text-destructive' : 'text-muted-foreground')}>
             {status === 'loading' ? '正在打开条目库...' : status === 'error' ? '无法加载标签和论文，请重新打开工作区后重试。' : emptyMessage}
           </TableCell>
-        </TableRow> : entries.map(item => <LibraryPaperContextMenu key={item.id} entry={item} {...actions}>
-            <TableRow {...getRowProps(item)} tabIndex={0} data-entry-id={item.id} data-allow-context-menu="true"
+        </TableRow></TableBody> : <LibraryTableRows entries={entries} columnCount={shownColumns.length + (selection?.enabled ? 1 : 0)}
+          draggingEntryId={draggingEntryId} shellRef={tableShellRef}>
+          {(item, attributes) => <LibraryPaperContextMenu key={item.id} entry={item} {...actions}>
+            <TableRow {...getRowProps(item)} {...attributes} tabIndex={0} data-entry-id={item.id} data-allow-context-menu="true"
               data-state={(selection?.enabled ? selection.ids.has(item.id) : item.id === selectedEntryId) ? 'selected' : undefined}
               aria-selected={selection?.enabled ? selection.ids.has(item.id) : item.id === selectedEntryId}
               className={cn('group cursor-pointer bg-card hover:bg-muted has-aria-expanded:bg-muted data-[state=selected]:bg-accent data-[state=selected]:hover:bg-accent data-[state=selected]:has-aria-expanded:bg-accent outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring', item.id === draggingEntryId && '[&>[data-slot=table-cell]>*]:opacity-55')}>
@@ -156,8 +174,9 @@ export function LibraryPaperTable({ workspaceRoot, active, entries, status, empt
                 </TableCell>
               )}
             </TableRow>
-        </LibraryPaperContextMenu>)}
-      </TableBody>
+          </LibraryPaperContextMenu>}
+        </LibraryTableRows>}
+      </RetainedPaperRows>
     </Table>
   </div>;
 }

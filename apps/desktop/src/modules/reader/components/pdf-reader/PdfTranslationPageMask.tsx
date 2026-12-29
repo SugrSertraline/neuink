@@ -5,9 +5,9 @@ import type { PageSegments, SegmentRegionItem } from './types';
 
 type Box = SegmentRegionItem['bbox'];
 
-export function pdfOriginalContentWindows(page: PageSegments): Box[] {
+export function pdfOriginalContentWindows(page: PageSegments, translated?: ReadonlySet<string>): Box[] {
   return page.regions.flatMap((region) => {
-    if (!preservesOriginalContent(region.segment.segment_type)) return [];
+    if (!preservesOriginalContent(region.segment.segment_type) && (!translated || translated.has(region.id))) return [];
     const box = region.bbox;
     if (!box.every(Number.isFinite)) return [];
     const left = Math.max(0, Math.min(box[0], box[2]));

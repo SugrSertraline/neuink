@@ -12,6 +12,8 @@ it('offers cancellation for an account task waiting on the server', () => {
   const c = controller();
   c.queue.active = [{ id: 'paper', title: 'Paper', pdf: { parse: { status: 'parsing', endpoint: 'neuink-account:server:user', task_id: 'task', message: '等待服务器解析，队列位置 2' } } } as EntryMeta];
   render(<PdfParseQueuePanel controller={c} onOpen={vi.fn()} onRetry={vi.fn()} />);
+  expect(screen.getByText('解析服务排队中')).toBeTruthy();
+  expect(screen.queryByText('正在解析')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '取消等待' }));
   expect(c.cancelAccount).toHaveBeenCalledWith('task');
 });
@@ -36,7 +38,12 @@ it('shows unconfigured, loading, read-error, and empty states truthfully', () =>
   expect(screen.getByText(/请先在设置中/)).toBeTruthy();
   view.rerender(<PdfParseQueuePanel controller={{ ...c, loading: false, error: '存储读取失败' }} onOpen={vi.fn()} onRetry={vi.fn()} />);
   expect(screen.getByRole('alert').textContent).toBe('存储读取失败');
-  expect(screen.queryByText('没有等待或正在解析的任务')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重新读取队列' }));
+  expect(c.refresh).toHaveBeenCalledOnce();
+  expect(screen.queryByText(/暂无任务/)).toBeNull();
+  view.rerender(<PdfParseQueuePanel controller={{ ...c, loading: false }} onOpen={vi.fn()} onRetry={vi.fn()} />);
+  expect(screen.getByText('解析队列 · 暂无任务')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /刷新|重新读取队列/ })).toBeNull();
 });
 
 it('retains failed jobs and displays a retry failure instead of an unhandled rejection', async () => {

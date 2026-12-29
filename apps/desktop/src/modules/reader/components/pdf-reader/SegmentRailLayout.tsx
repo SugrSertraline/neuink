@@ -19,7 +19,8 @@ export function SegmentRailLayout({
         gridTemplateRows: 'minmax(0, 1fr)'
       }}
     >
-      <div data-reader-rail className="absolute inset-y-0 left-0 z-20" style={{ width: PDF_RAIL_WIDTH }}>
+      {/* The outline, notes and annotations must cover even the front card and its drag guides. */}
+      <div data-reader-rail className="absolute inset-y-0 left-0 z-[60]" style={{ width: PDF_RAIL_WIDTH }}>
         {rail}
       </div>
       {children}

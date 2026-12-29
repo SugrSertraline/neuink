@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
 type TableNode = { type?: string; tagName?: string; properties?: Record<string, unknown>; children?: TableNode[] };
@@ -62,12 +62,11 @@ export function SourceSnapshotTable({ children, node, allowScroll, detailEnabled
       {scroller()}
       <div className="border-t px-2 py-1 text-[11px] text-muted-foreground">宽表可横向滚动；长表可在表内上下滚动</div>
     </div>
-    <DialogContent showCloseButton={false}
+    <DialogContent closeLabel="关闭大表"
       className="source-preview-detail grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-2"
       onClick={(event) => event.stopPropagation()}>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 pr-8">
         <div className="min-w-0 flex-1"><DialogTitle>表格详情</DialogTitle><DialogDescription>{rows} 行 · {columns} 列，完整显示，无行数截断。</DialogDescription></div>
-        <DialogClose asChild><Button size="xs" variant="outline">关闭大表</Button></DialogClose>
       </div>
       <div className="source-snapshot-table min-h-0 min-w-0 overflow-hidden rounded-sm border">{scroller(true)}</div>
     </DialogContent>

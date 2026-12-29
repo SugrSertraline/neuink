@@ -5,13 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { SourceSegment } from '@/shared/types/domain';
 import { SegmentActionMenu } from '../pdf-reader/SegmentActionMenu';
+import { useReflowPinWrap, wrapInsets } from '../reflow/useReflowPinWrap';
 import { ReaderPinnedSegments } from './ReaderPinnedSegments';
 import { useReaderPins } from './ReaderPinsContext';
 
-vi.mock('../reflow/pdfSourceSnapshot', () => ({ readCachedPdfSegmentSnapshot: vi.fn().mockResolvedValue(null) }));
+vi.mock('../reflow/pdfSourceSnapshot', () => ({ readCachedPdfSegmentSnapshot: async () => null }));
 const paragraph: SourceSegment = { uid: 'paragraph', segment_type: 'paragraph', page_idx: 0, bbox: [100, 100, 900, 300],
   text: 'A pinned explanation remains available across pages.', markdown: null };
 const formula: SourceSegment = { ...paragraph, uid: 'formula', segment_type: 'math', page_idx: 1, text: '$x^2+y^2$' };
+const figure: SourceSegment = { ...paragraph, uid: 'chart', segment_type: 'figure', text: '', markdown: '![Chart](blob:chart)' };
 const pdfDocument = {} as PDFDocumentProxy;
 class Pointer extends MouseEvent {
   pointerId: number; isPrimary: boolean;
@@ -41,6 +43,9 @@ function Source() {
   return <>
     <button onContextMenu={event => { event.preventDefault(); setMenu(true); }}>原文片段</button>
     <button onClick={() => pins.pin(paragraph)}>固定段落</button>
+    {pins.isWrappedImage(figure.uid) && <span>原位图片已收起</span>}
+    <button onClick={() => pins.pin({ ...figure, uid: 'table', segment_type: 'table', markdown: 'parsed', asset_path: 'blob:table' })}>固定表格</button>
+    <button onClick={() => pins.pin(figure)}>固定图片</button>
     <button onClick={() => pins.pin(formula)}>固定公式</button>
     {menu && <SegmentActionMenu canAddSourceLink={false} canCopyContent={false} canCopySourceLink={false}
       segment={paragraph} position={{ x: 20, y: 20 }} sourceBacklinks={[]} onClose={() => setMenu(false)}
@@ -172,4 +177,106 @@ it('ignores small movements and other pointers, clamps to a shrinking viewport, 
   expect(fireEvent.wheel(ui.panel, { ctrlKey: true, deltaY: 100 })).toBe(false);
   expect(fireEvent.wheel(within(ui.panel).getByLabelText('固钉内容'), { deltaY: 100 })).toBe(true);
   expect(wheel).not.toHaveBeenCalled(); window.removeEventListener('wheel', wheel);
+});
+
+it('computes the largest free side in scaled coordinates and ignores pictures outside the paragraph', () => {
+  const box = new DOMRect(100, 50, 800, 600);
+  const right = new DOMRect(600, 150, 450, 240);
+  const left = new DOMRect(10, 30, 250, 280);
+  expect(wrapInsets(box, [right], 2)).toEqual({ left: 0, right: 150, start: 50, end: 170 });
+  expect(wrapInsets(box, [left], 2)).toEqual({ left: 80, right: 0, start: 0, end: 130 });
+  expect(wrapInsets(box, [left, right], 2)).toEqual({ left: 80, right: 150, start: 0, end: 170 });
+  expect(wrapInsets(box, [new DOMRect(10, 650, 600, 400), new DOMRect(900, 80, 50, 50)], 1)).toBeNull();
+});
+
+function WrapHarness() {
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [rows] = useState({ shouldAdjustScrollPositionOnItemSizeChange: undefined });
+  useReflowPinWrap(layer, scrollRef, rows);
+  return <ReaderPinnedSegments entryId="paper" workspaceRoot="library" pdfDocument={pdfDocument}
+    scrollRef={scrollRef} onLocate={() => true} reflow wrapLayerRef={setLayer}>
+    <div ref={scrollRef} data-testid="scroll" tabIndex={-1}>
+      <Source />
+      <article className="reflow-reading-surface">
+        <div data-reflow-virtual-item>
+          <div data-reflow-tools>工具</div>
+          <div data-reflow-body="paragraph"><div className="source-snapshot-preview"><p>正文</p></div></div>
+        </div>
+      </article>
+    </div>
+  </ReaderPinnedSegments>;
+}
+
+it('reflows just the intersecting lines, follows a moving image and cleans up on toggle and close', async () => {
+  let pin = new DOMRect(500, 100, 280, 220);
+  let y = 0;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+    if (this.hasAttribute('data-reader-pin')) return pin;
+    if (this.hasAttribute('data-reflow-tools')) return new DOMRect(0, y, 800, 30);
+    if (this.tagName === 'P') return new DOMRect(0, y + 40, 800, 550);
+    return new DOMRect(0, 0, 800, 600);
+  });
+  const ui = render(<WrapHarness />);
+  await act(async () => { fireEvent.click(ui.getByText('固定图片')); });
+  const scroll = ui.getByTestId('scroll');
+  expect(ui.queryByText('原位图片已收起')).toBeNull();
+  const image = ui.getByRole('img');
+  expect(image.getAttribute('src')).toBe('blob:chart');
+  fireEvent.load(image);
+  expect(ui.getByText('原位图片已收起')).toBeTruthy();
+  const text = ui.getByText('正文');
+  const tools = ui.getByText('工具');
+  const refresh = () => { fireEvent.scroll(scroll); flush(); };
+  expect(text.dataset.pinFlow).toBe('right');
+  expect(text.style.getPropertyValue('--pin-start')).toBe('52px');
+  expect(text.style.getPropertyValue('--pin-end')).toBe('288px');
+  expect(tools.dataset.pinFlow).toBeUndefined();
+  y = 110;
+  pin = new DOMRect(10, 100, 280, 220);
+  refresh();
+  expect(tools.dataset.pinFlow).toBe('block');
+  expect(text.dataset.pinFlow).toBe('left');
+  expect(text.style.getPropertyValue('--pin-left')).toBe('304px');
+  expect(text.style.getPropertyValue('--pin-start')).toBe('0px');
+  y = 340;
+  refresh();
+  expect(text.dataset.pinFlow).toBeUndefined();
+  expect(text.style.getPropertyValue('--pin-left')).toBe('');
+  y = 0;
+  pin = new DOMRect(25, 0, 750, 220);
+  refresh();
+  expect(scroll.style.marginTop).toBe('228px');
+  expect(scroll.style.height).toBe('372px');
+  const toggle = ui.getByRole('button', { name: '文字环绕' });
+  await act(async () => { fireEvent.click(toggle); });
+  flush();
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(ui.queryByText('原位图片已收起')).toBeNull();
+  expect(scroll.style.height).toBe('');
+  expect(scroll.style.marginTop).toBe('');
+  pin = new DOMRect(10, 100, 280, 220);
+  await act(async () => { fireEvent.click(toggle); });
+  flush();
+  expect(text.dataset.pinFlow).toBe('left');
+  fireEvent.click(ui.getByRole('button', { name: '取消固定' }));
+  expect(text.dataset.pinFlow).toBeUndefined();
+  expect(text.style.getPropertyValue('--pin-end')).toBe('');
+  expect(frames.size).toBe(0);
+});
+
+it('does not expose text wrapping in a PDF figure pin', async () => {
+  const ui = render(<Harness />);
+  await act(async () => { fireEvent.click(ui.getByText('固定图片')); });
+  expect(ui.queryByRole('button', { name: '文字环绕' })).toBeNull();
+  expect(ui.getByRole('button', { name: '取消固定' })).toBeTruthy();
+});
+
+it('pins reflow tables from their original image, including the wrap control', () => {
+  const ui = render(<WrapHarness />);
+  fireEvent.click(ui.getByText('固定表格'));
+  expect(ui.getByRole('img').getAttribute('src')).toBe('blob:table');
+  expect(ui.getByRole('button', { name: '查看固钉表格 · 第 1 页详情' })).toBeTruthy();
+  expect(ui.getByRole('button', { name: '文字环绕' }).getAttribute('aria-pressed')).toBe('true');
+  expect(ui.queryByText('parsed')).toBeNull();
 });

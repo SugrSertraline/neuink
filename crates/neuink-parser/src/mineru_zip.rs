@@ -45,7 +45,16 @@ fn enrich_from_middle_file(
     names: &[String],
     document: &mut NeuinkDocument,
 ) -> Result<(), ParserError> {
-    let Some(name) = names.iter().find(|name| name.ends_with("_middle.json")) else {
+    // MinerU's hosted API calls the same middle data layout.json.
+    let middle_name = names
+        .iter()
+        .find(|name| name.ends_with("_middle.json"))
+        .or_else(|| {
+            names
+                .iter()
+                .find(|name| name.rsplit('/').next() == Some("layout.json"))
+        });
+    let Some(name) = middle_name else {
         return Ok(());
     };
     let mut file = archive.by_name(name)?;
@@ -74,6 +83,37 @@ mod tests {
     use zip::{write::SimpleFileOptions, ZipWriter};
 
     use super::normalize_mineru_zip;
+
+    #[test]
+    fn official_layout_supplies_list_item_coordinates_and_local_middle_takes_precedence() {
+        for local in [false, true] {
+            let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+            let opts = SimpleFileOptions::default();
+            writer
+                .start_file("result/test_content_list.json", opts)
+                .unwrap();
+            writer.write_all(br#"[{"type":"list","page_idx":0,"bbox":[100,100,900,500],"list_items":["First"]}]"#).unwrap();
+            for (name, x) in [
+                ("result/layout.json", 141),
+                ("result/test_middle.json", 165),
+            ] {
+                if !local && name.ends_with("_middle.json") {
+                    continue;
+                }
+                writer.start_file(name, opts).unwrap();
+                let layout = serde_json::json!({"pdf_info":[{"page_idx":0, "para_blocks":[{
+                    "type":"list","bbox":[100,100,900,500],
+                    "blocks":[{"bbox":[x,110,890,250],"text":"First"}]
+                }]}]});
+                serde_json::to_writer(&mut writer, &layout).unwrap();
+            }
+            let doc = normalize_mineru_zip(&writer.finish().unwrap().into_inner()).unwrap();
+            let regions: serde_json::Value =
+                serde_json::from_str(&doc.segments[0].mineru_metadata["list_item_regions"])
+                    .unwrap();
+            assert_eq!(regions[0]["bbox"][0], if local { 165.0 } else { 141.0 });
+        }
+    }
 
     #[test]
     fn normalizes_content_list_from_client_zip() {

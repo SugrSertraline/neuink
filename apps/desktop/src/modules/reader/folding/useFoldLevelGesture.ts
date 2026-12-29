@@ -4,7 +4,7 @@ import type { FoldLevel } from './useFoldReader';
 
 const LEVELS = ['full', 'brief', 'key', 'takeaway', 'topic'] as const;
 const CONTROLS = 'button, a, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-hover-surface], [data-reading-selection-toolbar]';
-export const FOLD_GESTURE_HINT = 'Ctrl + 滚轮切换本段详略：上滚更详细，下滚更简略；段落聚焦后也可使用 Ctrl + ↑ / ↓。';
+export const FOLD_GESTURE_HINT = 'Ctrl + Shift + 滚轮或在本段双指捏合切换详略，上滚或张开更详细。段落聚焦后也可使用 Ctrl + ↑ / ↓。';
 
 /** The existing reader owns the level; this hook only interprets input on one paragraph. */
 export function useFoldLevelGesture({ enabled, level, scope, onChange, onInteraction }: {
@@ -29,7 +29,8 @@ export function useFoldLevelGesture({ enabled, level, scope, onChange, onInterac
       dismissHoverInteractions(); current.current.onInteraction();
       if (next !== current.current.level) current.current.onChange(next);
     };
-    const accepts = (event: MouseEvent | KeyboardEvent) => event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+    const accepts = (event: WheelEvent | KeyboardEvent) => event.ctrlKey && !event.altKey && !event.metaKey &&
+      event.shiftKey === (event.type === 'wheel') &&
       !event.defaultPrevented && !hoverInteractionBlocked() && !(event.target instanceof Element && event.target.closest(CONTROLS));
     const wheel = (event: WheelEvent) => {
       if (!accepts(event) || event.buttons || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
@@ -50,12 +51,40 @@ export function useFoldLevelGesture({ enabled, level, scope, onChange, onInterac
       event.preventDefault(); event.stopPropagation();
       if (!event.repeat) step(event.key === 'ArrowUp' ? -1 : 1);
     };
+    // Only take a two-finger gesture that starts entirely inside this paragraph.
+    // Trackpad Ctrl+wheel remains the document width gesture.
+    let distance = 0;
+    const span = (touches: TouchList) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+    const reset = () => { distance = 0; };
+    const pinchStart = (event: TouchEvent) => {
+      reset();
+      if (event.touches.length !== 2 || event.defaultPrevented || !event.cancelable || hoverInteractionBlocked()) return;
+      if (!Array.from(event.touches).every(({ target }) => target instanceof Element && element.contains(target) && !target.closest(CONTROLS))) return;
+      distance = span(event.touches);
+      if (distance) event.preventDefault();
+    };
+    const pinch = (event: TouchEvent) => {
+      if (!distance || event.touches.length !== 2 || !event.cancelable || hoverInteractionBlocked()) return reset();
+      event.preventDefault();
+      const next = span(event.touches);
+      if (Math.abs(next - distance) < Math.max(24, distance * 0.2)) return;
+      step(next > distance ? -1 : 1);
+      distance = next;
+    };
+    element.addEventListener('touchstart', pinchStart, { passive: false });
+    element.addEventListener('touchmove', pinch, { passive: false });
+    element.addEventListener('touchend', reset);
+    element.addEventListener('touchcancel', reset);
     // React's delegated wheel listeners are passive, so the paragraph owns a native listener.
     element.addEventListener('wheel', wheel, { passive: false });
     element.addEventListener('keydown', key);
     return () => {
       element.removeEventListener('wheel', wheel);
       element.removeEventListener('keydown', key);
+      element.removeEventListener('touchstart', pinchStart);
+      element.removeEventListener('touchmove', pinch);
+      element.removeEventListener('touchend', reset);
+      element.removeEventListener('touchcancel', reset);
     };
   }, [enabled, scope]);
 

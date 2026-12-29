@@ -1351,6 +1351,30 @@ fn rejects_segment_note_over_limit_before_writing() {
 }
 
 #[test]
+fn official_mineru_zip_promotes_layout_for_reader_and_keeps_assets() {
+    use std::io::{Cursor, Write};
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::create(dir.path()).unwrap();
+    let entry = workspace.create_entry("Official ZIP").unwrap();
+    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = SimpleFileOptions::default();
+    archive.start_file("nested/layout.json", opts).unwrap();
+    archive.write_all(br#"{"pdf_info":[{"page_idx":0,"page_size":[520,610]}]}"#).unwrap();
+    archive.start_file("nested/images/chart.jpg", opts).unwrap();
+    archive.write_all(b"chart").unwrap();
+    archive.start_file("nested/full.md", opts).unwrap();
+    archive.write_all(b"![chart](images/chart.jpg)").unwrap();
+    workspace.write_mineru_output_zip(&entry.id, &archive.finish().unwrap().into_inner()).unwrap();
+    let data = workspace.read_mineru_middle_json(&entry.id).unwrap().unwrap();
+    assert_eq!(data["pdf_info"][0]["page_size"], json!([520,610]));
+    let output = workspace.layout.entry_mineru_output_dir(&entry.id);
+    assert_eq!(fs::read(output.join("images/chart.jpg")).unwrap(), b"chart");
+    assert!(output.join("paper.md").is_file());
+}
+
+#[test]
 fn write_mineru_output_response_preserves_embedded_artifacts() {
     let root = std::env::temp_dir().join(format!("neuink_workspace_{}", unique_suffix()));
     let workspace = Workspace::create(&root).unwrap();
@@ -1668,7 +1692,10 @@ fn legacy_segment_note_and_missing_bookmark_source_are_handled() {
     workspace
         .set_segment_note_bookmark(&entry.id, uid.clone(), true)
         .unwrap();
-    workspace.write_segments(&entry.id, &[]).unwrap();
+    workspace.clear_segments(&entry.id).unwrap();
+    let saved = workspace.read_segment_notes(&entry.id).unwrap();
+    assert_eq!(saved[0].segment_uid, uid);
+    assert_eq!(saved[0].source_snapshot.as_ref().unwrap().text, "Source");
     assert!(
         !workspace
             .set_segment_note_bookmark(&entry.id, uid.clone(), false)

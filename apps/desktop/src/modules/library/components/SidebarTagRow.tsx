@@ -43,21 +43,24 @@ export function SidebarTagRow({ active, node, presentation, density, showCounts,
         <Button aria-expanded={open} aria-label={`${open ? '收起' : '展开'} ${node.name}`} className="shrink-0 rounded-r-none text-inherit hover:text-inherit aria-expanded:text-inherit" size="icon-sm" title={open ? '收起' : '展开'} type="button" variant="plain" onClick={onToggle}>
           <DisclosureIcon open={open} />
         </Button>
-      ) : <span className="grid size-7 shrink-0 place-items-center">{hasChildren ? <Folder size={13} aria-hidden="true" /> : <Hash size={13} aria-hidden="true" />}</span>}
-      <button aria-current={active ? 'page' : undefined} aria-label={`打开标签 ${node.path}`} className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-r-md bg-transparent py-1 pr-2 text-left text-inherit outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50', rowHeight)} title={`进入标签：${node.path}${hasChildren && presentation !== 'paths' ? ' · 双击展开下级标签' : ''}`} type="button"
+      ) : null}
+      <button aria-current={active ? 'page' : undefined} aria-label={`打开标签 ${node.path}`} className={cn('flex min-w-0 flex-1 cursor-pointer items-center rounded-md bg-transparent pr-2 text-left text-inherit outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50', rowHeight)} title={`进入标签：${node.path}${hasChildren && presentation !== 'paths' ? ' · 双击展开下级标签' : ''}`} type="button"
         onClick={event => { if (event.detail <= 1) onOpenTagDetails(node.id); }}
         onDoubleClick={() => {
           if (!hasChildren) return;
           if (presentation === 'directory') onBrowseTag?.(node.id);
           if (presentation === 'tree' && !open) onToggle?.();
         }}>
-        <span className="min-w-0 flex-1">
+        {!(presentation === 'tree' && hasChildren) && <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center">
+          {hasChildren ? <Folder size={13} /> : <Hash size={13} />}
+        </span>}
+        <span className="min-w-0 flex-1 py-1">
           <span className={cn('block', density === 'comfortable' ? 'line-clamp-2 break-words' : 'truncate')}>{node.name}</span>
           {presentation === 'paths' ? <span className="block truncate text-[11px] font-normal text-muted-foreground">{node.parentId ? parentPath : '顶层标签'}</span> : null}
         </span>
         {showCounts ? (
           <span
-            className="flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-foreground"
+            className="ml-2 flex shrink-0 items-center gap-1 text-[10px] font-normal tabular-nums text-muted-foreground"
             title={`${node.children.length} 个直属子标签；${node.count} 篇论文（包含子标签，同一论文只计一次）`}
           >
             {hasChildren ? (

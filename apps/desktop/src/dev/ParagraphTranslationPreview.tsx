@@ -9,7 +9,7 @@ import { ParagraphTranslationProvider } from '@/modules/reader/components/reflow
 import { ReflowSegmentGroupView } from '@/modules/reader/components/reflow/ReflowSegmentGroupView';
 import { ReflowSegmentPreferencesProvider } from '@/modules/reader/components/reflow/ReflowSegmentPreferences';
 import { ReflowComponentPreferencesProvider } from '@/modules/reader/components/reflow/ReflowComponentPreferencesContext';
-import { ReflowComponentControls } from '@/modules/reader/components/reflow/ReflowComponentControls';
+import { ReflowAppearanceControls } from '@/modules/reader/components/reflow/ReflowAppearanceControls';
 import { readStoredReaderPreferences } from '@/shared/lib/readerPreferences';
 import { buildReflowSegmentGroups } from '@/modules/reader/components/reflow/buildReflowBlocks';
 import type { SourceSegment } from '@/shared/types/domain';
@@ -90,7 +90,7 @@ function Preview() {
   return <TooltipProvider><ToastContext.Provider value={previewToast}>
     <main className="h-screen overflow-auto bg-muted p-4">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <ReflowComponentControls preferences={preferences} onChange={setPreferences} />
+        <ReflowAppearanceControls preferences={preferences} onChange={setPreferences} />
         <Button size="sm" onClick={() => setNarrow(v => !v)}>切换 320px 窄栏</Button>
         <Button size="sm" onClick={() => { failSentences = !failure; setFailure(!failure); }}>{failure ? '恢复成功响应' : '模拟逐句失败'}</Button>
         <Button size="sm" onClick={() => setCount(modelRequests)}>检查请求数</Button><Button size="sm" onClick={() => void advance()}>下一步响应</Button><span>请求数：{count}</span>

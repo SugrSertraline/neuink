@@ -4,7 +4,6 @@ import {
   Bot,
   PlugZap,
   Plus,
-  ShieldCheck,
   Trash2,
   Workflow,
   Wrench
@@ -16,7 +15,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
   subagentOutputLabel

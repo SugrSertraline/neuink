@@ -48,9 +48,33 @@ export type AssistantComposerMentionKind =
   | 'note'
   | 'overview'
   | 'pdf'
+  | 'quote'
   | 'reflow'
   | 'segment'
   | 'tag';
+
+export type AssistantChatQuoteAnchor = {
+  blockIndex: number;
+  endBlockIndex: number;
+  prefix?: string;
+  suffix?: string;
+};
+
+export type AssistantChatQuoteInput = {
+  conversationId?: string | null;
+  messageId: string;
+  quoteAnchor?: AssistantChatQuoteAnchor | null;
+  role: 'assistant' | 'user';
+  text: string;
+};
+
+export type AssistantLocateMessageTarget = {
+  conversationId?: string | null;
+  messageId: string;
+  quoteAnchor?: AssistantChatQuoteAnchor | null;
+  quoteText?: string | null;
+  role?: 'assistant' | 'user' | null;
+};
 
 export type AssistantComposerMention = {
   charOffset: number;
@@ -63,9 +87,13 @@ export type AssistantComposerMention = {
   label: string;
   marker: string;
   pageIdx?: number | null;
+  quoteAnchor?: AssistantChatQuoteAnchor | null;
   role?: AssistantComposerMentionRole | null;
   segmentType?: SegmentType | null;
   segmentUid?: string | null;
+  sourceConversationId?: string | null;
+  sourceMessageId?: string | null;
+  sourceRole?: 'assistant' | 'user' | null;
   tagId?: TagId | null;
   tagName?: string | null;
   text?: string | null;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { NoteOwner, NoteTarget } from '@/shared/types/domain';
@@ -23,7 +24,7 @@ export function ParallelNotePicker({ open, onOpenChange, options, tagId, tagTitl
   return <Dialog open={open} onOpenChange={(value) => { if (!busy) { setDeleting(null); onOpenChange(value); } }}>
     <DialogContent className="flex max-h-[85%] min-h-0 min-w-0 flex-col overflow-hidden">
       <DialogHeader><DialogTitle>打开文档笔记</DialogTitle><DialogDescription>选择本组论文的笔记，或属于“{tagTitle}”的综合笔记。不会自动创建空白笔记。</DialogDescription></DialogHeader>
-      <div className="flex min-w-0 items-center gap-2"><Input aria-label="搜索文档笔记" placeholder="按笔记标题、所属论文搜索" value={query} onChange={(event) => setQuery(event.target.value)} /><Button size="sm" variant="outline" disabled={busy} onClick={() => setTrash(!trash)}>{trash ? '返回笔记' : '已删除'}</Button></div>
+      <div className="flex min-w-0 items-center gap-2"><SearchInput label="搜索文档笔记" placeholder="按笔记标题、所属论文搜索" value={query} onValueChange={setQuery} /><Button size="sm" variant="outline" disabled={busy} onClick={() => setTrash(!trash)}>{trash ? '返回笔记' : '已删除'}</Button></div>
       {loading ? <p role="status" className="text-xs text-muted-foreground">正在读取标签综合笔记…</p> : null}
       {error ? <div role="alert" className="text-xs text-destructive"><p className="break-words">{error}</p><Button size="xs" variant="outline" onClick={onRetry} disabled={busy || loading}>重试</Button></div> : null}
       <ul className="min-h-24 min-w-0 flex-1 divide-y overflow-y-auto overscroll-contain rounded-md border">

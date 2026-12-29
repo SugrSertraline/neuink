@@ -1,9 +1,19 @@
-import { useEffect, useState } from 'react';
+import { createContext, useEffect, useState } from 'react';
+import { useIndexJob } from '../indexJobs';
 
 import {
   getSearchIndexStatus,
+  type SearchIndexBuildStatus,
   type SearchIndexStatus
 } from '@/shared/ipc/workspaceApi';
+
+// The app already watches these values. Settings must not scan the library or poll progress again.
+export const WorkspaceIndexContext = createContext<{
+  root: string | null;
+  status: SearchIndexStatus | null;
+  error: string | null;
+  build: SearchIndexBuildStatus | null;
+} | null>(null);
 
 export function useSearchIndexStatus({
   enabled = true,
@@ -16,40 +26,36 @@ export function useSearchIndexStatus({
   root: string | null;
   segmentsOnly?: boolean;
 }) {
-  const [status, setStatus] = useState<SearchIndexStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { revision, active } = useIndexJob(root);
+  const [snapshot, setSnapshot] = useState<{ root: string; status: SearchIndexStatus | null; error: string | null }>();
 
   useEffect(() => {
     if (!enabled || !root) {
-      setStatus(null);
-      setError(null);
+      setSnapshot(undefined);
       return undefined;
     }
+    if (active) return;
 
     let cancelled = false;
     void getSearchIndexStatus(root, { segmentsOnly })
       .then((nextStatus) => {
         if (!cancelled) {
-          setStatus(nextStatus);
-          setError(null);
+          setSnapshot({ root, status: nextStatus, error: null });
         }
       })
       .catch((caught) => {
         if (!cancelled) {
-          setStatus(null);
-          setError(caught instanceof Error ? caught.message : String(caught));
+          setSnapshot({ root, status: null, error: caught instanceof Error ? caught.message : String(caught) });
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [enabled, refreshKey, root, segmentsOnly]);
+  }, [enabled, refreshKey, root, segmentsOnly, revision, active]);
 
   return {
-    setSearchIndexStatus: setStatus,
-    searchIndexError: error,
-    setSearchIndexError: setError,
-    searchIndexStatus: status
+    searchIndexError: snapshot?.root === root ? snapshot.error : null,
+    searchIndexStatus: snapshot?.root === root ? snapshot.status : null
   };
 }

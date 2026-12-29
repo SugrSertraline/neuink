@@ -48,7 +48,7 @@ mockIPC((command, payload) => {
   if (command === 'get_llm_settings') return { assistant_profile: params.has('model-mock') ? { id:'fixture',name:'隔离模型',model:'fixture',api_key:null,base_url:'http://invalid.local',api_protocol:'openai',max_context_length:32000,max_output_tokens:4000,temperature:null,top_p:null } : null };
   if (command !== 'ideation_workspace') throw new Error('Isolated preview: no real IPC');
   const action = (payload as { request: { action: { kind: string; state?: IdeationState } } }).request.action;
-  if (action.kind === 'list_drafts') return [];
+  if (action.kind === 'list_drafts') return { summaries: [], errors: [] };
   if (action.kind === 'read_draft') return {revision:'preview',draft:null};
   if (action.kind === 'read' && params.has('read-error')) throw new Error('示例读取失败');
   if (action.kind === 'save') { if (params.has('save-error')) throw new Error('示例版本冲突'); state = structuredClone(action.state!); }

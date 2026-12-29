@@ -1,4 +1,5 @@
-import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, isTauri } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { LocalAgentProvider } from '@/shared/lib/localAgentSettings';
 
 export type LocalAgentDetection = { status: 'detected' | 'missing' | 'error'; message: string };

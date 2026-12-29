@@ -1,14 +1,44 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as events from '@tauri-apps/api/event';
+vi.mock('@tauri-apps/api/event', async load => ({
+  ...await load<typeof import('@tauri-apps/api/event')>(),
+  listen: vi.fn(async () => () => {}),
+}));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CloudAccountSettings } from './CloudAccountSettings';
 import { cloudServerAddress } from './cloudServerAddress';
 const call = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/ipc/cloudAccountApi', () => ({ cloudAccount: call }));
-vi.mock('./SettingsPrimitives', () => ({ SettingsGroup: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
 vi.mock('./CloudProfileSettings', () => ({ CloudProfileSettings: () => null }));
 vi.mock('./CloudSyncControls', () => ({ CloudSyncControls: () => null }));
+vi.mock('./SettingsPrimitives', () => ({ SettingsGroup: ({ children }: { children: React.ReactNode }) => <section>{children}</section> }));
 const account = { endpoint: 'https://10.0.0.1:18793/', server_id: 'saved-server', account_id: null, username: null };
+it('offers sign-in for the remembered user when an open settings page loses its session', async () => {
+  vi.stubGlobal('__TAURI_INTERNALS__', {});
+  let expire: (() => void) | undefined;
+  const subscription = vi.mocked(events.listen).mockImplementation(async (name, handler) => {
+    if (name === 'cloud-account-session-expired') expire = () => handler({ event: name, id: 1, payload: undefined as never });
+    return () => {};
+  });
+  let loggedIn = true;
+  call.mockImplementation(async () => ({ ...account, username: 'alice', account_id: loggedIn ? 'reader' : null }));
+  try {
+    render(<CloudAccountSettings active />);
+    await screen.findByRole('button', { name: '退出账号' });
+    loggedIn = false;
+    await act(async () => { expire!(); });
+    await screen.findByText('登录已失效，请重新登录以继续云同步。');
+    expect(screen.queryByRole('button', { name: '退出账号' })).toBeNull();
+    const connectButton = screen.queryByRole('button', { name: '连接服务器' });
+    if (connectButton) fireEvent.click(connectButton);
+    expect(await screen.findByLabelText('用户名')).toHaveProperty('value', 'alice');
+    expect(await screen.findByLabelText('密码')).toHaveProperty('value', '');
+  } finally {
+    subscription.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 afterEach(cleanup);
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); call.mockReset(); let saved = false; call.mockImplementation(async (request: { action: string }) => { if (request.action === 'connect') saved = true; return request.action === 'status' && !saved ? { ...account, endpoint: '', server_id: '' } : account; }); });
 async function connect() {
@@ -118,12 +148,11 @@ it('keeps login failure visible after verification', async () => {
   fireEvent.click(screen.getByRole('button', { name: '登录' }));
   expect((await screen.findByRole('alert')).textContent).toContain('密码错误');
 });
-it('disables registration and explains how to obtain an account', async () => {
+it('omits registration and explains how to obtain an account', async () => {
   render(<CloudAccountSettings active />); await waitFor(() => screen.getByLabelText('服务器 IP 或地址'));
   fireEvent.change(screen.getByLabelText('服务器 IP 或地址'), { target: { value: account.endpoint } }); await connect();
-  expect(screen.getByRole('button', { name: '注册新账户' })).toHaveProperty('disabled', true);
-  expect(screen.getByLabelText('注册新账户不可用，请联系管理员')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '注册新账户' }));
+  expect(screen.queryByRole('button', { name: '注册新账户' })).toBeNull();
+  expect(screen.getByText(/请联系管理员开通/)).toBeTruthy();
   expect(call.mock.calls.some(([r]) => r.action === 'register')).toBe(false);
 });
 it('normalizes bare IP and explicit ports without changing explicit URL ports', () => {
@@ -133,4 +162,39 @@ it('normalizes bare IP and explicit ports without changing explicit URL ports', 
   expect(cloudServerAddress('https://10.0.0.1')).toBe('https://10.0.0.1/');
   expect(() => cloudServerAddress('https://user:pass@10.0.0.1')).toThrow();
   expect(() => cloudServerAddress('https://10.0.0.1/path')).toThrow();
+});
+
+it('allows a failed initial read to be retried without reopening settings', async () => {
+  call.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(account);
+  render(<CloudAccountSettings active />);
+  fireEvent.click(await screen.findByRole('button', { name: '重新读取账户' }));
+  expect(await screen.findByRole('button', { name: '登录' })).toBeTruthy();
+  expect(screen.queryByText('账号配置暂时无法读取。')).toBeNull();
+});
+
+it('protects the current device and confirms revocation and logout', async () => {
+  let loggedIn = true;
+  call.mockImplementation(async ({ action }) => {
+    if (action === 'devices') return [
+      { id: 'me', name: '本机', current: true }, { id: 'other', name: '其他电脑', current: false },
+    ];
+    if (action === 'logout') loggedIn = false;
+    return loggedIn ? { ...account, account_id: 'user', username: 'alice' } : account;
+  });
+  render(<CloudAccountSettings active />);
+  fireEvent.click(await screen.findByRole('button', { name: '登录设备' }));
+  fireEvent.click(await screen.findByRole('button', { name: '撤销登录' }));
+  expect(screen.getByText('当前设备')).toBeTruthy();
+  expect(call.mock.calls.some(([r]) => r.action === 'revoke')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+  await waitFor(() => expect(screen.queryByText('其他电脑')).toBeNull());
+  expect(call).toHaveBeenCalledWith({ action: 'revoke', id: 'other' });
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  fireEvent.click(await screen.findByRole('button', { name: '退出账号' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(loggedIn).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '退出账号' }));
+  fireEvent.click(screen.getByRole('button', { name: '确认退出' }));
+  expect(await screen.findByText('已退出，本机资料保留。')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '登录设备' })).toBeNull();
 });

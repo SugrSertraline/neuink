@@ -1,4 +1,4 @@
-type Resource = 'entries' | 'annotations' | 'trash' | 'parsing' | 'tags';
+type Resource = 'entries' | 'trashedEntries' | 'trash' | 'parsing' | 'tags';
 
 /** Reads may complete after navigation, including A → B → A. Only the latest read in
  * the current workspace session may publish; this does not cancel or delay I/O. */
@@ -11,6 +11,10 @@ export function createWorkspaceReadScope() {
       root = nextRoot;
       generation += 1;
       requests.clear();
+    },
+    session(requestRoot: string) {
+      const captured = generation;
+      return () => captured === generation && root === requestRoot;
     },
     begin(requestRoot: string, resource: Resource) {
       if (requestRoot !== root) return () => false;

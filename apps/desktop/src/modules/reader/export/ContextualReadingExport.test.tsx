@@ -6,7 +6,8 @@ import type { EntryTranslation } from '@/shared/ipc/workspaceApi';
 import type { Annotation, SourceSegment } from '@/shared/types/domain';
 import { ToastContext } from '@/shared/hooks/useToast';
 import { SegmentAnnotationEditor } from '@/modules/annotations/components/SegmentAnnotationEditor';
-import { SegmentNoteEditor } from '../components/pdf-reader/SegmentNoteEditor';
+import { SegmentNoteWorkspace } from '../components/pdf-reader/SegmentNoteWorkspace';
+import { BlockNotePanel } from '../components/pdf-reader/BlockNotePanel';
 import { TranslationTaskDialog } from '../translation/TranslationTaskDialog';
 
 vi.mock('./ReadingExportDialog', () => ({ ReadingExportDialog: ({ scope }: { scope: ReadingExportScope }) =>
@@ -19,7 +20,7 @@ const scope = () => JSON.parse(screen.getByTestId('export-scope').textContent!);
 describe('contextual reading export entrances', () => {
   it('exports a saved segment note by its logical group and blocks unsaved drafts', () => {
     const view = (dirty: boolean) => <ToastContext.Provider value={{ notify: vi.fn(), dismiss: vi.fn() }}>
-      <SegmentNoteEditor {...shared} annotationCount={0} noteText="Saved note" dirty={dirty} onNoteTextChange={vi.fn()} />
+      <SegmentNoteWorkspace {...shared} annotationCount={0} noteText="Saved note" dirty={dirty} onNoteTextChange={vi.fn()} />
     </ToastContext.Provider>;
     const { rerender } = render(view(true));
     const button = screen.getByRole<HTMLButtonElement>('button', { name: '导出当前片段笔记' });
@@ -37,13 +38,16 @@ describe('contextual reading export entrances', () => {
     expect(scope().kinds).toEqual(['annotation']);
     expect(scope().item_ids.sort()).toEqual(['annotation:a1', 'annotation:a2']);
   });
-  it('offers export alongside an expanded saved translation', () => {
-    localStorage.setItem('neuink.reader.segmentNote.translationCollapsed', 'false');
+  it.each(['translation', 'note', 'annotations', 'all'] as const)('keeps export out of the %s card view', initialView => {
     render(<ToastContext.Provider value={{ notify: vi.fn(), dismiss: vi.fn() }}>
-      <SegmentNoteEditor {...shared} annotationCount={0} noteText="" dirty={false} translatedText="已保存译文内容" onNoteTextChange={vi.fn()} />
+      <BlockNotePanel {...shared} initialView={initialView} noteText="已保存笔记" dirty={false}
+        translatedText="已保存译文内容" onNoteTextChange={vi.fn()} onOpenAnnotation={vi.fn()} />
     </ToastContext.Provider>);
-    fireEvent.click(screen.getByRole('button', { name: '导出当前片段译文' }));
-    expect(scope()).toEqual({ kinds: ['translation'], segment_uids: ['s2', 'group-1'] });
+    expect(screen.getByRole('tabpanel').textContent).toContain(
+      initialView === 'translation' ? '已保存译文内容' : initialView === 'annotations' ? '加批注' : '编辑笔记',
+    );
+    expect(screen.queryByRole('button', { name: /导出/ })).toBeNull();
+    expect(screen.queryByTestId('export-scope')).toBeNull();
   });
   it('exports saved translations from the task dialog but disables the entrance while running or empty', () => {
     const translation: EntryTranslation = {

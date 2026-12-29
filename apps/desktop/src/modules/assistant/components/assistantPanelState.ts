@@ -1,85 +1,22 @@
 import type { AssistantExecutionItem } from './assistantExecutionTimeline';
 import {
-  ArrowDown,
-  Archive,
-  Check,
-  FileDown,
-  FileText,
-  History,
-  Info,
-  Loader2,
-  MessageSquarePlus,
-  Pencil,
-  Plus,
-  Send,
-  Square,
-  Settings,
-  Trash2,
-  X
-} from 'lucide-react';
-import {
   useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ClipboardEvent as ReactClipboardEvent,
-  type FormEvent as ReactFormEvent,
-  type KeyboardEvent as ReactKeyboardEvent
+  useRef
 } from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select';
-import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
-import { collectDescendantTagIds } from '@/modules/library/utils/tagTree';
-import {
-  appendConversationMessages,
   conversationSourceKey,
-  createConversation,
-  deleteAgentRun,
-  deleteConversation,
-  getCachedConversations,
-  getLlmSettings,
-  listAgentRuns,
-  listConversations,
-  loadConversation,
-  renameConversation,
-  saveAgentRun,
-  setTaskLlmProfile,
-  subscribeLlmSettings,
-  updateConversationMessage,
   type AssistantConversationMemory,
   type AssistantMessagePart,
   type AssistantToolTraceEvent,
   type Conversation,
   type ConversationMessage,
-  type ConversationMeta,
   type ConversationSourceLink,
-  type LlmProfile,
-  type ScopeSnapshot
+  type LlmProfile
 } from '@/shared/ipc/assistantApi';
 import type {
   AssistantAgentRun,
-  AssistantActiveNote,
-  AssistantActiveSegment,
   AssistantComposerSnapshot,
-  AssistantContext,
   AssistantContextInput,
   AssistantContextItem,
   AssistantContextPlan,
@@ -90,103 +27,19 @@ import type {
   AssistantTaskPlan,
   AssistantTaskState
 } from '@/shared/types/assistant';
-import type { TagMeta } from '@/shared/types/domain';
-import { useToast } from '@/shared/hooks/useToast';
 
-import { ChatMessage } from './ChatMessage';
-import { AssistantRunStatus } from './AssistantRunStatus';
 import {
-  AssistantComposerEditor,
-  type AssistantComposerDraft
-} from './AssistantComposerEditor';
-import { visibleConversationHistory } from './conversationHistory';
-import { useAssistantAutoScroll } from './useAssistantAutoScroll';
-import {
-  assistantRunBaseScope,
-  buildAssistantScope,
-  buildConversationMentionScope,
-  buildTagMentionScopes,
-  composerMentionsFromMessages,
-  mergeScopeSnapshots,
-  mergeScopeWithContextEntries
-} from './assistantScope';
-import {
-  activeContentMention,
-  activeEntryMention,
-  composerBlocksEqual,
-  composerBlocksLogicalLength,
-  composerBlocksToLogicalText,
-  composerBlocksToText,
-  externalAssistantContextItems,
-  hasPersistableAssistantContext,
-  findAdjacentComposerContextBlock,
-  normalizeComposerInputBlocks,
-  orderedAssistantContextItems,
-  removeComposerMentionRange,
-  removeFirstComposerContextBlock,
-  replaceComposerTextRange,
-  syncComposerContextBlocks,
-  type ComposerBlock
+  hasPersistableAssistantContext
 } from './assistantComposerBlocks';
 import {
-  getComposerCaretOffset,
-  getComposerSelectionOffsets,
-  readComposerBlocks,
-  setComposerCaretOffset
-} from './assistantComposerDom';
-import {
-  contextItemChipTitle,
-  contextItemLabel,
-  entryContentTargets,
-  entryContextKey,
-  entryMarkdownTargets,
-  entryOriginalTarget,
-  entryTargetLabel,
-  entryTargetMenuLabel,
-  radialOptionPosition,
-  radialTargetIndex,
-  radialTargetsForEntry,
-  scopeLabel,
   targetContextItemId,
   type EntryContextTarget
 } from './assistantContextTargets';
-import { AssistantHarnessError, runAssistantHarness } from '../harness/engine';
-import { planAssistantContext } from '../harness/contextPlanner';
 import { lastMemoryCheckpointIndex, renderConversationContext } from '../runtime/conversationTranscript';
 import { COMPACTION_TRIGGER_RATIO, CONTEXT_WARNING_RATIO, estimateTokensFromChars, estimateTokensFromText, modelContextTokens } from '../sdk/contextBudget';
 import { resolveLlmApiProtocol } from '@/shared/ipc/assistantApi';
 import { latestContextUsage } from '../runtime/modelTranscript';
 import { estimateMessagesTokens, usageCalibration } from '../sdk/contextUsage';
-
-type AssistantPanelProps = {
-  activeEntry: LibraryEntry | null;
-  activeTag: string | null;
-  assistantContext: AssistantContext;
-  composerDraft: AssistantComposerDraft | null;
-  activeNote: AssistantActiveNote | null;
-  activeSegment: AssistantActiveSegment | null;
-  draftQuestion: string | null;
-  entries: LibraryEntry[];
-  root: string | null;
-  status: 'loading' | 'ready' | 'error';
-  tags: TagMeta[];
-  onClearAssistantContext: () => void;
-  onComposerDraftChange: (draft: AssistantComposerDraft | null) => void;
-  onCreateAssistantEntry: (title: string) => Promise<LibraryEntry>;
-  onApplyNoteProposal: (proposal: AssistantNoteProposal) => Promise<AssistantNoteProposal>;
-  onApplyEntryMetaProposal: (proposal: AssistantEntryMetaProposal, confirmation: import('@/shared/ipc/assistantProposalApi').AssistantProposalConfirmation) => Promise<void>;
-  onApplyTagProposal: (proposal: AssistantTagProposal, confirmation: import('@/shared/ipc/assistantProposalApi').AssistantProposalConfirmation) => Promise<void>;
-  onAddAssistantContext: (context: AssistantContextInput) => void;
-  onDraftQuestionConsumed: () => void;
-  onExportConversation: (conversation: Conversation) => Promise<void>;
-  onOpenSettings: () => void;
-  onOpenSource: (source: ConversationSourceLink) => void;
-  onAddSciverseSource: (
-    source: Extract<ConversationSourceLink, { provider: 'sciverse' }>
-  ) => Promise<import('@/shared/ipc/assistantApi').SciverseLibraryImportResult>;
-  onReplaceAssistantContext: (items: AssistantContextInput[]) => void;
-  onRemoveAssistantContextItem: (itemId: string) => void;
-};
 
 const CONTEXT_WARNING_MIN_TOKENS = 32_000;
 
@@ -202,21 +55,8 @@ type AssistantBackgroundRunSnapshot = {
   toolEventsByMessageId: Record<string, AssistantToolTraceEvent[]>;
 };
 
-type QueuedAssistantDraft = {
-  activeEntry: { id: string; title: string } | null;
-  activeNote: AssistantActiveNote | null;
-  activeSegment: AssistantActiveSegment | null;
-  contextItems: AssistantContextItem[];
-  contextPlan: AssistantContextPlan | null;
-  question: string;
-  snapshot: AssistantComposerSnapshot;
-};
-
 let assistantBackgroundRun: AssistantBackgroundRunSnapshot | null = null;
 const assistantBackgroundRunListeners = new Set<() => void>();
-const STREAM_RENDER_INTERVAL_MS = 50;
-const INITIAL_MESSAGE_RENDER_LIMIT = 30;
-
 export function setAssistantBackgroundRun(
   patch:
     | AssistantBackgroundRunSnapshot
@@ -556,15 +396,6 @@ export function analyzeConversationLength(
   };
 }
 
-export function estimateMessageChars(message: ConversationMessage) {
-  const contentChars = message.content.length;
-  const partChars = (message.parts ?? []).reduce(
-    (total, part) => total + estimatePartChars(part),
-    0
-  );
-  return Math.max(contentChars, partChars);
-}
-
 export function estimateMessageTokens(message: ConversationMessage) {
   const contentTokens = estimateTokensFromText(message.content);
   const partTokens = (message.parts ?? []).reduce(
@@ -625,52 +456,6 @@ export function estimatePartTokens(part: AssistantMessagePart) {
   return 0;
 }
 
-export function estimatePartChars(part: AssistantMessagePart) {
-  if (part.type === 'text') {
-    return part.markdown.length;
-  }
-  if (part.type === 'tool-result') {
-    return part.summary.length + (part.sourceLinks?.length ?? 0) * 160;
-  }
-  if (part.type === 'tool-call') {
-    return part.toolName.length + 80;
-  }
-  if (part.type === 'source') {
-    return 160;
-  }
-  if (part.type === 'context') {
-    return part.items.length * 120;
-  }
-  if (part.type === 'context-snapshot') {
-    return part.items.length * 160 + (part.plan ? JSON.stringify(part.plan).length : 0);
-  }
-  if (part.type === 'note-proposal') {
-    return part.proposal.markdown.length + part.proposal.title.length;
-  }
-  if (part.type === 'entry-meta-proposal') {
-    return (
-      part.proposal.beforeTitle.length +
-      part.proposal.afterTitle.length +
-      part.proposal.beforeDescription.length +
-      part.proposal.afterDescription.length +
-      (part.proposal.rationale?.length ?? 0)
-    );
-  }
-  if (part.type === 'memory') {
-    return JSON.stringify(part.memory).length;
-  }
-  if (part.type === 'plan') {
-    return part.plan.rationale.length + part.plan.missing.join(' ').length + 160;
-  }
-  if (part.type === 'task-state') {
-    return JSON.stringify(part.task).length;
-  }
-  if (part.type === 'error') {
-    return part.message.length;
-  }
-  return 0;
-}
-
 export function uniqueSourceLinks(sources: ConversationSourceLink[]) {
   const seen = new Set<string>();
   const unique: ConversationSourceLink[] = [];
@@ -706,23 +491,6 @@ export function contextItemsFromParts(parts: AssistantMessagePart[]) {
       (part): part is Extract<AssistantMessagePart, { type: 'context' }> => part.type === 'context'
     )?.items ?? []
   );
-}
-
-export function latestConversationContextItems(conversation: Conversation) {
-  return latestConversationContextItemsFromMessages(conversation.messages);
-}
-
-export function latestConversationContextItemsFromMessages(messages: ConversationMessage[]) {
-  for (const message of [...messages].reverse()) {
-    if (message.role !== 'user') {
-      continue;
-    }
-    const items = contextItemsFromParts(message.parts ?? []);
-    if (items.length > 0) {
-      return cloneAssistantContextItems(items);
-    }
-  }
-  return [];
 }
 
 export function cloneAssistantContextItems(items: AssistantContextItem[]) {
@@ -915,17 +683,6 @@ export function mergeToolTraceEvent(events: AssistantToolTraceEvent[], event: As
   );
 }
 
-export function mergeNoteProposal(proposals: AssistantNoteProposal[], proposal: AssistantNoteProposal) {
-  const index = proposals.findIndex((current) => current.id === proposal.id);
-  if (index < 0) {
-    return [...proposals, proposal];
-  }
-
-  return proposals.map((current, currentIndex) =>
-    currentIndex === index ? { ...current, ...proposal } : current
-  );
-}
-
 export function updateNoteProposalList(
   proposals: AssistantNoteProposal[],
   proposalId: string,
@@ -934,40 +691,6 @@ export function updateNoteProposalList(
   return proposals.map((proposal) =>
     proposal.id === proposalId ? { ...proposal, ...patch } : proposal
   );
-}
-
-export function patchMessageTagProposal(
-  message: ConversationMessage,
-  proposalId: string,
-  patch: Partial<AssistantTagProposal>
-) {
-  let changed = false;
-  const parts = (message.parts ?? []).map((part) => {
-    if (part.type !== 'tag-proposal' || part.proposal.id !== proposalId) return part;
-    changed = true;
-    return {
-      ...part,
-      proposal: { ...part.proposal, ...patch }
-    } satisfies AssistantMessagePart;
-  });
-  return changed ? { ...message, parts } : message;
-}
-
-export function patchMessageEntryMetaProposal(
-  message: ConversationMessage,
-  proposalId: string,
-  patch: Partial<AssistantEntryMetaProposal>
-) {
-  let changed = false;
-  const parts = (message.parts ?? []).map((part) => {
-    if (part.type !== 'entry-meta-proposal' || part.proposal.id !== proposalId) return part;
-    changed = true;
-    return {
-      ...part,
-      proposal: { ...part.proposal, ...patch }
-    } satisfies AssistantMessagePart;
-  });
-  return changed ? { ...message, parts } : message;
 }
 
 export function rebaseProposalQuestion(proposal: AssistantNoteProposal) {
@@ -987,4 +710,3 @@ export function rebaseProposalQuestion(proposal: AssistantNoteProposal) {
     proposal.markdown
   ].join('\n\n');
 }
-

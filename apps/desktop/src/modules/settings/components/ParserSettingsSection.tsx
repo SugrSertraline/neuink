@@ -1,135 +1,278 @@
-import { BookOpenText, Check } from 'lucide-react';
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
+import { Loader2 } from 'lucide-react';
+import { forgetOfficialMineru, officialMineruConfigured, verifyOfficialMineru } from '@/shared/ipc/mineruApi';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { ServiceKeyInput } from './ServiceKeyInput';
 import { Label } from '@/components/ui/label';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { GUIDE_MINERU_TUTORIAL_EVENT } from '@/modules/onboarding/progress';
+import { getTranslationRouting, resolvedTranslationSource } from '@/shared/ipc/translationRoutingApi';
+import { getTranslationServices } from '@/shared/ipc/selectionTranslationApi';
+import { tierId } from '@/shared/lib/modelRouting';
+import { translationServices } from '../translationServices';
 import { cloudAccount } from '@/shared/ipc/cloudAccountApi';
-import { persistAutoParseOnPdfImport, readAutoParseOnPdfImport } from '@/shared/lib/parserSettings';
-import type { SettingsNavigationTarget } from '../settingsCatalog';
+import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
+import { useFormRecovery } from '@/shared/hooks/useFormRecovery';
+import { OFFICIAL_MINERU_ENDPOINT, OXR_PARSER_ENDPOINT, SOMARK_PARSER_ENDPOINT, persistAutoParseOnPdfImport, persistOxrParserApiKey,
+  readAutoParseOnPdfImport, readOxrParserApiKey } from '@/shared/lib/parserSettings';
 import type { SettingsPanelLayoutProps } from './SettingsPanelLayout';
-import { SettingsPage, SettingSwitch } from './SettingsPrimitives';
+import { SettingsServiceSection, SettingsGroup, SettingsPage, SettingSelect, SettingSwitch } from './SettingsPrimitives';
 
-type ParserProps = Pick<SettingsPanelLayoutProps,
-  'customParserEndpoint' | 'customParserApiKey' | 'effectiveParserEndpointLabel'
-  | 'onParserEndpointChange' | 'onParserApiKeyChange' | 'onOpenMineruClientGuide'>;
+type ParserProps = Pick<SettingsPanelLayoutProps, 'parserEndpoint'
+  | 'activeSettingsTab' | 'settings' | 'translationAutomation' | 'workspaceSettingsUnavailable'
+  | 'onParserEndpointChange' | 'onSetActiveSettingsTab'>;
 
-export function ParserSettingsSection({ props, navigationTarget, children }: {
-  props: ParserProps;
-  children?: ReactNode;
-  navigationTarget?: SettingsNavigationTarget | null;
-}) {
-  // Search may reveal a panel without changing the selected parsing source.
-  const [method, setMethod] = useState(() => props.customParserEndpoint === 'neuink-account' ? 'account' : 'service');
-  const [accountMessage, setAccountMessage] = useState('');
-  const [checkingAccount, setCheckingAccount] = useState(false);
-  const [customDraft, setCustomDraft] = useState(() => window.localStorage.getItem('neuink.parser.customEndpoint') ?? '');
-  useEffect(() => { setMethod(props.customParserEndpoint === 'neuink-account' ? 'account' : 'service'); }, [props.customParserEndpoint]);
-  useLayoutEffect(() => {
-    if (navigationTarget?.id === 'parser-service') setMethod('service');
-    else if (navigationTarget?.id === 'parser-account') setMethod('account');
-  }, [navigationTarget?.id, navigationTarget?.nonce]);
+const endpoints = {
+  official: OFFICIAL_MINERU_ENDPOINT,
+  account: 'neuink-account',
+  oxr: OXR_PARSER_ENDPOINT,
+  somark: SOMARK_PARSER_ENDPOINT
+} as const;
 
-  const selectAccount = () => {
-    if (checkingAccount) return;
-    setCheckingAccount(true); setAccountMessage('');
-    void cloudAccount<{available: boolean}>({action: 'parse_availability'}).then(result => {
-      if (!result.available) { setAccountMessage('服务器尚未启用账号解析。'); return; }
-      if (props.customParserEndpoint !== 'neuink-account') {
-        window.localStorage.setItem('neuink.parser.customEndpoint', props.customParserEndpoint);
-        setCustomDraft(props.customParserEndpoint);
-      }
-      props.onParserEndpointChange('neuink-account'); setMethod('account'); setAccountMessage('已选择账号解析服务。');
-    }).catch(() => setAccountMessage('无法使用账号解析，请先连接服务器并登录。')).finally(() => setCheckingAccount(false));
+export function ParserSettingsSection({ props }: { props: ParserProps }) {
+  const target = props.parserEndpoint.trim().replace(/\/+$/, '');
+  const active = Object.entries(endpoints).find(([, endpoint]) => endpoint === target)?.[0] ?? '';
+  const [savedOxr, setSavedOxr] = useState(readOxrParserApiKey);
+  const [oxr, setOxr] = useState(savedOxr);
+  const [officialReady, setOfficialReady] = useState<boolean | null>(null);
+  const [token, setToken] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [officialError, setOfficialError] = useState('');
+  const official = useRef<HTMLElement>(null);
+  const officialBusy = useRef(false);
+  useEffect(() => {
+    if (props.activeSettingsTab !== 'parser') return;
+    let current = true;
+    officialMineruConfigured().then(ready => {
+      if (current && !officialBusy.current) setOfficialReady(ready);
+    }).catch(() => {
+      if (current) { setOfficialReady(false); setOfficialError('未能读取系统凭据状态。'); }
+    });
+    return () => { current = false; };
+  }, [props.activeSettingsTab]);
+  const defaultService = useRef<HTMLDivElement>(null);
+  const [confirmPublic, setConfirmPublic] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const announce = useActionNotice(setMessage);
+  const unsaved = oxr !== savedOxr || Boolean(token);
+  const owner = useId();
+  const somark = useRef<HTMLElement>(null);
+  const reveal = () => {
+    const panel = token ? official.current : somark.current;
+    const details = panel?.querySelector('details');
+    if (details) details.open = true;
+    panel?.querySelector('input')?.focus();
   };
-
-  return <SettingsPage tab="parser" title="导入与解析" description="从本地资料库导入论文，或配置 PDF 解析方式。">
-    <section className="settings-group pt-0">
-      <h3 className="text-sm font-semibold">解析设置</h3>
-      <p className="text-xs leading-5 text-muted-foreground">当前使用：<span className="break-all font-medium text-foreground">{props.customParserEndpoint === 'neuink-account' ? 'NeuInk 账号解析' : props.effectiveParserEndpointLabel}</span></p>
-      <AutoParseOnImportSetting />
-    </section>
-    <section className="settings-group grid gap-3 border-t border-border" aria-label="解析方式">
-      <h3 className="text-sm font-semibold">选择解析方式</h3>
-      <ToggleGroup type="single" size="sm" spacing={0} className="w-full max-w-md rounded-lg border border-border bg-muted/60 p-1" aria-label="解析方式" value={props.customParserEndpoint === 'neuink-account' ? 'account' : 'service'} onValueChange={value => {
-        if (value === 'account') selectAccount();
-        if (value === 'service') { setAccountMessage(''); setMethod('service'); if (props.customParserEndpoint === 'neuink-account') props.onParserEndpointChange(customDraft); }
-      }}>
-        <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="account" disabled={checkingAccount}><Check aria-hidden className={props.customParserEndpoint === 'neuink-account' ? 'size-3.5' : 'invisible size-3.5'} />账号解析服务</ToggleGroupItem>
-        <ToggleGroupItem className="h-9 min-w-0 flex-1 whitespace-normal text-muted-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm" value="service" disabled={checkingAccount}><Check aria-hidden className={props.customParserEndpoint !== 'neuink-account' ? 'size-3.5' : 'invisible size-3.5'} />自建 MinerU 服务</ToggleGroupItem>
-      </ToggleGroup>
-      {accountMessage && <p role={accountMessage.startsWith('已选择') ? 'status' : 'alert'} className={`rounded-md px-3 py-2 text-xs leading-5 ${accountMessage.startsWith('已选择') ? 'bg-accent text-accent-foreground' : 'bg-destructive/10 text-destructive'}`}>{accountMessage}</p>}
-    </section>
-    <div className="settings-group border-t border-border" hidden={method !== 'account'}>
-        <section data-setting-id="parser-account" tabIndex={-1} className="grid gap-3">
-          <h3 className="text-sm font-semibold">NeuInk 账号解析</h3>
-          <p className="text-xs leading-5 text-muted-foreground">连接服务器并登录后，论文将上传到账号解析队列。解析状态显示在任务区。</p>
-          <p className="text-xs text-muted-foreground">{props.customParserEndpoint === 'neuink-account' ? '已选择账号解析；状态和排队进度显示在任务区。' : '开启上方账号解析服务后使用。'}</p>
-        </section>
-    </div>
-    <div className="settings-group border-t border-border" hidden={method !== 'service'}>
-        <section data-setting-id="parser-service" tabIndex={-1} className="grid gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">连接自己的 MinerU 服务</h3>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              配置服务 URL 和可选 API Key，上传 PDF 后由服务完成解析。API Key 会通过 <code>X-API-Key</code> 请求头发送。
-            </p>
-          </div>
+  const recovery = useFormRecovery({ id: 'parser-connections', label: '解析服务连接', targetId: 'parser-default',
+    value: { oxr }, secretFields: ['oxr'], dirty: oxr !== savedOxr, reveal,
+    restore: draft => setOxr(draft.oxr)
+  });
+  const latest = useRef({ unsaved, checking: checking || testing, reveal, recovery, savedOxr });
+  latest.current = { unsaved, checking: checking || testing, reveal, recovery, savedOxr };
+  useEffect(() => {
+    const off = registerSegmentEditorCloseHandler('settings', owner, {
+      ...recovery.handlers, settingsTargetId: 'parser-default', label: () => '解析服务连接',
+      isDirty: () => latest.current.unsaved, isBusy: () => latest.current.checking,
+      reveal: () => latest.current.reveal(),
+      save: async () => {
+        if (!latest.current.unsaved) return true;
+        setError('请先保存或取消解析服务的修改。');
+        return false;
+      },
+      discard: () => {
+        const state = latest.current;
+        state.recovery.discard();
+        setToken('');
+        setOxr(state.savedOxr);
+      }
+    });
+    return () => { off(); setSegmentEditorDirty('settings', owner, false); };
+  }, [owner]);
+  useEffect(() => { setSegmentEditorDirty('settings', owner, unsaved); }, [owner, unsaved]);
+  const reset = () => { setError(''); setMessage(''); };
+  const changeOfficial = async (remove = false) => {
+    if (officialBusy.current || (remove ? active === 'official' : !token.trim())) return;
+    officialBusy.current = true;
+    setTesting(true);
+    reset();
+    setOfficialError('');
+    try {
+      if (remove) {
+        await forgetOfficialMineru();
+        setOfficialReady(false);
+        announce('已清除 MinerU 官方 Token。');
+      } else {
+        const result = await verifyOfficialMineru(token.trim());
+        setOfficialReady(true);
+        setToken('');
+        announce(`测试通过，已回读 ${result.pages} 页、${result.segments} 个片段及图表。Token 已保存，默认服务未切换。`);
+      }
+    } catch (cause) {
+      setOfficialError(typeof cause === 'string' ? cause : 'MinerU 连接操作失败，请重试。');
+    } finally {
+      officialBusy.current = false;
+      setTesting(false);
+    }
+  };
+  const choose = async (value: string) => {
+    reset();
+    try {
+      if (value === 'account') {
+        setChecking(true);
+        const result = await cloudAccount<{ available: boolean }>({ action: 'parse_availability' });
+        if (!result.available) { setError('服务器尚未启用账号解析，当前服务未改变。'); return; }
+      }
+      const endpoint = endpoints[value as keyof typeof endpoints];
+      if (!endpoint || (value === 'official' && !officialReady)) return;
+      props.onParserEndpointChange(endpoint);
+      announce('默认解析服务已更新。');
+    } catch { setError('未能切换解析服务，请检查登录状态和本机存储。'); }
+    finally { setChecking(false); }
+  };
+  const options = [
+    ...(officialReady ? [{ value: 'official', label: 'MinerU 官方服务' }] : []),
+    { value: 'account', label: 'NeuInk 账号解析' },
+    { value: 'oxr', label: 'OXR 公共服务' },
+    ...(savedOxr ? [{ value: 'somark', label: 'SoMark 官方服务' }] : [])
+  ];
+  const selected = options.find(item => item.value === active);
+  const serviceHint = active === 'oxr' ? '文件将上传至 free-oxr.somark.cn，请勿提交敏感文档。'
+    : active === 'official' ? '使用 mineru.net 精准解析。单个 PDF 最多 200 MB、600 页。'
+    : active === 'somark' ? '使用已保存的密钥向 somark.cn 提交文档。'
+    : active === 'account' ? '使用已登录的 NeuInk 服务器解析文档。'
+    : 'MinerU 官方服务通过样稿测试后可选。';
+  return <SettingsPage tab="parser" title="PDF 解析" description="配置服务后选择默认来源。解析时，PDF 将发送至所选服务。">
+    <SettingsGroup>
+      <div ref={defaultService}>
+        <SettingSelect id="parser-default" label="默认解析服务" value={selected?.value ?? ''} options={options}
+          disabled={checking || testing || recovery.blocked} placeholder="尚未配置"
+          description={checking ? '正在检查账号权限…' : serviceHint}
+          onValueChange={value => value === 'oxr' ? setConfirmPublic(true) : void choose(value)} />
+      </div>
+      <Dialog open={confirmPublic} onOpenChange={setConfirmPublic}>
+        <DialogContent layout="bounded" className="max-w-md sm:max-w-md" onCloseAutoFocus={event => {
+          event.preventDefault();
+          defaultService.current?.querySelector<HTMLButtonElement>('[role="combobox"]')?.focus();
+        }}>
+          <DialogHeader>
+            <DialogTitle>使用 OXR 公共服务？</DialogTitle>
+            <DialogDescription>解析时会将 PDF 上传到 free-oxr.somark.cn。请勿提交敏感文档。
+              {readAutoParseOnPdfImport() && '已开启导入后自动解析，新导入的 PDF 也会自动上传。'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmPublic(false)}>取消</Button>
+            <Button onClick={() => { setConfirmPublic(false); void choose('oxr'); }}>设为默认解析服务</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {active && !selected && !(active === 'official' && officialReady === null) && <p role="alert" className="text-xs text-warning">当前连接配置不完整，请补全后再解析。</p>}
+    </SettingsGroup>
+    <SettingsGroup title="服务连接">
+      {recovery.notice}
+      <fieldset disabled={checking || testing || recovery.blocked} className="settings-connections min-w-0">
+        <SettingsServiceSection collapsible ref={official} id="parser-mineru-official" title="MinerU 官方服务"
+          description="精准解析 · VLM" attention={Boolean(token || officialError)}
+          status={testing ? '处理中' : active === 'official' && officialReady ? '默认' : officialReady ? '已验证' : '待验证'}>
           <div className="grid gap-2">
-            <Label htmlFor="parser-endpoint">MinerU URL</Label>
-            <Input id="parser-endpoint" placeholder="http://127.0.0.1:18000"
-              value={props.customParserEndpoint === 'neuink-account' ? customDraft : props.customParserEndpoint} onChange={event => {
-                if (props.customParserEndpoint === 'neuink-account') {
-                  setCustomDraft(event.target.value);
-                  window.localStorage.setItem('neuink.parser.customEndpoint', event.target.value);
-                } else props.onParserEndpointChange(event.target.value);
-              }} />
+            <Label htmlFor="mineru-official-token">MinerU API Token</Label>
+            <ServiceKeyInput id="mineru-official-token" serviceName="MinerU 官方" value={token} disabled={testing}
+              stored={officialReady && !token ? { service: 'official_mineru' } : undefined}
+              placeholder="在 MinerU 官网的 API 管理中创建"
+              onChange={event => { reset(); setOfficialError(''); setToken(event.target.value); }} />
+            <p className="text-xs leading-5 text-muted-foreground">测试仅上传内置的两页样稿至 mineru.net，使用 2 页解析额度。验证成功后将 Token 存入系统凭据库，默认服务保持不变。</p>
+            {officialError && <p role="alert" className="text-xs text-destructive">{officialError}</p>}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {token && <Button size="sm" variant="outline" onClick={() => { setToken(''); setOfficialError(''); }}>取消</Button>}
+              {officialReady && !token && active !== 'official' &&
+                <Button size="sm" variant="outline" onClick={() => void changeOfficial(true)}>清除 Token</Button>}
+              <Button size="sm" disabled={!token.trim() || testing} onClick={() => void changeOfficial()}>
+                {testing && <Loader2 className="size-3.5 motion-safe:animate-spin" />}
+                {testing && token ? '正在验证样稿…' : '测试并保存'}
+              </Button>
+            </div>
           </div>
+        </SettingsServiceSection>
+        <SettingsServiceSection collapsible id="parser-account" title="NeuInk 账号解析" status={active === 'account' ? '默认' : '切换时检查权限'}>
+          <p className="mb-2 text-xs text-muted-foreground">使用已登录的服务器解析论文。选择账号解析时会检查服务权限。</p>
+          <Button size="xs" variant="outline" onClick={() => props.onSetActiveSettingsTab('account')}>账户与同步</Button>
+        </SettingsServiceSection>
+        <SettingsServiceSection collapsible id="parser-oxr" title="OXR 公共服务" description="免费 · 无需密钥" status={active === 'oxr' ? '默认' : '可选'}>
+          <p className="text-xs leading-5 text-muted-foreground">由 SoMark 团队提供的开源模型体验服务。PDF 会上传至 free-oxr.somark.cn，繁忙时需要排队。不会使用你的 SoMark 密钥。</p>
+        </SettingsServiceSection>
+        <SettingsServiceSection collapsible ref={somark} id="parser-somark" title="SoMark 官方服务" description="使用 API Key" attention={oxr !== savedOxr}
+          status={oxr !== savedOxr ? '未保存' : !savedOxr ? '未配置' : active === 'somark' ? '默认' : '已配置'}>
           <div className="grid gap-2">
-            <Label htmlFor="parser-api-key">服务 API Key</Label>
-            <Input id="parser-api-key" placeholder="可选" type="password"
-              value={props.customParserApiKey} onChange={event => props.onParserApiKeyChange(event.target.value)} />
+            <Label htmlFor="oxr-api-key">SoMark API Key</Label>
+            <ServiceKeyInput id="oxr-api-key" serviceName="SoMark" value={oxr} placeholder="必填" onChange={e => { reset(); setOxr(e.target.value); }} />
+            <p className="text-xs text-muted-foreground">{active === 'somark' && !oxr.trim() ? '请先切换默认解析服务，再清除密钥。' : '密钥仅用于 somark.cn，首次提交解析时验证。'}</p>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" disabled={oxr === savedOxr} onClick={() => { reset(); setOxr(savedOxr); }}>取消</Button>
+              <Button size="sm" disabled={oxr === savedOxr || (!oxr.trim() && active === 'somark')} onClick={() => {
+                reset();
+                try {
+                  persistOxrParserApiKey(oxr.trim()); setSavedOxr(oxr.trim()); setOxr(oxr.trim());
+                  announce(oxr.trim() ? 'SoMark 密钥已保存。' : 'SoMark 密钥已清除。');
+                } catch { setError('未能保存 SoMark 密钥，请重试。'); }
+              }}>{oxr.trim() ? '保存配置' : '清除密钥'}</Button>
+            </div>
           </div>
-          <p className="text-xs leading-5 text-muted-foreground">服务可返回 MinerU 兼容 JSON，或包含 content_list JSON 及正文图片的 ZIP。</p>
-        </section>
-    </div>
-    {children && <section className="settings-group border-t border-border"><h3 className="text-sm font-semibold">导入来源</h3>{children}</section>}
-        <section data-setting-id="parser-zip" tabIndex={-1} className="settings-group grid gap-3 border-t border-border">
-          <h3 className="text-sm font-semibold">导入 MinerU 客户端结果</h3>
-          <p className="text-xs leading-5 text-muted-foreground">
-            在 MinerU 客户端解析 PDF 后，可直接导入完整结果目录，或导入 ZIP／RAR 压缩包。无需配置解析服务 URL 或 API Key。
-          </p>
-          <div className="text-xs leading-5 text-muted-foreground">
-            <p>结果需包含 <code>content_list_v2.json</code> 或兼容的 <code>content_list.json</code>，以及正文引用的图片。</p>
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              <li>创建新条目：结果中还需包含原 PDF。</li>
-              <li>导入已有 PDF 条目：无需重复附带 PDF。</li>
-            </ul>
-          </div>
-          <div>
-            <Button size="sm" type="button" variant="outline" onClick={() => {
-              props.onOpenMineruClientGuide();
-              window.dispatchEvent(new Event(GUIDE_MINERU_TUTORIAL_EVENT));
-            }}>
-              <BookOpenText aria-hidden="true" />查看客户端导入图文教程
-            </Button>
-          </div>
-        </section>
-
+        </SettingsServiceSection>
+      </fieldset>
+      {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
+      {message && <p role="status" className="mt-2 text-xs text-muted-foreground">{message}</p>}
+    </SettingsGroup>
+    <SettingsGroup title="自动执行">
+      <AutoParseOnImportSetting source={selected?.label} props={props} />
+      <Button size="xs" variant="ghost" onClick={() => props.onSetActiveSettingsTab('translation')}>设置解析后的自动翻译 →</Button>
+    </SettingsGroup>
   </SettingsPage>;
 }
 
-export function AutoParseOnImportSetting({ id = "parser-auto" }: { id?: string }) {
+function AutoParseOnImportSetting({ source, props }: { source?: string; props: ParserProps }) {
   const [enabled, setEnabled] = useState(readAutoParseOnPdfImport);
   const [error, setError] = useState(false);
-  useEffect(() => { const refresh = () => setEnabled(readAutoParseOnPdfImport()); window.addEventListener("neuink-parser-auto-changed", refresh); window.addEventListener("storage", refresh); return () => { window.removeEventListener("neuink-parser-auto-changed", refresh); window.removeEventListener("storage", refresh); }; }, []);
+  const [translator, setTranslator] = useState('');
+  const autoTranslate = props.translationAutomation.auto_translate_pdf;
+  const settings = props.settings;
+  useEffect(() => {
+    const refresh = () => setEnabled(readAutoParseOnPdfImport());
+    window.addEventListener('neuink-parser-auto-changed', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('neuink-parser-auto-changed', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+  useEffect(() => {
+    if (props.activeSettingsTab !== 'parser' || !autoTranslate) return;
+    let current = true;
+    setTranslator('正在读取翻译来源…');
+    void getTranslationRouting().then(async routing => {
+      const route = resolvedTranslationSource(routing, 'document');
+      if (route.kind === 'service') {
+        const services = await getTranslationServices();
+        return services.some(item => item.provider === route.provider && item.has_key)
+          ? translationServices[route.provider].label : null;
+      }
+      const id = route.kind === 'tier' ? tierId(settings, route.tier)
+        : route.kind === 'profile' ? route.profile_id : settings.translation_profile_id;
+      return settings.profiles.find(item => item.id === id)?.name;
+    }).then(name => { if (current) setTranslator(name ? name + ' 翻译' : '请配置整篇翻译来源'); })
+      .catch(() => { if (current) setTranslator('无法读取翻译来源'); });
+    return () => { current = false; };
+  }, [autoTranslate, props.activeSettingsTab, settings]);
+  const next = props.workspaceSettingsUnavailable ? '翻译设置尚未就绪'
+    : !autoTranslate ? '完成' : !props.translationAutomation.segment_types.length ? '请设置翻译范围' : translator;
   return <>
-    <SettingSwitch id={id} label="导入 PDF 后自动解析" description="默认关闭。开启后使用当前选择的账号或自建服务；导入已有解析结果无需开启。" checked={enabled} onCheckedChange={checked => {
-      try { persistAutoParseOnPdfImport(checked); setEnabled(checked); setError(false); }
-      catch { setError(true); }
-    }} />
+    <SettingSwitch id="parser-auto" label="导入 PDF 后自动解析" disabled={!enabled && !source}
+      description={!source ? '请先选择默认解析服务。' : !enabled ? '关闭时只导入 PDF，之后可手动解析。' : '导入 PDF → ' + source + ' → ' + next}
+      checked={enabled} onCheckedChange={checked => {
+        try { persistAutoParseOnPdfImport(checked); setEnabled(checked); setError(false); }
+        catch { setError(true); }
+      }} />
     {error && <p role="alert" className="text-xs text-destructive">未能保存导入偏好，请重新操作以重试。</p>}
   </>;
 }

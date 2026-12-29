@@ -59,7 +59,7 @@ it('renders the selected paper inside the answer with its own confirmed import a
   expect(list.getByRole('link', { name: '真实论文' }).getAttribute('href')).toBe(paper.url);
   expect(list.queryByText(other.title)).toBeNull();
   expect(list.getByText('与问题相关，但会议归属待核实。')).toBeTruthy();
-  expect(view.getByText('其他检索结果（1）').closest('details')?.open).toBe(false);
+  expect(view.getByRole('button', { name: '其他检索结果（1）' }).getAttribute('aria-expanded')).toBe('false');
   expect(view.container.textContent).not.toContain('research:paper');
   fireEvent.click(list.getByRole('button', { name: '添加到本地' }));
   await waitFor(() => expect(list.getByRole('button', { name: '确认添加' })).toBeTruthy());
@@ -125,18 +125,24 @@ it('shares Sciverse confirmation and completion across chat and reading views af
     <ChatMessage message={message} streaming={false} onOpenSource={vi.fn()} onAddSciverseSource={add} />
     <ChatMessage message={message} streaming={false} reading onOpenSource={vi.fn()} onAddSciverseSource={add} />
   </ResearchPaperActionsProvider></ToastContext.Provider>);
-  for (const summary of view.getAllByText('检索候选（1）')) fireEvent.click(summary);
-  await waitFor(() => expect(view.getAllByRole('button', { name: '一键加入文库' })).toHaveLength(2));
-  fireEvent.click(view.getAllByRole('button', { name: '一键加入文库' })[0]);
-  expect(view.getAllByRole('button', { name: '确认添加' })).toHaveLength(2);
+  const [chat, reading] = view.getAllByRole('button', { name: '检索候选（1）' });
+  const close = () => fireEvent.click(view.getByRole('button', { name: '关闭对话框' }));
+  fireEvent.click(chat);
+  fireEvent.click(await view.findByRole('button', { name: '一键加入文库' }));
+  expect(view.getByRole('button', { name: '确认添加' })).toBeTruthy();
+  close();
+  fireEvent.click(reading);
   expect(add).not.toHaveBeenCalled();
-  fireEvent.click(view.getAllByRole('button', { name: '确认添加' })[0]);
-  await waitFor(() => expect(view.getAllByRole('button', { name: '已加入（元数据）' })).toHaveLength(2));
-  expect(view.getAllByRole('status')).toHaveLength(2);
-  expect(view.getAllByRole('status')[0].textContent).toBe('已保存元数据，PDF 和远程全文未能保存，请在来源页面核对。');
+  fireEvent.click(view.getByRole('button', { name: '确认添加' }));
+  await view.findByRole('button', { name: '已加入（元数据）' });
+  expect(view.getByRole('status').textContent).toBe('已保存元数据，PDF 和远程全文未能保存，请在来源页面核对。');
+  close();
+  fireEvent.click(chat);
+  expect(view.getByRole('button', { name: '已加入（元数据）' })).toBeTruthy();
+  expect(view.getByRole('status').textContent).toBe('已保存元数据，PDF 和远程全文未能保存，请在来源页面核对。');
   act(() => setAssistantDebug(true));
-  expect(view.container.innerHTML).not.toContain('sk-private');
-  expect(view.container.innerHTML).not.toContain('REMOTE_BODY');
+  expect(view.baseElement.innerHTML).not.toContain('sk-private');
+  expect(view.baseElement.innerHTML).not.toContain('REMOTE_BODY');
   expect(add).toHaveBeenCalledTimes(1);
 });
 it('does not start a download when stopped while approving', async () => {

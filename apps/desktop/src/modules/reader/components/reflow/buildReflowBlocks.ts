@@ -22,31 +22,34 @@ export function buildReflowSegmentGroups(segments: SourceSegment[]) {
   const sorted = segments
     .filter((segment) => !HIDDEN_SEGMENT_TYPES.has(segment.segment_type))
     .sort(compareDocumentSegments);
-  const consumed = new Set<string>();
+  // A table caption can precede its body. Collect groups once so the caption
+  // isn't also rendered as standalone text, and keep headings independent.
+  const members = new Map<string, SourceSegment[]>();
+  const bodies = new Map<string, SourceSegment>();
+  for (const segment of sorted) {
+    const id = segment.visual_group_id;
+    if (!id || segment.segment_type === 'heading') continue;
+    const group = members.get(id);
+    if (group) group.push(segment);
+    else members.set(id, [segment]);
+    if (!bodies.has(id) && visualComponentKey(segment)) bodies.set(id, segment);
+  }
   const groups: ReflowSegmentGroup[] = [];
 
   for (const segment of sorted) {
-    if (consumed.has(segment.uid)) {
+    const id = segment.segment_type !== 'heading' && segment.visual_group_id;
+    if (id && bodies.has(id)) {
+      if (bodies.get(id) === segment) groups.push(buildVisualSegmentGroup(segment, members.get(id)!));
       continue;
     }
 
-    if (isVisualBody(segment) && segment.visual_group_id) {
-      const grouped = sorted.filter(
-        (item) => item.visual_group_id === segment.visual_group_id
-      );
-      grouped.forEach((item) => consumed.add(item.uid));
-      groups.push(buildVisualSegmentGroup(segment, grouped));
-      continue;
-    }
-
-    consumed.add(segment.uid);
     groups.push({
       assetPath: segment.asset_path,
       body: segment,
       captions: [],
       footnotes: [],
       id: segment.uid,
-      kind: 'text',
+      kind: visualComponentKey(segment) ? 'visual' : 'text',
       segments: [segment]
     });
   }
@@ -54,11 +57,9 @@ export function buildReflowSegmentGroups(segments: SourceSegment[]) {
   return groups;
 }
 
-function buildVisualSegmentGroup(body: SourceSegment, grouped: SourceSegment[]): ReflowSegmentGroup {
-  const sorted = grouped.sort(compareDocumentSegments);
+function buildVisualSegmentGroup(bodySegment: SourceSegment, sorted: SourceSegment[]): ReflowSegmentGroup {
   const captions = sorted.filter((segment) => segment.block_role === 'caption');
   const footnotes = sorted.filter((segment) => segment.block_role === 'footnote');
-  const bodySegment = sorted.find(isVisualBody) ?? body;
 
   return {
     assetPath: bodySegment.asset_path,
@@ -71,12 +72,11 @@ function buildVisualSegmentGroup(body: SourceSegment, grouped: SourceSegment[]):
   };
 }
 
-function isVisualBody(segment: SourceSegment) {
-  return (
-    (segment.raw_type === 'image' ||
-      segment.raw_type === 'chart' ||
-      segment.raw_type === 'table') &&
-    segment.block_role !== 'caption' &&
-    segment.block_role !== 'footnote'
-  );
+/** Keep grouping, configuration and rendering consistent when parser labels disagree. */
+export function visualComponentKey(segment: SourceSegment) {
+  if (segment.segment_type === 'heading' || segment.block_role === 'caption' || segment.block_role === 'footnote') return null;
+  if (segment.segment_type === 'table' || segment.raw_type === 'table') return 'table';
+  if (segment.raw_type === 'chart') return 'chart';
+  if (segment.segment_type === 'figure' || segment.raw_type === 'image') return 'figure';
+  return null;
 }

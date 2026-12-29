@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{DomainError, SegmentUid};
+use crate::{AnnotationSegmentSnapshot, DomainError, SegmentUid};
 
 pub const MAX_SEGMENT_NOTE_CHARACTERS: usize = 500;
 
@@ -123,12 +123,14 @@ fn strip_markdown_links(text: &str) -> String {
     result
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct SegmentBlockNote {
     pub segment_uid: SegmentUid,
     pub text: String,
     #[serde(default)]
     pub bookmarked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_snapshot: Option<AnnotationSegmentSnapshot>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -140,6 +142,7 @@ impl SegmentBlockNote {
             segment_uid,
             text: text.into(),
             bookmarked: false,
+            source_snapshot: None,
             created_at: now,
             updated_at: now,
         }

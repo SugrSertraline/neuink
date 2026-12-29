@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { applyTitleConsistency, confirmTitleConsistency, inspectTitleConsistency } from '@/shared/ipc/workspaceApi';
 import { EntryTitleConsistency } from './EntryTitleConsistency';
 import { reviewTitleConsistency } from './titleConsistencyModel';
+import { ToastContext } from '@/shared/hooks/useToast';
 
 vi.mock('@/shared/ipc/workspaceApi', () => ({
   applyTitleConsistency: vi.fn(), confirmTitleConsistency: vi.fn(), inspectTitleConsistency: vi.fn()
@@ -12,6 +13,29 @@ vi.mock('@/shared/ipc/workspaceApi', () => ({
 vi.mock('./titleConsistencyModel', () => ({ reviewTitleConsistency: vi.fn() }));
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
+
+it('shares a single actionable notice across views, then clears it on confirmation', async () => {
+  const inspection = { entry_title: 'Paper_Title', pdf_file_name: 'Paper Title.pdf', evidence: ['Paper Title'],
+    source_revision: 'rev-shared', confirmed: false };
+  vi.mocked(inspectTitleConsistency).mockResolvedValue(inspection);
+  vi.mocked(reviewTitleConsistency).mockResolvedValue({ status: 'mismatch', suggestedTitle: 'Paper Title',
+    suggestedPdfFileName: 'Paper Title.pdf', entryMismatch: true, pdfMismatch: false, reason: '下划线' });
+  const toast = { notify: vi.fn(() => 'notice-1'), dismiss: vi.fn() };
+  const entry = <EntryTitleConsistency entryId="paper" entryTitle="Paper_Title" pdfFileName="Paper Title.pdf"
+    parsed root="workspace" reloadKey={0} onRefreshEntries={vi.fn()} />;
+  const view = render(<ToastContext.Provider value={toast}>{entry}{entry}</ToastContext.Provider>);
+  const buttons = await view.findAllByRole('button', { name: '查看标题核对结果' });
+  expect(buttons).toHaveLength(2);
+  expect(toast.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    navigation: { kind: 'entry-title', root: 'workspace', entryId: 'paper' }
+  }));
+  vi.mocked(inspectTitleConsistency).mockResolvedValue({ ...inspection, confirmed: true });
+  fireEvent.click(buttons[0]);
+  fireEvent.click(view.getByRole('button', { name: '确认当前名称无误' }));
+  await waitFor(() => expect(toast.dismiss).toHaveBeenCalledWith('notice-1'));
+  await waitFor(() => expect(view.queryByRole('button', { name: '查看标题核对结果' })).toBeNull());
+  expect(toast.notify).toHaveBeenCalledTimes(1);
+});
 
 it('shows a spinner beside the title until the automatic check finishes', async () => {
   let finish: (value: Awaited<ReturnType<typeof inspectTitleConsistency>>) => void = () => {};

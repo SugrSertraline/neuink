@@ -45,7 +45,7 @@ it('edits and confirms only the selected recovery editor in the dialog', async (
     expect(api.save).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('编辑正文'), { target: { value: '修改后的正文' } });
     fireEvent.click(screen.getByText('确认保存'));
-    await screen.findByText('已保存到正式内容。');
+    await waitFor(() => expect(api.notify).toHaveBeenCalledWith({ title: '草稿已保存到正式内容', tone: 'success' }));
     expect(api.save).toHaveBeenCalledWith('修改后的正文');
     expect(otherSave).not.toHaveBeenCalled();
     expect(recoveryState(root).drafts.size).toBe(0);
@@ -61,7 +61,7 @@ it('retains the editable draft after a failed canonical save and supports retry'
   expect(recoveryState('dialog-failure').drafts.get(draft.key)?.payload.text).toBe('失败也保留');
   expect(api.remove).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('确认保存'));
-  await screen.findByText('已保存到正式内容。');
+  await waitFor(() => expect(api.notify).toHaveBeenCalledWith({ title: '草稿已保存到正式内容', tone: 'success' }));
 });
 it('backs up edits before closing and restores them when reopened without saving canonical content', async () => {
   await open('dialog-reopen');

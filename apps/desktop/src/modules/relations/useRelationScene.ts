@@ -6,7 +6,7 @@ import type { RelationViewState } from './relationPresentation';
 
 export function useRelationScene({ host, viewport, graph, active, selectedId, hoveredId, onProject, onHover, onSelect }: {
   host: RefObject<HTMLDivElement>; viewport: RefObject<HTMLDivElement>; graph: RelationGraph; active: boolean;
-  selectedId: string | null; hoveredId: string | null; onProject: (points: NodeProjection[]) => void;
+  selectedId: string | null; hoveredId: string | null; onProject: (points: NodeProjection[], zoom?: number) => void;
   onHover: (id: string | null) => void; onSelect: (id: string | null) => void;
 }) {
   const scene = useRef<RelationScene | null>(null), latest = useRef({ graph, active, selectedId, hoveredId, onProject, onHover, onSelect });
@@ -25,7 +25,7 @@ export function useRelationScene({ host, viewport, graph, active, selectedId, ho
     void import('./relationScene').then(({ createRelationScene }) => {
       if (cancelled) return;
       try {
-        stage = createRelationScene(element, view, { project: points => latest.current.onProject(points),
+        stage = createRelationScene(element, view, { project: (points, zoom) => latest.current.onProject(points, zoom),
           hover: id => latest.current.onHover(id), select: id => latest.current.onSelect(id), lost: fail, view: setView });
         scene.current = stage; stage.update(latest.current.graph); stage.highlight(latest.current.selectedId, latest.current.hoveredId);
         sync(); setStatus('ready');
@@ -33,7 +33,7 @@ export function useRelationScene({ host, viewport, graph, active, selectedId, ho
     }).catch(fail);
     const resize = new ResizeObserver(() => { stage?.resize(); sync(); }); resize.observe(view);
     const visibility = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => { visible = entries[0]?.isIntersecting ?? true; sync(); }); visibility?.observe(view);
-    const theme = new MutationObserver(() => stage?.refreshColors()); theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-appearance'] });
+    const theme = new MutationObserver(() => stage?.refreshColors()); theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-appearance', 'data-theme'] });
     const blur = () => { focused = false; sync(); }, focus = () => { focused = true; sync(); };
     document.addEventListener('visibilitychange', sync); window.addEventListener('blur', blur); window.addEventListener('focus', focus);
     return () => {

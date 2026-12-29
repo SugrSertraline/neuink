@@ -198,9 +198,9 @@ describe('ModelAccessSettings', () => {
       .getAllByRole('link')
       .map((element) => element.getAttribute('href') ?? '');
     expect(links).toContain('https://huggingface.co/Xenova/bge-m3');
-    expect(screen.getByTestId('channel-overview').textContent).toContain('文本检索器');
-    expect(screen.getByTestId('channel-overview').textContent).toContain('视觉编码服务');
-    expect(screen.getByTestId('channel-overview').textContent).toContain('Reranker');
+    expect(screen.queryByTestId('channel-overview')).toBeNull();
+    expect(getVisualEmbeddingSettings).not.toHaveBeenCalled();
+    expect(getRerankSettings).not.toHaveBeenCalled();
     expect(screen.queryByTestId('recommended-visual-siglip2-base-patch16-224')).toBeNull();
   });
 

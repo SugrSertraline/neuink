@@ -46,7 +46,7 @@ export function MineruClientImportGuide() {
       <section className="grid gap-2">
         <h2 className="font-semibold">第三步：导入 NeuInk</h2>
         <p className="text-muted-foreground">新建论文：将结果目录、ZIP 或 RAR 拖入工具窗口，或打开“创建条目” → “导入 MinerU 结果”手动选择，再确认标题并创建。</p>
-        <p className="text-muted-foreground">已有 PDF 条目：打开“条目详情” → “文件与时间”，选择同一篇论文的解析结果。此时结果无需重复包含 PDF。</p>
+        <p className="text-muted-foreground">已有 PDF 时，在“条目概览”打开“管理文件”，选择“导入已有解析结果”。请选择同一篇论文的压缩包或文件夹，无需重复包含 PDF。</p>
         <p className="text-muted-foreground">NeuInk 会读取已有的解析结果，不会重新提交在线解析。</p>
       </section>
     </main>

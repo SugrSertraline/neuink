@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SourceSegment } from '@/shared/types/domain';
 
-import { buildFoldInputs, foldLengthUnits, foldSectionForSegment } from './foldInput';
+import { buildFoldInputs, foldLengthUnits, foldSourceIssue } from './foldInput';
 import { foldResultMatchesSource, validateFoldBatch } from './foldResult';
 
 function segment(uid: string, text: string, overrides: Partial<SourceSegment> = {}): SourceSegment {
@@ -10,12 +10,14 @@ function segment(uid: string, text: string, overrides: Partial<SourceSegment> = 
 }
 
 describe('folding source preparation', () => {
-  it('restricts section generation to the selected heading range', () => {
-    const items = [segment('h1', 'First', { segment_type: 'heading' }), segment('a', 'A.'),
-      segment('b', 'B.'), segment('h2', 'Second', { segment_type: 'heading' }), segment('c', 'C.')];
-    expect(foldSectionForSegment(items, 'b').map(item => item.uid)).toEqual(['a', 'b']);
-    expect(foldSectionForSegment(items, 'c').map(item => item.uid)).toEqual(['c']);
-    expect(foldSectionForSegment(items, null)).toEqual([]);
+  it('uses the same eligibility rules for reading controls and generation', () => {
+    const text = 'word '.repeat(40);
+    const supported = segment('p', text);
+    expect(foldSourceIssue(supported)).toBeNull();
+    for (const value of [segment('p', 'Short'), segment('p', text, { markdown: '**rich**' }),
+      segment('p', text, { continuation_group_id: 'g' }), segment('p', text, { segment_type: 'heading' })]) {
+      expect(foldSourceIssue(value)).toBe(buildFoldInputs([value]).skipped[0].reason);
+    }
   });
   it('only includes safe body paragraphs and keeps section boundaries', () => {
     const first = `First finding. ${Array(38).fill('Context').join(' ')}.`;

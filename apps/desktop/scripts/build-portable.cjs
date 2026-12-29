@@ -1,5 +1,5 @@
 const { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } = require('node:fs');
-const { copyOptionalResources, assertEmbeddingResources, writeAvailabilityManifest } = require('./onboarding-resources.cjs');
+const { assertEmbeddingResources } = require('./check-embedding.cjs');
 const { DEFAULT_SOURCE: browserReaderSource, verifyResources: verifyBrowserReader,
   copyResources: copyBrowserReader } = require('./browser-reader-resources.cjs');
 const { DEFAULT_SOURCE: readerLicenseSource, verifyResources: verifyReaderLicenses,
@@ -26,7 +26,6 @@ const modelSource = path.join(
   'default',
 );
 const envExampleSource = path.join(projectRoot, '.env.example');
-const onboardingSource = path.join(desktopRoot, 'src-tauri', 'resources', 'onboarding');
 const skipBuild = process.argv.includes('--skip-build');
 const powershell = process.env.SystemRoot
   ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -88,8 +87,6 @@ async function main() {
   copyBrowserReader(browserReaderSource, path.join(portableRoot, 'resources', 'browser-reader'));
   copyReaderLicenses(readerLicenseSource, path.join(portableRoot, 'resources', 'reader-licenses'));
   researchComponent.copyResources(researchComponent.DEFAULT_SOURCE, path.join(portableRoot, 'resources', 'research-component'));
-  const includesOnboarding = copyOptionalResources(onboardingSource, path.join(portableRoot, 'resources', 'onboarding'));
-  writeAvailabilityManifest(includesOnboarding, path.join(portableRoot, 'resources', 'onboarding-availability.json'));
   preparePortableLayout(portableRoot);
   writeFileSync(path.join(portableRoot, '使用说明.txt'), '\ufeff' + [
     'Neuink Windows x64 便携版', '',
@@ -99,9 +96,6 @@ async function main() {
     '4. 请保留 resources/browser-reader 文件夹及其许可证；视频字幕读取已内置所需运行环境，无需安装 Python。', '',
     '5. 请保留 resources/reader-licenses 文件夹及 resources/unrar-license.txt，其中包含读取组件和 RAR 解压组件的原始许可证。', '',
     '6. 深度研究组件已包含在 resources/research-component 中。首次在助手中打开“深度研究”，点击“安装并启用”；不需要预装 Python。', '',
-    includesOnboarding
-      ? '已包含离线演示素材。请保留 resources/onboarding 文件夹；新手教程的演示 PDF、解析结果与笔记无需联网即可准备。'
-      : '本包未包含演示素材（构建时缺失或校验未通过）；不影响主程序、本地 PDF 阅读及 embedding 语义搜索。',
     '适用于 Windows 10 1903 或更新版本、Windows 11（64 位）。已附带 Visual C++ 运行库。',
     '系统需要 Microsoft Edge WebView2 Runtime；若提示缺失，请从微软官方网站安装后再运行。',
     '资料库、设置和阅读界面状态默认保存在本包 data 文件夹；请连同程序一起复制到 U 盘。',

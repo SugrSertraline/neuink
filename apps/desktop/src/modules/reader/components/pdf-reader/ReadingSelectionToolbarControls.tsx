@@ -1,15 +1,18 @@
-import { ClipboardCopy, Highlighter, Info, Languages, Loader2, MessageSquareText, Pin, X } from 'lucide-react';
-import type { HTMLAttributes } from 'react';
+import { ClipboardCopy, Highlighter, Info, Languages, Lightbulb, Loader2, MessageSquareText, MoreHorizontal, Pin, TextSelect, X } from 'lucide-react';
+import { useEffect, useId, useState, type HTMLAttributes } from 'react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import type { SelectionCardEligibility } from '../selectionCardEligibility';
 
 /** Presentation only. The reader owns requests and edits; tutorials provide no action handlers. */
 export function ReadingSelectionToolbarControls({
-  text, translationLabel, demonstration = false, saving = false, translating = false, translationFailed = false,
-  panel = null, onClose, onTranslate, onAsk, onHighlight, onAnnotate, onCopy,
-  pinned = false, onTogglePin, dragHandleProps, selectionAvailable = true
+  text, translationLabel, compactActions = false, demonstration = false, saving = false, translating = false, translationFailed = false,
+  panel = null, onClose, onExpandSentence, onTranslate, onAsk, onIdea, onHighlight, onAnnotate, onCopy,
+  pinned = false, onTogglePin, dragHandleProps, selectionAvailable = true, cardOnly = false, cardEligibility, onExtractCard
 }: {
   text: string;
+  compactActions?: boolean;
   translationLabel?: string;
   demonstration?: boolean;
   saving?: boolean;
@@ -17,8 +20,10 @@ export function ReadingSelectionToolbarControls({
   translationFailed?: boolean;
   panel?: 'annotation' | 'translation' | null;
   onClose?: () => void;
+  onExpandSentence?: () => void;
   onTranslate?: () => void;
   onAsk?: (intent: 'ask' | 'explain') => void;
+  onIdea?: () => void;
   onHighlight?: () => void;
   onAnnotate?: () => void;
   onCopy?: () => void;
@@ -26,16 +31,35 @@ export function ReadingSelectionToolbarControls({
   onTogglePin?: () => void;
   dragHandleProps?: HTMLAttributes<HTMLButtonElement>;
   selectionAvailable?: boolean;
+  cardOnly?: boolean;
+  cardEligibility?: SelectionCardEligibility;
+  onExtractCard?: () => void;
 }) {
   const busy = demonstration || saving;
   const actionBusy = busy || !selectionAvailable;
-  const actions = [
-    { label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
-      selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate },
-    ...(demonstration || onAsk ? [
+  const cardIneligibleMessage = !demonstration && !actionBusy && cardEligibility?.eligible === false
+    ? cardEligibility.message
+    : null;
+  const cardHintId = useId();
+  const [hoveredCardHint, setHoveredCardHint] = useState(false);
+  const [pinnedCardHint, setPinnedCardHint] = useState(false);
+  useEffect(() => {
+    setHoveredCardHint(false);
+    setPinnedCardHint(false);
+  }, [text, cardIneligibleMessage]);
+  const showCardHint = Boolean(cardIneligibleMessage && (cardOnly || hoveredCardHint || pinnedCardHint));
+  const extraActions = [
+    ...(!cardOnly && onExpandSentence ? [{ label: '扩至整句', icon: TextSelect, disabled: actionBusy, onClick: onExpandSentence }] : []),
+    ...(demonstration || (!cardOnly && onAsk) ? [
       { label: '提问', icon: MessageSquareText, disabled: actionBusy, onClick: () => onAsk?.('ask') },
       { label: '解释', icon: Info, disabled: actionBusy, onClick: () => onAsk?.('explain') }
     ] : []),
+    ...(!cardOnly && onIdea ? [{ label: '加入构思', icon: Lightbulb, disabled: actionBusy, onClick: onIdea }] : []),
+  ];
+  const actions = [
+    ...(!cardOnly ? [{ label: translationLabel ?? (translationFailed ? '重试翻译' : '翻译'), icon: translating ? Loader2 : Languages,
+      selected: panel === 'translation', disabled: actionBusy || translating || !onTranslate, onClick: onTranslate }] : []),
+    ...(!compactActions ? extraActions : []),
     ...(demonstration || onHighlight ? [
       { label: '仅高亮', icon: Highlighter, disabled: actionBusy, onClick: onHighlight }
     ] : []),
@@ -72,11 +96,46 @@ export function ReadingSelectionToolbarControls({
           <Icon size={13} aria-hidden="true" className={translating && Icon === Loader2 ? 'animate-spin' : undefined} />
           {label}
         </Button>)}
-      <button aria-label="复制选中文字" title="复制选中文字" type="button" disabled={busy}
+      {(onExtractCard || demonstration) && <Button variant="outline" size="sm" type="button"
+        className={cn(demonstration && 'disabled:opacity-100 aria-disabled:opacity-100')}
+        disabled={actionBusy} aria-disabled={actionBusy || !cardEligibility?.eligible}
+        aria-describedby={showCardHint ? cardHintId : undefined}
+        title={cardEligibility?.eligible === false ? cardEligibility.message : undefined}
+        onPointerEnter={() => { if (cardIneligibleMessage) setHoveredCardHint(true); }}
+        onPointerLeave={() => setHoveredCardHint(false)}
+        onFocus={() => { if (cardIneligibleMessage) setHoveredCardHint(true); }}
+        onBlur={() => setHoveredCardHint(false)}
+        onClick={event => {
+          if (cardEligibility?.eligible && !actionBusy) {
+            onExtractCard?.();
+          } else {
+            event.preventDefault();
+            if (cardIneligibleMessage) setPinnedCardHint(true);
+          }
+        }}>提卡</Button>}
+      {!cardOnly && <button aria-label="复制选中文字" title="复制选中文字" type="button" disabled={busy}
         className={cn('grid size-8 place-items-center rounded border hover:bg-muted disabled:opacity-50', demonstration && 'disabled:opacity-100')}
         onClick={demonstration ? undefined : onCopy}>
         <ClipboardCopy size={14} aria-hidden="true" />
-      </button>
+      </button>}
+      {compactActions && extraActions.length > 0 && <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant="outline" aria-label="更多选区操作" title="更多选区操作" disabled={actionBusy}>
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent viewportAligned align="end" data-reading-selection-toolbar
+          onKeyDown={event => event.stopPropagation()}>
+          {extraActions.map(({ label, icon: Icon, disabled, onClick }) =>
+            <DropdownMenuItem key={label} disabled={disabled} onSelect={onClick}>
+              <Icon size={14} aria-hidden="true" />{label}
+            </DropdownMenuItem>)}
+        </DropdownMenuContent>
+      </DropdownMenu>}
     </div>
+    {showCardHint && <p id={cardHintId} role="status" className="mt-2 flex items-start gap-1.5 rounded-md bg-muted/50 px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
+      <Info size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
+      <span>{cardIneligibleMessage}</span>
+    </p>}
   </>;
 }

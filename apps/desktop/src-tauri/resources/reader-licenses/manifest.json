@@ -1,6 +1,11 @@
 {
   "version": 1,
   "components": {
+    "pretext": {
+      "version": "1.0.0",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/@chenglou/pretext/-/pretext-1.0.0.tgz"
+    },
     "readability": {
       "version": "0.6.0",
       "license": "Apache-2.0",
@@ -19,6 +24,12 @@
   },
   "notes": "Original license bytes, unmodified. Readability Apache-2.0 full text is copied from the identical standard license supplied by PDF.js. Video-runtime notices are separately retained in resources/browser-reader.",
   "files": {
+    "pretext/LICENSE": {
+      "component": "pretext",
+      "upstreamPath": "LICENSE",
+      "source": "https://registry.npmjs.org/@chenglou/pretext/-/pretext-1.0.0.tgz",
+      "sha256": "b0bc6870efb4e667f911d5f6b52fc9b321d634a0469a17464e35da244c28f128"
+    },
     "readability/LICENSE.md": {
       "component": "readability",
       "upstreamPath": "LICENSE.md",

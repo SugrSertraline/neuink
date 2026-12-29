@@ -1,14 +1,10 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import {
-  EyeOff,
   GripHorizontal,
   GripVertical,
-  Plus,
-  Search,
-  Trash2
+  Search
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -17,35 +13,15 @@ import {
   createEmptyDataTableCell,
   makeDataTableId,
   normalizeDataTable,
-  type DataTableCell,
   type DataTableCellValue,
-  type DataTableColumn,
   type DataTableColumnType,
   type DataTableDocument,
-  type DataTableRow,
   type DataTableViewConfig
 } from './DataTableNode';
 
 type CellPoint = {
   col: number;
   row: number;
-};
-
-type CellRect = {
-  bottom: number;
-  left: number;
-  right: number;
-  top: number;
-};
-
-type VisibleColumn = {
-  column: DataTableColumn;
-  sourceIndex: number;
-};
-
-type DisplayRow = {
-  row: DataTableRow;
-  sourceIndex: number;
 };
 
 type ResizePreview = {
@@ -277,41 +253,6 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
     });
   };
 
-  const cycleColumnSort = (columnId: string) => {
-    updateActiveView((view) => {
-      const existing = view.sorts.find((sort) => sort.columnId === columnId);
-      if (!existing) {
-        view.sorts = [{ id: makeDataTableId('sort'), columnId, direction: 'asc' }];
-        return;
-      }
-      if (existing.direction === 'asc') {
-        view.sorts = [{ ...existing, direction: 'desc' }];
-        return;
-      }
-      view.sorts = view.sorts.filter((sort) => sort.columnId !== columnId);
-    });
-  };
-
-  const cycleColumnFilter = (columnId: string) => {
-    updateActiveView((view) => {
-      const existing = view.filters.find((filterItem) => filterItem.columnId === columnId);
-      if (!existing) {
-        view.filters = [
-          ...view.filters,
-          { id: makeDataTableId('filter'), columnId, operator: 'is_not_empty' }
-        ];
-        return;
-      }
-      if (existing.operator === 'is_not_empty') {
-        view.filters = view.filters.map((filterItem) =>
-          filterItem.id === existing.id ? { ...filterItem, operator: 'is_empty' } : filterItem
-        );
-        return;
-      }
-      view.filters = view.filters.filter((filterItem) => filterItem.id !== existing.id);
-    });
-  };
-
   const setColumnSort = (columnId: string, direction: DataTableViewConfig['sorts'][number]['direction'] | null) => {
     updateActiveView((view) => {
       view.sorts = direction ? [{ id: makeDataTableId('sort'), columnId, direction }] : [];
@@ -387,10 +328,6 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
     setFocus({ row: normalizedInsertAt, col: Math.min(anchor.col, visibleColumns.length - 1) });
   };
 
-  const addRowAfter = () => {
-    addRowAt(selection.bottom + 1);
-  };
-
   const addColumnAt = (insertAt: number) => {
     const next = cloneDataTable(table);
     const normalizedInsertAt = clampNumber(insertAt, 0, next.columns.length);
@@ -408,11 +345,6 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
     const visibleInsertCol = visibleColumns.filter((item) => item.sourceIndex < normalizedInsertAt).length;
     setAnchor({ row: Math.min(anchor.row, next.rows.length - 1), col: visibleInsertCol });
     setFocus({ row: Math.min(anchor.row, next.rows.length - 1), col: visibleInsertCol });
-  };
-
-  const addColumnAfter = () => {
-    const selectedColumn = visibleColumns[Math.min(selection.right, visibleColumns.length - 1)];
-    addColumnAt((selectedColumn?.sourceIndex ?? table.columns.length - 1) + 1);
   };
 
   const deleteSelectedRows = () => {
@@ -570,7 +502,6 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
       const sort = activeView.sorts.find((item) => item.columnId === column.id);
       const filterItem = activeView.filters.find((item) => item.columnId === column.id);
       const canHide = visibleColumns.length > 1 && !columnParticipatesInMerge(table, sourceIndex);
-      const typeLabel = COLUMN_TYPES.find((type) => type.value === column.type)?.label ?? '文本';
 
       return (
         <ColumnHeaderMenu
@@ -581,7 +512,6 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
           left={menuState.clientX}
           sortDirection={sort?.direction ?? null}
           top={menuState.clientY}
-          typeLabel={typeLabel}
           selectionActions={{
             canMerge,
             canSplit,
@@ -681,7 +611,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
   return (
     <NodeViewWrapper
       className={cn(
-        'not-prose group/datatable my-4 block rounded-lg border border-slate-200 bg-white shadow-sm transition [&_table]:!m-0',
+        'not-prose group/datatable my-4 block rounded-lg border border-border bg-card shadow-sm transition [&_table]:!m-0',
         selected && 'ring-2 ring-primary/25'
       )}
       contentEditable={false}
@@ -703,13 +633,13 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
       <div className="flex flex-wrap items-center gap-1 border-b bg-muted/35 px-2 py-1.5">
         <input
           aria-label="数据表标题"
-          className="mr-1 h-7 min-w-32 bg-transparent px-1 text-xs font-semibold text-slate-700 outline-none focus:text-slate-950"
+          className="mr-1 h-7 min-w-32 bg-transparent px-1 text-xs font-semibold text-foreground outline-none focus:text-foreground"
           value={table.title ?? 'DataTable'}
           onChange={(event) => updateTableTitle(event.currentTarget.value)}
         />
         <div
           className={cn(
-            'ml-auto flex h-7 items-center gap-1 overflow-hidden rounded-md border bg-white px-2 opacity-0 transition-all group-hover/datatable:w-44 group-hover/datatable:opacity-100 focus-within:w-44 focus-within:opacity-100',
+            'ml-auto flex h-7 items-center gap-1 overflow-hidden rounded-md border bg-card px-2 opacity-0 transition-all group-hover/datatable:w-44 group-hover/datatable:opacity-100 focus-within:w-44 focus-within:opacity-100',
             activeView.search ? 'w-44 opacity-100' : 'w-7'
           )}
         >
@@ -727,7 +657,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
             <span className="text-[11px] text-muted-foreground">隐藏列</span>
             {hiddenColumns.map((column) => (
               <button
-                className="h-6 rounded border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:bg-slate-50"
+                className="h-6 rounded border border-border bg-card px-2 text-[11px] text-foreground hover:bg-muted"
                 key={column.id}
                 type="button"
                 onClick={() => showColumn(column.id)}
@@ -779,16 +709,15 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
           </colgroup>
           <thead>
             <tr>
-              <th className="w-9 border border-slate-200 bg-slate-50" />
+              <th className="w-9 border border-border bg-muted" />
               {visibleColumns.map(({ column, sourceIndex }, visibleColIndex) => {
                 const sort = activeView.sorts.find((item) => item.columnId === column.id);
                 const filterItem = activeView.filters.find((item) => item.columnId === column.id);
-                const canHide = visibleColumns.length > 1 && !columnParticipatesInMerge(table, sourceIndex);
                 const typeLabel = COLUMN_TYPES.find((type) => type.value === column.type)?.label ?? '文本';
                 return (
                   <th
                     className={cn(
-                      'relative min-w-28 border border-slate-200 bg-slate-50 align-top',
+                      'relative min-w-28 border border-border bg-muted align-top',
                       tableDrag?.kind === 'column' && tableDrag.over === visibleColIndex && 'bg-primary/10'
                     )}
                     key={column.id}
@@ -813,7 +742,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
                           <button
                             aria-label="选择并拖拽列"
                             className={cn(
-                              'flex h-6 w-5 cursor-grab items-center justify-center rounded text-slate-400 opacity-60 hover:bg-slate-100 hover:text-slate-600 group-hover/column-header:opacity-100',
+                              'flex h-6 w-5 cursor-grab items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground group-hover/column-header:opacity-100',
                               tableHasMergedCells && 'cursor-not-allowed opacity-40'
                             )}
                             draggable={!tableHasMergedCells}
@@ -834,7 +763,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
                           <div className="min-w-0 flex-1">
                             <input
                               aria-label="字段名"
-                              className="block min-w-0 w-full bg-transparent text-xs font-semibold leading-5 text-slate-700 outline-none focus:text-slate-950"
+                              className="block min-w-0 w-full bg-transparent text-xs font-semibold leading-5 text-foreground outline-none focus:text-foreground"
                               value={column.name}
                               onChange={(event) => updateColumnName(column.id, event.currentTarget.value)}
                               onFocus={() => selectCell({ row: anchor.row, col: visibleColIndex }, false)}
@@ -869,7 +798,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
             {displayedRows.length === 0 ? (
               <tr>
                 <td
-                  className="border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-muted-foreground"
+                  className="border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground"
                   colSpan={Math.max(1, visibleColumns.length + 1)}
                 >
                   没有匹配的数据
@@ -894,11 +823,11 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
                       }
                     }}
                 >
-                  <td className="w-9 border border-slate-200 bg-slate-50 p-0 text-center align-middle">
+                  <td className="w-9 border border-border bg-muted p-0 text-center align-middle">
                     <button
                       aria-label="选择并拖拽行"
                       className={cn(
-                        'flex h-full min-h-10 w-full cursor-grab items-center justify-center gap-0.5 text-[11px] text-slate-500 hover:bg-slate-100',
+                        'flex h-full min-h-10 w-full cursor-grab items-center justify-center gap-0.5 text-[11px] text-muted-foreground hover:bg-muted',
                         tableHasMergedCells && 'cursor-not-allowed opacity-40'
                       )}
                       data-datatable-menu-target="true"
@@ -929,7 +858,7 @@ export function DataTableNodeView({ node, selected, updateAttributes }: NodeView
                     return (
                       <td
                         className={cn(
-                          'min-w-28 border border-slate-200 bg-white align-top',
+                          'min-w-28 border border-border bg-card align-top',
                           column.align === 'center' && 'text-center',
                           column.align === 'right' && 'text-right',
                           isSelected && 'bg-primary/5 ring-1 ring-inset ring-primary/30'

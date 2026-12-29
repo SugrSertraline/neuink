@@ -1,3 +1,4 @@
+import { READER_BLOCK_PREVIEW_DELAY_MS } from '@/components/ui/hover-interactions';
 // @vitest-environment jsdom
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { ComponentProps } from 'react';
@@ -15,6 +16,8 @@ vi.mock('./PdfCanvasPage', () => ({
   PdfTextSelectionHighlightLayer: () => null,
 }));
 import { PdfSourcePage } from './PdfSourcePage';
+import { RecordSentenceProvider } from './recordSentenceLink';
+import { BlockNotePanel } from './BlockNotePanel';
 import { PdfViewControls, ReadingViewSession } from '../navigation/ReadingViewSession';
 import { usePdfTranslationController } from './usePdfTranslationController';
 vi.mock('../../translation/useEntryTranslationTask', () => ({ useEntryTranslationTask: () => ({ translation: null }) }));
@@ -56,8 +59,8 @@ function translationMap(source: SourceSegment, text: string) {
   return new Map([[source.uid, translation]]);
 }
 
-function setup({ text = sourceText, translated = paragraphText, geometry = true, session = false, ...overrides }:
-  Partial<Props> & { text?: string; translated?: string; geometry?: boolean; session?: boolean } = {}) {
+function setup({ text = sourceText, translated = paragraphText, geometry = true, session = false, card = false, sibling = false, ...overrides }:
+  Partial<Props> & { text?: string; translated?: string; geometry?: boolean; session?: boolean; card?: boolean; sibling?: boolean } = {}) {
   const source: SourceSegment = { uid: 'paragraph', segment_type: 'paragraph', page_idx: 0,
     bbox: [10, 20, 650, 140], text, markdown: text };
   const props: Props = {
@@ -70,10 +73,18 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     renderEnabled: false, renderPriority: 'visible', showRegions: false, suppressRegions: false,
     translationMode: 'hover', translationVisible: true, translationStatus: null,
     translationBySegmentUid: translationMap(source, translated),
-    onCloseSegmentOverlay: noop, onOpenSegmentAnnotation: noop, onOpenSegmentNote: noop,
+    onOpenSegmentAnnotation: noop, onOpenSegmentNote: noop,
     onOpenSourceBacklink: noop, onToggleSegment: vi.fn(), ...overrides,
   };
-  const ui = render(session ? <ReadingViewSession workspaceRoot={null} active surface={{ kind: 'pdf', entryId: 'entry' }}><SessionPage {...props} /></ReadingViewSession> : <PdfSourcePage {...props} />, { wrapper: ({ children }) => <TooltipProvider>{children}</TooltipProvider> });
+  const ui = render(session ? <ReadingViewSession workspaceRoot={null} active surface={{ kind: 'pdf', entryId: 'entry' }}><SessionPage {...props} /></ReadingViewSession> : <PdfSourcePage {...props} />, { wrapper: ({ children }) => <TooltipProvider>
+    {card ? <RecordSentenceProvider>
+      <BlockNotePanel busy={false} dirty={false} noteText="" translatedText={translated}
+        segment={source} sourceEntryId="entry" workspaceRoot={null} onNoteTextChange={noop} onSave={() => true} />
+      {sibling && <BlockNotePanel busy={false} dirty={false} noteText="" translatedText="另一段的首句。另一段的末句。"
+        segment={{ ...source, uid: 'other' }} sourceEntryId="entry" workspaceRoot={null} onNoteTextChange={noop} onSave={() => true} />}
+      {children}
+    </RecordSentenceProvider> : children}
+  </TooltipProvider> });
   const hit = ui.getByTestId('pdf-page-hit-layer-0');
   vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
   const layer = document.createElement('div');
@@ -87,14 +98,168 @@ function setup({ text = sourceText, translated = paragraphText, geometry = true,
     });
     hit.append(layer);
   }
-  const hover = (x = 100, y = 70) => {
+  const hover = (x = 100, y = 70, waitForPreview = true) => {
     fireEvent.pointerMove(hit, { buttons: 0, clientX: x, clientY: y });
     act(() => vi.advanceTimersByTime(20));
+    if (waitForPreview) act(() => vi.advanceTimersByTime(READER_BLOCK_PREVIEW_DELAY_MS));
   };
   return { ...ui, hit, layer, source, props, hover,
     update: (next: Partial<Props>) => { Object.assign(props, next); ui.rerender(<PdfSourcePage {...props} />); },
   };
 }
+
+describe('PDF and translation card sentence highlighting', () => {
+  it('targets the correct card even with identical source text and clears isolation on a mode change', () => {
+    const ui = setup({ card: true, sibling: true, translated: alignedText, recordAnchors: new Set(['paragraph', 'other']),
+      openedPanel: 'segment', openedPanelSegmentUid: 'other', hoverPreviewEnabled: false, sideSentenceMode: true });
+    for (const tab of ui.getAllByRole('tab', { name: '译文' })) fireEvent.mouseDown(tab, { button: 0 });
+    const visible = () => ui.getAllByRole('group', { name: /译文第/ }).map(line => line.textContent);
+    ui.hover(100, 40);
+    expect(visible()).toEqual(['交通流量迅速变化。', '另一段的首句。', '另一段的末句。']);
+    const lastTab = ui.getAllByRole('tab', { name: '译文' })[1];
+    expect(fireEvent.keyDown(lastTab, { key: 'Escape' })).toBe(false);
+    expect(visible()).toHaveLength(4);
+    expect(fireEvent.keyDown(lastTab, { key: 'Escape' })).toBe(true);
+    ui.hover(100, 40);
+    ui.update({ sideSentenceMode: false, hoverPreviewEnabled: true });
+    expect(visible()).toHaveLength(4);
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+  });
+
+  it('isolates the pointed translation in its own side card and restores all sentences on exit', () => {
+    const ui = setup({ card: true, translated: alignedText, recordAnchors: new Set(['paragraph', 'other']),
+      openedPanel: 'segment', openedPanelSegmentUid: 'other', hoverPreviewEnabled: false,
+      hoverRegionOnly: true, sideSentenceMode: true, onTranslateTextSelection: vi.fn() });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    const visible = () => ui.getAllByRole('group', { name: /译文第/ }).map(line => line.textContent);
+    expect(visible()).toHaveLength(2);
+    ui.hover(100, 40);
+    expect(visible()).toEqual(['交通流量迅速变化。']);
+    ui.hover(100, 55, false);
+    expect(visible()).toEqual(['交通流量迅速变化。']);
+    ui.hover(100, 70);
+    expect(visible()).toEqual(['模型预测未来交通流量。']);
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    expect(ui.props.onTranslateTextSelection).not.toHaveBeenCalled();
+    fireEvent.pointerLeave(ui.hit);
+    expect(visible()).toHaveLength(2);
+    fireEvent.focus(ui.getByRole('group', { name: '译文第 1 句' }));
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence="0"]')).toBeTruthy();
+    expect(visible()).toHaveLength(2);
+  });
+
+  it('keeps good translations before and after a mismatched sentence in side-card mode', () => {
+    const ui = setup({ card: true, text: 'Traffic flow changes rapidly. See Table 42. The model predicts future traffic.',
+      translated: '交通流量迅速变化。参见表 9。模型预测未来交通流量。',
+      openedPanel: 'segment', openedPanelSegmentUid: 'paragraph', hoverPreviewEnabled: false,
+      hoverRegionOnly: true, sentenceHoverEnabled: false, sideSentenceMode: true });
+    const middle = document.createElement('span');
+    middle.textContent = 'See Table 42. ';
+    vi.spyOn(middle, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 54, 400, 5));
+    ui.layer.insertBefore(middle, ui.layer.lastChild);
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    ui.hover(100, 40);
+    expect(ui.getByRole('group', { name: /译文第/ }).textContent).toBe('交通流量迅速变化。');
+    ui.hover(100, 56);
+    expect(ui.getByText('当前句译文暂不可用')).toBeTruthy();
+    expect(ui.queryByRole('group', { name: /译文第/ })).toBeNull();
+    ui.hover(100, 70);
+    expect(ui.getByRole('group', { name: /译文第/ }).textContent).toBe('模型预测未来交通流量。');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(ui.getByText('参见表 9。')).toBeTruthy();
+    expect(ui.queryByText('当前句译文暂不可用')).toBeNull();
+  });
+
+  it.each([false, true])('does not replace a missing side-card sentence with a paragraph, preview = %s', enabled => {
+    const ui = setup({ sideSentenceMode: true, hoverPreviewEnabled: enabled, hoverRegionOnly: !enabled });
+    ui.hover();
+    const preview = ui.getByRole('region', { name: '片段悬停预览' });
+    expect(preview.textContent).toContain('当前句译文暂不可用');
+    expect(preview.textContent).not.toContain(paragraphText);
+  });
+
+  it('can read the current saved sentence before opening a card without asking for a translation', () => {
+    const ui = setup({ sideSentenceMode: true, hoverPreviewEnabled: false, hoverRegionOnly: true,
+      sentenceHoverEnabled: false, translated: alignedText, onTranslateTextSelection: vi.fn() });
+    ui.hover();
+    const preview = ui.getByRole('region', { name: '片段悬停预览' });
+    expect(preview.textContent).toContain('模型预测未来交通流量。');
+    expect(preview.textContent).not.toContain('交通流量迅速变化。');
+    expect(ui.props.onTranslateTextSelection).not.toHaveBeenCalled();
+    ui.update({ sideSentenceMode: false });
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+  });
+
+  it.each([true, false])('links both directions with preview enabled = %s and never opens a bubble', enabled => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'paragraph',
+      hoverPreviewEnabled: enabled, sentenceHoverEnabled: enabled });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    const [first, second] = ui.getAllByRole('group', { name: /译文第/ });
+    const marked = () => ui.hit.querySelector('[data-pdf-hover-sentence]');
+    fireEvent.pointerMove(first, { buttons: 0 });
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('0');
+    expect(marked()?.querySelector('span')?.style.top).toBe('5%');
+    const rangeReads = vi.spyOn(ui.layer.firstElementChild!, 'getBoundingClientRect');
+    fireEvent.pointerMove(first, { buttons: 0 });
+    fireEvent.pointerMove(second, { buttons: 0 });
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('1');
+    expect(ui.queryByText('对应原文')).toBeNull();
+    fireEvent.pointerLeave(second);
+    expect(marked()).toBeNull();
+    const cachedReads = rangeReads.mock.calls.length;
+    ui.hover();
+    expect(rangeReads.mock.calls.length).toBe(cachedReads);
+    expect(second.hasAttribute('data-highlighted')).toBe(true);
+    expect(first.hasAttribute('data-highlighted')).toBe(false);
+    expect(marked()?.querySelector('span')?.style.top).toBe('8%');
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    fireEvent.scroll(second.closest('.block-note-body')!);
+    expect(second.hasAttribute('data-highlighted')).toBe(true);
+    fireEvent.pointerLeave(ui.hit);
+    expect(second.hasAttribute('data-highlighted')).toBe(false);
+    expect(marked()).toBeNull();
+    fireEvent.focus(second);
+    expect(marked()?.getAttribute('data-pdf-hover-sentence')).toBe('1');
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '全部' }), { button: 0 });
+    expect(marked()).toBeNull();
+    if (enabled) {
+      ui.hover();
+      expect(ui.getByRole('region', { name: '片段悬停预览' })).toBeTruthy();
+    }
+  });
+
+  it('ignores a different record and never highlights an unrelated PDF paragraph', () => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'another',
+      hoverPreviewEnabled: false, sentenceHoverEnabled: false });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    const line = ui.getByRole('group', { name: '译文第 1 句' });
+    fireEvent.pointerMove(line, { buttons: 0 });
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+    fireEvent.pointerLeave(line);
+    ui.hover();
+    expect(ui.container.querySelector('[data-highlighted]')).toBeNull();
+  });
+
+  it('does not guess the corresponding sentence when the text layer is missing', () => {
+    const ui = setup({ card: true, translated: alignedText, openedPanel: 'segment', openedPanelSegmentUid: 'paragraph', geometry: false });
+    fireEvent.mouseDown(ui.getByRole('tab', { name: '译文' }), { button: 0 });
+    ui.hover();
+    expect(ui.container.querySelector('[data-highlighted], [data-pdf-hover-sentence]')).toBeNull();
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+  });
+});
+
+it('outlines only the pointed segment in side-card mode without opening a preview', () => {
+  const ui = setup({ hoverRegionOnly: true, hoverPreviewEnabled: false, sentenceHoverEnabled: false,
+    inlineAnnotationHoverEnabled: false, showRegions: false, hoverPreviewShowRegion: true });
+  const region = ui.hit.querySelector<HTMLElement>('[data-segment-uid]')!;
+  expect(region.style.backgroundColor).toBe('transparent');
+  ui.hover();
+  expect(region.style.backgroundColor).not.toBe('transparent');
+  expect(document.querySelector('.pdf-segment-preview')).toBeNull();
+  ui.hover(990, 990);
+  expect(region.style.backgroundColor).toBe('transparent');
+});
 
 describe('PDF sentence translation fallback', () => {
   it('does not expand an unaligned sentence into a paragraph when region highlighting is off', () => {
@@ -164,7 +329,7 @@ describe('PDF sentence translation fallback', () => {
       expect(within(dialog).queryByRole('button', { name: '仅高亮' })).toBeNull();
       expect(translate).not.toHaveBeenCalled();
       ui.hover(100, 40);
-      expect(ui.getByRole('button', { name: '选中此句' })).toBeTruthy();
+      expect(ui.queryByRole('button', { name: '选中此句' })).toBeNull();
       // Native selection of a partial translated sentence uses the same lookup.
       fireEvent.pointerDown(layer.firstChild!, { button: 0, clientX: 100, clientY: 40 });
       const range = document.createRange();
@@ -207,17 +372,142 @@ describe('PDF sentence translation fallback', () => {
     expect(ui.hit.querySelector('[data-pdf-translation-region]')?.textContent).toContain(alignedText);
   });
 
-  it.each([false, true])('right-side button selects without opening notes (auto translate: %s)', async autoTranslateTextSelection => {
+  it('keeps the same block actions, shape and preview anchor across sentences and paragraph mode', () => {
+    const ui = setup({ renderEnabled: true, onAddAssistantContext: vi.fn(), onTranslateTextSelection: vi.fn(),
+      onOpenSegmentNote: vi.fn(), translated: alignedText, sentenceHoverEnabled: false });
+    const block = ui.hit.querySelector<HTMLElement>('[data-segment-uid]')!;
+    const card = () => ui.getByRole('button', { name: '打开片段卡片' });
+    const grip = () => ui.hit.querySelector<HTMLElement>('[data-block-drag-grip]');
+    const preview = () => ui.getByRole('region', { name: '片段悬停预览' });
+    ui.hover();
+    const handles = [grip(), card()];
+    const appearance = block.style.cssText;
+    const top = preview().style.top;
+    expect(grip()).toBeTruthy();
+    expect(ui.queryByRole('button', { name: '翻译此句' })).toBeNull();
+    ui.update({ sentenceHoverEnabled: true });
+    for (const y of [40, 70]) {
+      ui.hover(100, y);
+      expect(grip()).toBe(handles[0]);
+      expect(card()).toBe(handles[1]);
+      expect(block.style.cssText).toBe(appearance);
+      expect(preview().style.top).toBe(top);
+      expect(within(preview()).getByRole('button', { name: '翻译此句' })).toBeTruthy();
+      expect(within(preview()).getByRole('button', { name: '选中此句' })).toBeTruthy();
+      expect(ui.hit.querySelector('[data-sentence-select]')).toBeNull();
+      const mark = ui.hit.querySelector<HTMLElement>('[data-pdf-hover-sentence] span')!;
+      expect(mark.style.top).toBe(y === 40 ? '5%' : '8%');
+      expect(mark.className).toContain('h-px');
+      expect(mark.className).not.toMatch(/shadow|ring-/);
+    }
+    ui.hover(100, 55);
+    act(() => vi.advanceTimersByTime(700));
+    expect(grip()).toBe(handles[0]);
+    expect(card()).toBe(handles[1]);
+    expect(block.style.cssText).toBe(appearance);
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+    expect(ui.props.onTranslateTextSelection).not.toHaveBeenCalled();
+    fireEvent.click(card());
+    expect(ui.props.onOpenSegmentNote).toHaveBeenCalledExactlyOnceWith(ui.source, true);
+  });
+
+  it('keeps the chosen sentence while crossing lines to use its preview, and cancels delayed changes on Escape', () => {
+    const ui = setup({ renderEnabled: true, onTranslateTextSelection: vi.fn(), translated: alignedText });
+    ui.hover(100, 70);
+    const preview = ui.getByRole('region', { name: '片段悬停预览' });
+    ui.hover(100, 40, false);
+    fireEvent.pointerEnter(preview);
+    act(() => vi.advanceTimersByTime(800));
+    expect(preview.textContent).toContain('模型预测未来交通流量。');
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence="1"]')).toBeTruthy();
+    fireEvent.pointerLeave(preview);
+    ui.hover(100, 70);
+    ui.hover(100, 40, false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    act(() => vi.advanceTimersByTime(800));
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeNull();
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+    expect(ui.props.onTranslateTextSelection).not.toHaveBeenCalled();
+  });
+
+  it('never covers a full-viewport block with a sentence preview', () => {
+    const ui = setup({ renderEnabled: true, onTranslateTextSelection: vi.fn(), onAddAssistantContext: vi.fn() });
+    ui.props.page.regions[0].bbox = [0, 0, 1000, 1000];
+    ui.hover();
+    expect(ui.hit.querySelector('[data-pdf-hover-sentence]')).toBeTruthy();
+    expect(ui.getByRole('button', { name: '打开片段卡片' })).toBeTruthy();
+    expect(ui.hit.querySelector('[data-block-drag-grip]')).toBeTruthy();
+    expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+  });
+
+  it('keeps margin actions reachable across whitespace and dismisses them on scroll or Escape', () => {
+    const ui = setup({ renderEnabled: true, hoverPreviewEnabled: false, onTranslateTextSelection: vi.fn() });
+    const card = () => ui.queryByRole('button', { name: '打开片段卡片' });
+    const sentence = () => ui.queryByRole('button', { name: '翻译此句' });
+    ui.hover(100, 70, false);
+    expect(card()).toBeNull();
+    expect(sentence()).toBeNull();
+    act(() => vi.advanceTimersByTime(180));
+    expect(sentence()).toBeTruthy();
+    expect(card()).toBeTruthy();
+    ui.hover(850, 70, false);
+    act(() => vi.advanceTimersByTime(450));
+    expect(sentence()).toBeTruthy();
+    fireEvent.pointerEnter(sentence()!);
+    act(() => vi.advanceTimersByTime(800));
+    expect(sentence()).toBeTruthy();
+    fireEvent.pointerLeave(sentence()!);
+    act(() => vi.advanceTimersByTime(700));
+    expect(sentence()).toBeNull();
+    ui.hover();
+    fireEvent.pointerLeave(ui.hit);
+    act(() => vi.advanceTimersByTime(400));
+    expect(sentence()).toBeTruthy();
+    fireEvent.pointerEnter(sentence()!);
+    act(() => vi.advanceTimersByTime(800));
+    expect(sentence()).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(sentence()).toBeNull();
+    ui.update({ sentenceHoverEnabled: false, hoverRegionOnly: false });
+    ui.hover();
+    expect(card()).toBeTruthy();
+    fireEvent.scroll(ui.hit);
+    expect(card()).toBeNull();
+    expect(sentence()).toBeNull();
+  });
+
+  it('translates just the chosen sentence once without opening or closing the record', async () => {
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
+      value: () => new DOMRect(20, 60, 400, 20) });
+    try {
+      const translate = vi.fn().mockResolvedValue('译文');
+      const ui = setup({ autoTranslateTextSelection: false, onTranslateTextSelection: translate,
+        onOpenSegmentNote: vi.fn(), renderEnabled: true, hoverPreviewEnabled: false, hoverRegionOnly: true, sentenceHoverEnabled: false });
+      ui.hover();
+      expect(translate).not.toHaveBeenCalled();
+      fireEvent.click(ui.getByRole('button', { name: '翻译此句' }));
+      await act(async () => { vi.advanceTimersByTime(600); await Promise.resolve(); });
+      expect(translate).toHaveBeenCalledTimes(1);
+      expect(translate).toHaveBeenCalledWith(expect.objectContaining({ text: 'The model predicts future traffic.' }));
+      expect(ui.props.onToggleSegment).not.toHaveBeenCalled();
+      expect(ui.props.onOpenSegmentNote).not.toHaveBeenCalled();
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      delete (Range.prototype as { getBoundingClientRect?: () => DOMRect }).getBoundingClientRect;
+    }
+  });
+
+  it.each([false, true])('preview action selects without opening notes (auto translate: %s)', async autoTranslateTextSelection => {
     Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,
       value() { return new DOMRect(20, 60, 400, 20); } });
     try {
       const ui = setup({ autoTranslateTextSelection, onTranslateTextSelection: vi.fn().mockResolvedValue('译文') });
       const span = ui.layer.children[1];
       ui.hover();
-      expect(ui.getByText(/点击句子右上方按钮/)).toBeTruthy();
+      expect(ui.queryByText(/点击句子右上方按钮/)).toBeNull();
       const button = ui.getByRole('button', { name: '选中此句' });
       // Cross whitespace between text and button without losing the action.
-      ui.hover(430, 70);
+      ui.hover(430, 70, false);
       fireEvent.pointerEnter(button);
       act(() => vi.advanceTimersByTime(200));
       fireEvent.pointerDown(button, { button: 0 });
@@ -229,9 +519,11 @@ describe('PDF sentence translation fallback', () => {
       expect(ui.props.onToggleSegment).not.toHaveBeenCalled();
       expect(ui.props.onTranslateTextSelection).toHaveBeenCalledTimes(autoTranslateTextSelection ? 1 : 0);
       ui.hover(100, 40);
-      expect(ui.hit.querySelector('[data-pdf-hover-sentence="0"]')).toBeTruthy();
-      expect(ui.getByRole('button', { name: '选中此句' })).toBeTruthy();
+      expect(ui.hit.querySelector('[data-pdf-hover-sentence="0"]')).toBeNull();
+      expect(ui.queryByRole('button', { name: '选中此句' })).toBeNull();
       expect(ui.queryByRole('region', { name: '片段悬停预览' })).toBeNull();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      ui.hover(100, 40);
       const nextButton = ui.getByRole('button', { name: '选中此句' });
       fireEvent.pointerDown(nextButton, { button: 0 });
       fireEvent.pointerUp(nextButton, { button: 0 });
@@ -368,7 +660,7 @@ describe('PDF sentence translation fallback', () => {
     const ui = setup();
     ui.hover();
     let preview = ui.getByRole('region', { name: '片段悬停预览' });
-    ui.hover(100, 145);
+    ui.hover(100, 145, false);
     fireEvent.pointerEnter(preview);
     act(() => vi.advanceTimersByTime(200));
     fireEvent.scroll(preview, { target: { scrollTop: 100 } });

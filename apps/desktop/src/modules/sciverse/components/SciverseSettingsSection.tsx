@@ -10,6 +10,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useToast, type ToastInput } from '@/shared/hooks/useToast';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,7 +41,14 @@ export function SciverseSettingsSection({ active }: SciverseSettingsSectionProps
   const revealEpoch = useRef(0);
   visible.current = active;
   const [notice, setNotice] = useState<{ tone: string; title: string; description?: string } | null>(null);
-  const notify = (value: { tone: string; title: string; description?: string }) => { if (mounted.current) setNotice(value); };
+  const toast = useToast();
+  const notify = (value: Pick<ToastInput, 'title' | 'description'> & { tone: 'success' | 'danger' }) => {
+    if (!mounted.current) return;
+    if (value.tone === 'success') {
+      setNotice(null);
+      toast.notify(value);
+    } else setNotice(value);
+  };
   const [settings, setSettings] = useState<SciverseSettingsState | null>(null);
   const [tokenDraft, setTokenDraft] = useState('');
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
@@ -287,7 +295,10 @@ export function SciverseSettingsSection({ active }: SciverseSettingsSectionProps
   };
 
   const notifyFailure = (title: string, caught: unknown) => {
-    notify({ tone: 'danger', title, description: errorMessage(caught) });
+    if (!mounted.current) return;
+    // Keep credential-specific diagnostics next to the input and out of session history.
+    setNotice({ tone: 'danger', title, description: errorMessage(caught) });
+    toast.notify({ tone: 'danger', title });
   };
 
   const retryLoad = () => {

@@ -1,3 +1,4 @@
+import { ContentPreviewDialog } from '@/shared/components/ContentPreviewDialog';
 import { Tags, Plus, Minus, PencilLine, Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -38,9 +39,9 @@ export function TagProposalList({
             {proposal.action === 'detach' ? <Minus size={12} aria-hidden="true" /> : proposal.action === 'rename' ? <PencilLine size={12} aria-hidden="true" /> : <Plus size={12} aria-hidden="true" />}
             <span>{proposal.action === 'detach' ? '移除关联（不删除标签）' : proposal.action === 'rename' ? '修改标签名称' : '新增标签或关联'}</span>
           </div>
-          {proposal.entryIds.length > 0 ? <details className="mt-1 text-[11px]"><summary className="cursor-pointer">查看受影响的 {proposal.entryIds.length} 个条目</summary>
+          {proposal.entryIds.length > 0 ? <ContentPreviewDialog className="mt-1" label={`查看受影响的 ${proposal.entryIds.length} 个条目`} title="受影响的条目">
             <ul className="max-h-32 overflow-y-auto pl-3">{proposal.entryIds.map(id => <li key={id} className="break-words [overflow-wrap:anywhere]">{proposal.entryTitles?.[id] ?? id}</li>)}</ul>
-          </details> : null}
+          </ContentPreviewDialog> : null}
           {proposal.rationale ? (
             <p className="mt-1 min-w-0 break-words text-[11px] text-muted-foreground">
               {proposal.rationale}

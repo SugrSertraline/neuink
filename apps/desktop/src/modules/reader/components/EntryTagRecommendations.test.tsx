@@ -106,7 +106,7 @@ describe('persistent automatic tag recommendations', () => {
     expect((view.getByRole('button', { name: '生成推荐标签' }) as HTMLButtonElement).disabled).toBe(true);
     expect(view.getByText('PDF 解析完成后可以生成推荐标签。')).toBeTruthy(); view.unmount();
     vi.mocked(getLlmSettings).mockResolvedValue({ profiles: [], assistant_profile_id: null, assistant_profile: null, translation_profile_id: null, translation_profile: null });
-    const noModel = render(page()); await waitFor(() => expect(noModel.getByText('请先在设置中配置助手模型。')).toBeTruthy());
+    const noModel = render(page()); await waitFor(() => expect(noModel.getByText('请先在设置中配置任务模型。')).toBeTruthy());
     expect(analyzeEntryTags).not.toHaveBeenCalled();
   });
 

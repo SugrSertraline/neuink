@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Bookmark, BookmarkCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { SearchInput } from '@/components/ui/search-input';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import type { SourceSegment } from '@/shared/types/domain';
 import { useSegmentBookmarks } from '../SegmentBookmarks';
@@ -34,7 +34,7 @@ export function ReadingNavigationControls({ segments, entryId, workspaceRoot }: 
         <div className="flex shrink-0 items-center gap-1"><span className="mr-auto px-1 text-xs font-medium">笔记定位</span>
           <Button size="xs" variant={!onlyBookmarks ? 'secondary' : 'ghost'} aria-pressed={!onlyBookmarks} onClick={() => setOnlyBookmarks(false)}>全部</Button>
           <Button size="xs" variant={onlyBookmarks ? 'secondary' : 'ghost'} aria-pressed={onlyBookmarks} onClick={() => setOnlyBookmarks(true)}>收藏</Button></div>
-        <Input className="shrink-0" aria-label="搜索笔记位置" placeholder="搜索笔记或原文" value={query} onChange={e => setQuery(e.target.value)} />
+        <SearchInput className="flex-none" label="搜索笔记位置" placeholder="搜索笔记或原文" value={query} onValueChange={setQuery} />
         {error ? <p role="alert" className="shrink-0 px-1 text-xs text-destructive">{error}</p> : null}
         <div className="min-h-0 max-h-72 overflow-y-auto overscroll-contain">
           {!records.length ? <p className="p-3 text-xs text-muted-foreground">{query ? '没有匹配的笔记。' : onlyBookmarks ? '右键原文选择“记住此处”，即可收藏位置。' : '保存片段笔记后会显示在这里，也可右键“记住此处”。'}</p> : null}

@@ -7,14 +7,15 @@ import { usePdfTextSelection } from './usePdfTextSelection';
 import type { PageSegments } from './types';
 
 const page: PageSegments = { pageIdx: 0, segments: [], regions: [] };
-function Reader({ enabled = true }: { enabled?: boolean }) {
+function Reader({ enabled = true, translated = false }: { enabled?: boolean; translated?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const selection = usePdfTextSelection(ref, page, enabled);
   return <><div ref={ref} data-testid="page" onPointerDown={selection.begin} onPointerUp={selection.finish}>
     <div className="pdf-text-layer"><span>First passage and second passage</span></div>
+    {translated && <div data-pdf-translation-region="translation">仅译文可见</div>}
   </div><button onClick={selection.close}>关闭</button><p>Other pane text</p>
     {selection.pending && <div data-reading-selection-toolbar>
-      <output data-rects={JSON.stringify(selection.pending.selection.rects)}>{selection.pending.selection.text}</output><textarea aria-label="批注" />
+      <output data-card-eligibility={JSON.stringify(selection.pending.cardEligibility)} data-rects={JSON.stringify(selection.pending.selection.rects)}>{selection.pending.selection.text}</output><textarea aria-label="批注" />
     </div>}</>;
 }
 function select(text = 'First passage and second passage', start = 0, end = 5) {
@@ -121,4 +122,22 @@ it('captures keyboard selections when translation is available without annotatio
   expect(screen.getByRole('status').textContent).toBe('First');
   select('First passage and second passage', 0, 13); tick();
   expect(screen.getByRole('status').textContent).toBe('First passage');
+});
+
+it('keeps PDF page annotation fallback and exposes why a card needs a parsed anchor', () => {
+  setup(); select(); tick();
+  expect(screen.getByRole('status').textContent).toBe('First');
+  expect(JSON.parse(screen.getByRole('status').getAttribute('data-card-eligibility')!)).toMatchObject({
+    eligible: false, reason: 'unparsed', message: expect.stringContaining('请先解析论文'),
+  });
+});
+
+it('identifies the PDF translation DOM even without a corresponding stored region', () => {
+  render(<Reader translated />);
+  vi.spyOn(screen.getByTestId('page'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700));
+  select('仅译文可见', 0, 5); tick();
+  expect(screen.getByRole('status').textContent).toBe('仅译文可见');
+  expect(JSON.parse(screen.getByRole('status').getAttribute('data-card-eligibility')!)).toMatchObject({
+    eligible: false, reason: 'derived', message: expect.stringContaining('请在原文层'),
+  });
 });

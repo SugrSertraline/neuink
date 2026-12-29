@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2, Save, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Save } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,11 +12,10 @@ import { ReaderSurfaceBody } from '@/modules/reader/components/ReaderSurfacePrim
 import { ReaderSurfaceFrame } from '@/modules/reader/components/ReaderSurfaceFrame';
 import { registerSegmentEditorCloseHandler, setSegmentEditorDirty } from '@/modules/reader/components/segmentEditorDirtyRegistry';
 import { EntryDefinedFieldValues, fieldsFromRecord, fieldsToRecord } from './EntryFieldsEditor';
-import { useFieldDefinitions } from './FieldDefinitionsDialog';
 import { EntryMetadataLookup, fillEmptyPaperFields } from './EntryMetadataLookup';
 import { EntryAiFields } from './EntryAiFields';
 import { applyEmptySuggestions } from './aiFieldCompletion';
-import { TagQuickPicker } from './TagQuickPicker';
+import { EntryTagEditor } from './EntryTagEditor';
 import { parseTagInput } from '../utils/tagSelection';
 import type { LibraryEntry } from './LibrarySidebar';
 import { ZoteroOrganizationInfo } from './ZoteroOrganizationInfo';
@@ -24,23 +23,23 @@ import { ZoteroOrganizationInfo } from './ZoteroOrganizationInfo';
 export type EntryUpdate = { fields: Record<string, string>; tagPaths: string[]; title: string };
 function draftFrom(entry: LibraryEntry) {
   return { title: entry.title, description: entry.fields.description ?? entry.fields['描述'] ?? '',
-    fields: fieldsFromRecord(entry.fields).filter(field => field.key !== '描述'), tagInput: entry.tags.join(', ') };
+    fields: fieldsFromRecord(entry.fields).filter(field => field.key !== '描述'), tagInput: entry.tags.join(', '), tagText: '' };
 }
 type Draft = ReturnType<typeof draftFrom>;
 function requestFrom(draft: Draft): EntryUpdate {
-  return { title: draft.title.trim(), tagPaths: parseTagInput(draft.tagInput),
+  return { title: draft.title.trim(), tagPaths: parseTagInput([draft.tagInput, draft.tagText].join(',')),
     fields: { ...Object.fromEntries(Object.entries(fieldsToRecord(draft.fields)).filter(([key]) => key !== '描述')),
       ...(draft.description.trim() ? { description: draft.description.trim() } : {}) } };
 }
 const fingerprint = (entry: LibraryEntry) => JSON.stringify([entry.title, [...entry.tags].sort(), Object.entries(entry.fields).sort(([a], [b]) => a.localeCompare(b))]);
 
 /** The overview surface owns this draft; the body is its only scroll container. */
-export function EntryEditPage({ entry, tags, workspaceRoot, scopeKey, onUpdateEntry, onBack }: {
+export function EntryEditPage({ entry, tags, workspaceRoot, scopeKey, onUpdateEntry, onBack, focusTags = false }: {
+  focusTags?: boolean;
   entry: LibraryEntry; tags: TagMeta[]; workspaceRoot: string | null; scopeKey: string;
   onUpdateEntry: (entryId: string, request: EntryUpdate) => Promise<unknown> | unknown; onBack: () => void;
 }) {
   const { notify } = useToast();
-  const { definitions, loading: definitionsLoading, error: definitionsError } = useFieldDefinitions(workspaceRoot);
   const id = useId(), owner = `entry-metadata:${id}`;
   const [draft, setDraft] = useState(() => draftFrom(entry));
   const [baseline, setBaseline] = useState(() => draftFrom(entry));
@@ -53,6 +52,13 @@ export function EntryEditPage({ entry, tags, workspaceRoot, scopeKey, onUpdateEn
   const update = (patch: Partial<Draft>) => {
     const next = { ...latest.current.draft, ...patch }; latest.current.draft = next; setDraft(next);
     setSegmentEditorDirty(scopeKey, owner, JSON.stringify(next) !== JSON.stringify(latest.current.baseline));
+  };
+  const fillDraft = (fill: (fields: Draft['fields']) => Draft['fields']) => {
+    const before = latest.current.draft.fields;
+    const after = fill(before);
+    const count = after.filter(field => field.value.trim() && !before.some(old => old.key === field.key && old.value.trim())).length;
+    if (count) update({ fields: after });
+    return count;
   };
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
@@ -108,36 +114,26 @@ export function EntryEditPage({ entry, tags, workspaceRoot, scopeKey, onUpdateEn
   }}>
     <ReaderSurfaceFrame className="bg-card" toolbar={<EntryContentHeader contentTitle="编辑条目" entryTitle={entry.title}>
       <span className="mr-2 text-xs text-muted-foreground" role="status">{saving ? '保存中…' : dirty ? '未保存' : '未修改'}</span>
-      <EntryMetadataLookup root={workspaceRoot} title={draft.title} disabled={saving || definitionsLoading || Boolean(definitionsError)} onApply={paper => {
-        const before = latest.current.draft.fields;
-        const after = fillEmptyPaperFields(before, definitions, paper);
-        const count = after.filter(field => field.value.trim() && !before.some(previous => previous.key === field.key && previous.value.trim())).length;
-        if (count) update({ fields: after });
-        return count;
-      }} />
-      <EntryAiFields root={workspaceRoot} entryId={entry.id} definitions={definitions} disabled={saving || definitionsLoading || Boolean(definitionsError)} onApply={suggestions => {
-        const before = latest.current.draft.fields;
-        const after = applyEmptySuggestions(before, definitions, suggestions);
-        const count = after.filter(field => field.value.trim() && !before.some(old => old.key === field.key && old.value.trim())).length;
-        if (count) update({ fields: after });
-        return count;
-      }} />
       <Button size="sm" variant="ghost" disabled={saving} onClick={back}><ArrowLeft size={14} />返回概览</Button>
       <Button size="sm" disabled={saving || !dirty || !draft.title.trim()} onClick={saveAndBack}>{saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}保存修改</Button>
     </EntryContentHeader>}>
-      <ReaderSurfaceBody width="reading">
+      <ReaderSurfaceBody width="wide">
         {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
-        <fieldset disabled={saving} className="grid min-w-0 gap-5">
-          <div className="grid gap-2"><Label htmlFor={`${id}-title`}>标题</Label><Input autoFocus id={`${id}-title`} value={draft.title} onChange={event => update({ title: event.target.value })} /></div>
-          <div className="grid gap-2"><Label htmlFor={`${id}-description`}>描述</Label><Textarea id={`${id}-description`} className="min-h-28 resize-y leading-6" value={draft.description} onChange={event => update({ description: event.target.value })} /></div>
+        <fieldset disabled={saving} className="mx-auto grid w-full min-w-0 max-w-4xl gap-4">
+          <div className="grid gap-2"><Label htmlFor={`${id}-title`}>标题</Label><Input autoFocus={!focusTags} id={`${id}-title`} value={draft.title} onChange={event => update({ title: event.target.value })} /></div>
+          <div className="grid gap-2"><Label htmlFor={`${id}-description`}>描述</Label><Textarea id={`${id}-description`} className="min-h-20 resize-y leading-6" value={draft.description} onChange={event => update({ description: event.target.value })} /></div>
           {entry.sourceInfo?.zotero_organization?.length ? <ZoteroOrganizationInfo draft organization={entry.sourceInfo.zotero_organization} tags={tags} tagPaths={selectedPaths}
             onAddTagPath={path => update({ tagInput: [...new Set([...selectedPaths, path])].join(', ') })} /> : null}
-          <div className="grid gap-2"><Label htmlFor={`${id}-tags`}>我的标签</Label>
-            <Input id={`${id}-tags`} placeholder="输入标签路径，以逗号分隔" value={draft.tagInput} onChange={event => update({ tagInput: event.target.value })} />
-            {selectedPaths.length ? <div className="flex flex-wrap gap-1.5">{selectedPaths.map(path => <Button key={path} variant="secondary" size="xs" title={path} aria-label={`移除标签 ${path}`} onClick={() => update({ tagInput: selectedPaths.filter(item => item !== path).join(', ') })}><span className="max-w-64 truncate">{path}</span><X size={12} /></Button>)}</div> : null}
-            <TagQuickPicker allowMultiple disabled={saving} selectedPaths={selectedPaths} tags={tags} onTogglePath={path => update({ tagInput: (selectedPaths.includes(path) ? selectedPaths.filter(item => item !== path) : [...selectedPaths, path]).join(', ') })} />
-          </div>
-          <EntryDefinedFieldValues workspaceRoot={workspaceRoot} fields={draft.fields} disabled={saving} onFieldsChange={fields => update({ fields })} />
+          <EntryTagEditor entry={entry} tags={tags} root={workspaceRoot} disabled={saving} focus={focusTags}
+            paths={selectedPaths} text={draft.tagText} onChange={(paths, tagText) => update({ tagInput: paths.join(', '), tagText })} />
+          <EntryDefinedFieldValues workspaceRoot={workspaceRoot} fields={draft.fields} disabled={saving}
+            onFieldsChange={fields => update({ fields })}
+            renderActions={(definitions, disabled) => <>
+              <EntryMetadataLookup root={workspaceRoot} title={draft.title} disabled={disabled}
+                onApply={paper => fillDraft(fields => fillEmptyPaperFields(fields, definitions, paper))} />
+              {entry.status === 'Parsed' && <EntryAiFields root={workspaceRoot} entryId={entry.id} definitions={definitions} disabled={disabled}
+                onApply={suggestions => fillDraft(fields => applyEmptySuggestions(fields, definitions, suggestions))} />}
+            </>} />
         </fieldset>
       </ReaderSurfaceBody>
     </ReaderSurfaceFrame>

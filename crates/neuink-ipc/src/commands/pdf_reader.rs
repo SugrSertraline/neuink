@@ -9,6 +9,8 @@ use tauri::ipc::Response;
 
 #[derive(Debug, Deserialize)]
 pub struct ReadPdfReaderRequest {
+    #[serde(default)]
+    pub records_only: bool,
     pub root: PathBuf,
     pub entry_id: EntryId,
 }
@@ -42,14 +44,17 @@ pub struct SetSegmentNoteBookmarkRequest {
 }
 
 #[tauri::command]
-pub fn set_segment_note_bookmark(
+pub async fn set_segment_note_bookmark(
     request: SetSegmentNoteBookmarkRequest,
 ) -> Result<Vec<SegmentBlockNote>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .set_segment_note_bookmark(&request.entry_id, request.segment_uid, request.bookmarked)
-        .map_err(|error| error.to_string())
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .set_segment_note_bookmark(&request.entry_id, request.segment_uid, request.bookmarked)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +87,18 @@ pub struct SegmentNoteCommandError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<usize>,
     pub retryable: bool,
+}
+
+impl From<crate::performance::Interrupted> for SegmentNoteCommandError {
+    fn from(_: crate::performance::Interrupted) -> Self {
+        Self {
+            code: "segment_note_save_failed".into(),
+            message: "后台任务被中断，请重试。".into(),
+            actual: None,
+            max: None,
+            retryable: true,
+        }
+    }
 }
 
 impl SegmentNoteCommandError {
@@ -143,11 +160,19 @@ pub async fn read_pdf_reader(request: ReadPdfReaderRequest) -> Result<PdfReaderR
                 .read_segments(&request.entry_id)
                 .map_err(|error| error.to_string())?,
         );
-        if let Some(middle) = workspace
-            .read_mineru_middle_json(&request.entry_id)
-            .map_err(|error| error.to_string())?
+        // List item geometry is only needed by the reading surfaces.
+        if !request.records_only
+            && document
+                .segments
+                .iter()
+                .any(|s| s.segment_type == neuink_domain::SegmentType::List)
         {
-            neuink_parser::enrich_document_with_middle(&mut document, &middle);
+            if let Some(middle) = workspace
+                .read_mineru_middle_json(&request.entry_id)
+                .map_err(|error| error.to_string())?
+            {
+                neuink_parser::enrich_document_with_middle(&mut document, &middle);
+            }
         }
 
         Ok(PdfReaderResponse {
@@ -238,25 +263,31 @@ fn validate_pdf_path(path: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn upsert_segment_note(
+pub async fn upsert_segment_note(
     request: UpsertSegmentNoteRequest,
 ) -> Result<Vec<SegmentBlockNote>, SegmentNoteCommandError> {
-    let workspace = neuink_workspace::Workspace::open(request.root)
-        .map_err(SegmentNoteCommandError::from_workspace_error)?;
-    workspace
-        .upsert_segment_note(&request.entry_id, request.segment_uid, request.text)
-        .map_err(SegmentNoteCommandError::from_workspace_error)
+    crate::performance::write(move || {
+        let workspace = neuink_workspace::Workspace::open(request.root)
+            .map_err(SegmentNoteCommandError::from_workspace_error)?;
+        workspace
+            .upsert_segment_note(&request.entry_id, request.segment_uid, request.text)
+            .map_err(SegmentNoteCommandError::from_workspace_error)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_segment_note(
+pub async fn delete_segment_note(
     request: DeleteSegmentNoteRequest,
 ) -> Result<Vec<SegmentBlockNote>, String> {
-    let workspace =
-        neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
-    workspace
-        .delete_segment_note(&request.entry_id, request.segment_uid)
-        .map_err(|error| error.to_string())
+    crate::performance::write(move || {
+        let workspace =
+            neuink_workspace::Workspace::open(request.root).map_err(|error| error.to_string())?;
+        workspace
+            .delete_segment_note(&request.entry_id, request.segment_uid)
+            .map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -312,6 +343,7 @@ mod tests {
             )
             .unwrap();
         let response = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
             root: root.clone(),
             entry_id: entry.id,
         })
@@ -359,6 +391,7 @@ mod tests {
 
     async fn assert_original_pdf_is_readable(root: &std::path::Path, entry_id: &EntryId) {
         let response = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
             root: root.to_path_buf(),
             entry_id: entry_id.clone(),
         })
@@ -386,6 +419,7 @@ mod tests {
     async fn reader_reports_missing_workspace_without_panicking() {
         let root = test_workspace_root();
         let result = read_pdf_reader(ReadPdfReaderRequest {
+            records_only: false,
             root,
             entry_id: EntryId::new(),
         })

@@ -1,3 +1,4 @@
+import { useActionNotice } from '@/shared/hooks/useActionNotice';
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RotateCcw, Tag, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -15,12 +16,19 @@ export function TagArchiveList({ root, refreshKey, onRestore, scope = 'library',
   const [busy, setBusy] = useState<string | null>(null);
   const [pendingPurge, setPendingPurge] = useState<TagArchive | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const announce = useActionNotice(setNotice);
   const [reload, setReload] = useState(0);
   const operation = useRef<Promise<boolean> | null>(null);
   const liveRoot = useRef(root);
   liveRoot.current = root;
-  useEffect(() => setPendingPurge(null), [root]);
+  useEffect(() => {
+    setPendingPurge(null);
+    setItems([]);
+    setNotice(null);
+    setError(null);
+  }, [root]);
   useEffect(() => {
     const changed = (event: Event) => { if ((event as CustomEvent<string>).detail === root) setReload(value => value + 1); };
     window.addEventListener(TAG_ARCHIVES_CHANGED, changed);
@@ -29,10 +37,10 @@ export function TagArchiveList({ root, refreshKey, onRestore, scope = 'library',
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError(null);
+    setReadError(null);
     if (!root) { setItems([]); setLoading(false); return; }
-    void listTagArchives(root).then((archives) => { if (!cancelled) { setItems(archives.reverse()); setError(null); } })
-      .catch((caught) => { if (!cancelled) setError(String(caught)); })
+    void listTagArchives(root).then((archives) => { if (!cancelled) setItems([...archives].reverse()); })
+      .catch((caught) => { if (!cancelled) setReadError(String(caught)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [root, refreshKey, reload]);
@@ -51,12 +59,12 @@ export function TagArchiveList({ root, refreshKey, onRestore, scope = 'library',
     const task = Promise.resolve().then(action).then((message) => {
       if (liveRoot.current === capturedRoot) {
         setItems((current) => current.filter((candidate) => candidate.archive_id !== item.archive_id));
-        setNotice(message);
+        announce(message);
         notifyTagArchivesChanged(capturedRoot);
       }
       return true;
     }).catch((caught) => { if (liveRoot.current === capturedRoot) setError(String(caught)); return false; })
-      .finally(() => { operation.current = null; setSegmentEditorDirty(scope, 'tag-archive-operation', false); if (liveRoot.current === capturedRoot) setBusy(null); });
+      .finally(() => { operation.current = null; setSegmentEditorDirty(scope, 'tag-archive-operation', false); setBusy(null); });
     operation.current = task;
     return task;
   };
@@ -73,22 +81,26 @@ export function TagArchiveList({ root, refreshKey, onRestore, scope = 'library',
           <TableHead className="h-7 bg-muted/45 px-2 text-center text-[11px] font-semibold">操作</TableHead>
         </TableRow></TableHeader>
         <TableBody>
-          {loading || visible.length === 0 ? <TableRow><TableCell colSpan={4} className="py-8 text-center text-xs text-muted-foreground">{loading ? '正在读取…' : '暂无已删除标签'}</TableCell></TableRow> : visible.map((item) => <TableRow key={item.archive_id}>
+          {loading || visible.length === 0 ? <TableRow><TableCell colSpan={4} className="py-8 text-center text-xs text-muted-foreground">{loading ? '正在读取…' : readError ? '无法读取已删除标签' : '暂无已删除标签'}</TableCell></TableRow> : visible.map((item) => <TableRow key={item.archive_id}>
             <TableCell className="h-9 border-r border-border px-2 py-1 text-center"><Badge className="gap-1" variant="outline"><Tag size={12} aria-hidden="true" />标签</Badge></TableCell>
             <TableCell className="h-9 border-r border-border px-2 py-1"><div className="min-w-0" title={item.root_tag.name}><div className="truncate text-sm font-medium leading-5">{item.root_tag.name}</div><div className="truncate text-[11px] leading-4 text-muted-foreground">{item.tags.length} 个标签{item.root_tag.description ? ` · ${item.root_tag.description}` : ''}</div></div></TableCell>
             <TableCell className="h-9 border-r border-border px-2 py-1 text-center text-xs text-muted-foreground" title={formatDate(item.deleted_at)}><div className="truncate">{formatDate(item.deleted_at)}</div></TableCell>
             <TableCell className="h-9 px-2 py-1"><div className="flex justify-center gap-1">
               <Button size="icon-xs" title="恢复" aria-label={`恢复标签 ${item.root_tag.name}`} variant="outline" disabled={Boolean(busy)} onClick={() => { void run(item, async () => { const missing = await onRestore(item.archive_id); return missing ? `标签已恢复；${missing} 个条目已不存在。` : '标签及其阅读资料已恢复。'; }); }}><RotateCcw size={13} aria-hidden="true" /></Button>
-              <Button size="icon-xs" title="彻底删除" aria-label={`彻底删除标签 ${item.root_tag.name}`} variant="destructive" disabled={Boolean(busy)} onClick={() => setPendingPurge(item)}><Trash2 size={13} aria-hidden="true" /></Button>
+              <Button size="icon-xs" title="彻底删除" aria-label={`彻底删除标签 ${item.root_tag.name}`} variant="destructive" disabled={Boolean(busy)} onClick={() => { setError(null); setPendingPurge(item); }}><Trash2 size={13} aria-hidden="true" /></Button>
             </div></TableCell>
           </TableRow>)}
         </TableBody>
       </Table>
     </div>
     {notice ? <p role="status" className="mt-2 text-xs text-muted-foreground">{notice}</p> : null}
-    {error ? <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive"><span className="min-w-0 flex-1 break-words">{error}</span><Button size="xs" variant="outline" disabled={Boolean(busy)} onClick={() => setReload((value) => value + 1)}>刷新列表</Button></div> : null}
+    {readError && <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-destructive">
+      <span className="min-w-0 flex-1 break-words">{readError}</span>
+      <Button size="xs" variant="outline" disabled={Boolean(busy)} onClick={() => setReload(value => value + 1)}>重试</Button>
+    </div>}
+    {error && !pendingPurge && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     <Dialog open={Boolean(pendingPurge)} onOpenChange={(open) => { if (!open && !busy) setPendingPurge(null); }}>
-      <DialogContent className="max-w-md"><DialogHeader><DialogTitle className="flex items-center gap-2"><AlertTriangle size={16} aria-hidden="true" />彻底删除标签？</DialogTitle>
+      <DialogContent className="max-w-md" closeDisabled={Boolean(busy)}><DialogHeader><DialogTitle className="flex items-center gap-2"><AlertTriangle size={16} aria-hidden="true" />彻底删除标签？</DialogTitle>
         <DialogDescription>将永久删除此标签组的描述、标签笔记和阅读进度。条目及其笔记不会被删除；此操作无法撤销。</DialogDescription></DialogHeader>
         {pendingPurge ? <div className="rounded-md border bg-muted/35 px-3 py-2 text-sm font-medium">{pendingPurge.root_tag.name} · {pendingPurge.tags.length} 个标签</div> : null}
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}

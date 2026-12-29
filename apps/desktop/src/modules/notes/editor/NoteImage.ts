@@ -45,7 +45,7 @@ export const NoteImage = Image.extend<NoteImageOptions>({
       },
       width: {
         default: 100,
-        parseHTML: (element: HTMLElement) => Number(element.getAttribute('data-note-image-width') ?? 100),
+        parseHTML: (element: HTMLElement) => noteImageWidth(element.getAttribute('data-note-image-width')),
         renderHTML: (attributes: { width?: number }) => ({ 'data-note-image-width': String(attributes.width ?? 100) })
       }
     };
@@ -68,12 +68,13 @@ export const NoteImage = Image.extend<NoteImageOptions>({
 
   renderMarkdown(node) {
     const attrs = node.attrs as ImageAttrs;
-    const alt = escapeMarkdownImageText(attrs.alt || 'image');
-    const title = attrs.title ? ` "${escapeMarkdownImageText(attrs.title)}"` : '';
-    const alignment = node.attrs?.alignment ?? 'center';
-    const width = Math.min(100, Math.max(10, Number(node.attrs?.width ?? 100)));
+    const alt = escapeImageAttribute(attrs.alt || 'image');
+    const title = attrs.title ? ` title="${escapeImageAttribute(attrs.title)}"` : '';
+    const align = node.attrs?.alignment;
+    const alignment = align === 'left' || align === 'right' ? align : 'center';
+    const width = noteImageWidth(node.attrs?.width);
     return attrs.src
-      ? `<img src="${attrs.src}" alt="${alt}"${title ? ` title=${title}` : ''} data-note-image-align="${alignment}" data-note-image-width="${width}" />`
+      ? `<img src="${escapeImageAttribute(attrs.src)}" alt="${alt}"${title} data-note-image-align="${alignment}" data-note-image-width="${width}" />`
       : '';
   }
 });
@@ -97,6 +98,11 @@ export function resolveNoteImageSrc(src: string | null | undefined, options: Not
   return convertFileSrc(absolutePath);
 }
 
-function escapeMarkdownImageText(value: string) {
-  return value.replace(/\\/g, '\\\\').replace(/]/g, '\\]').replace(/"/g, '\\"');
+export function noteImageWidth(input: unknown) {
+  const width = Number(input ?? 100);
+  return Number.isFinite(width) ? Math.min(100, Math.max(10, width)) : 100;
+}
+
+function escapeImageAttribute(value: string) {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

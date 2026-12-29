@@ -1,4 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
+import { closeHistory } from '@tiptap/pm/history';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { FileText, ImagePlus, Paperclip, TextQuote } from 'lucide-react';
@@ -15,6 +16,7 @@ import {
 } from './useAssistantComposerImages';
 import { usePdfBlockComposerDrop } from './usePdfBlockComposerDrop';
 import { useInlineSegmentContext } from './useInlineSegmentContext';
+import { buildChatQuoteMentionAttrs } from './assistantChatQuote';
 import { ContextMention } from './AssistantContextMention';
 import { mentionContextInput } from './AssistantMentionChip';
 import { serializeComposer } from './assistantComposerDocument';
@@ -23,6 +25,7 @@ import { buildComposerTargets, filterMentionTargets, targetContextItemId, target
 import type { LibraryEntry } from '@/modules/library/components/LibrarySidebar';
 import type { TagMeta } from '@/shared/types/domain';
 import type {
+  AssistantChatQuoteInput,
   AssistantComposerSnapshot,
   AssistantContextInput,
   AssistantContextItem
@@ -40,6 +43,7 @@ type AssistantComposerEditorProps = {
   contextItems?: AssistantContextItem[];
   disabled: boolean;
   draftQuestion: string | null;
+  appendReadingQuestion?: boolean;
   entries: LibraryEntry[];
   tags: TagMeta[];
   onChange: (
@@ -48,6 +52,8 @@ type AssistantComposerEditorProps = {
     document: JSONContent
   ) => void;
   onDraftQuestionConsumed: () => void;
+  pendingQuote?: { id: string; quote: AssistantChatQuoteInput } | null;
+  onPendingQuoteConsumed?: () => void;
   onSubmit: () => void;
   resetKey: number;
   workspaceRoot?: string | null;
@@ -70,10 +76,13 @@ export function AssistantComposerEditor({
   contextItems = [],
   disabled,
   draftQuestion,
+  appendReadingQuestion,
   entries,
   tags,
   onChange,
   onDraftQuestionConsumed,
+  pendingQuote = null,
+  onPendingQuoteConsumed,
   onSubmit,
   resetKey,
   workspaceRoot = null,
@@ -85,6 +94,7 @@ export function AssistantComposerEditor({
   onPreviewImage
 }: AssistantComposerEditorProps) {
   const lastResetKeyRef = useRef(resetKey);
+  const appliedQuestion = useRef<string | null>(null);
   const onAddImageFilesRef = useRef(onAddImageFiles);
   onAddImageFilesRef.current = onAddImageFiles;
   const onSubmitRef = useRef(onSubmit);
@@ -184,7 +194,7 @@ export function AssistantComposerEditor({
       onChange(
         snapshot,
         snapshot.mentions
-          .filter((mention) => mention.kind !== 'tag')
+          .filter((mention) => mention.kind !== 'tag' && mention.kind !== 'quote')
           .map(mentionContextInput).filter((item): item is AssistantContextInput => item !== null),
         document
       );
@@ -206,16 +216,51 @@ export function AssistantComposerEditor({
   }, [disabled, editor]);
 
   useEffect(() => {
-    if (!editor || !draftQuestion) {
-      return;
-    }
-    if (serializeComposer(editor.getJSON()).text.trim()) {
+    if (!draftQuestion) { appliedQuestion.current = null; return; }
+    if (!editor || appliedQuestion.current === draftQuestion) return;
+    appliedQuestion.current = draftQuestion;
+    const snapshot = serializeComposer(editor.getJSON());
+    if (snapshot.text.trim() || snapshot.mentions.length) {
+      if (appendReadingQuestion) {
+        editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] });
+      }
       onDraftQuestionConsumed();
       return;
     }
     editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: draftQuestion }] }] });
     onDraftQuestionConsumed();
-  }, [draftQuestion, editor, onDraftQuestionConsumed]);
+  }, [draftQuestion, editor, onDraftQuestionConsumed, appendReadingQuestion]);
+
+  useEffect(() => {
+    if (!editor || !pendingQuote || disabled) {
+      return;
+    }
+    let cancelled = false;
+    const { id, quote } = pendingQuote;
+    // Tiptap's React node views flush synchronously; defer insertion out of the React commit phase.
+    queueMicrotask(() => {
+      if (cancelled || editor.isDestroyed) return;
+      const attrs = buildChatQuoteMentionAttrs(quote, `quote:${id}`);
+      editor
+        .chain()
+        .command(({ tr }) => {
+          closeHistory(tr);
+          return true;
+        })
+        .insertContentAt(editor.state.selection.to, [
+          { type: 'contextMention', attrs },
+          { type: 'text', text: ' ' }
+        ])
+        .run();
+      if (editor.view.dom.getClientRects().length) {
+        editor.commands.focus(undefined, { scrollIntoView: false });
+      }
+      onPendingQuoteConsumed?.();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [disabled, editor, onPendingQuoteConsumed, pendingQuote]);
 
   useEffect(() => {
     if (!editor) {

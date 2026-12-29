@@ -18,11 +18,6 @@ export type PageSegments = {
   segments: SourceSegment[];
 };
 
-export type RailSection = {
-  heading: SourceSegment | null;
-  contents: SourceSegment[];
-};
-
 export type RailLayoutItem = {
   segment: SourceSegment;
   segments: SourceSegment[];

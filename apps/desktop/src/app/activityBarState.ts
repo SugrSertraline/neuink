@@ -2,10 +2,13 @@ import type { WorkspaceSurface } from './workspaceSurface';
 
 export type SidePanel = 'assistant' | 'library' | 'details' | 'search' | 'same-tag' | 'daily-dashboard' | 'ideation';
 
+export function workspacePagePanel(kind: WorkspaceSurface['kind']) {
+  return kind === 'library' || kind === 'daily-dashboard' || kind === 'ideation' ? kind : null;
+}
+
 /** The rail has one selection; workspace tabs identify the current document separately. */
-export function resolveActivityNavigationItem(focusedKind: WorkspaceSurface['kind'], activePanel: SidePanel | null): SidePanel | 'daily-dashboard' | 'ideation' | null {
-  if (activePanel) return activePanel;
-  return focusedKind === 'library' || focusedKind === 'daily-dashboard' || focusedKind === 'ideation' ? focusedKind : null;
+export function resolveActivityNavigationItem(focusedKind: WorkspaceSurface['kind'], activePanel: SidePanel | null): SidePanel | null {
+  return activePanel ?? workspacePagePanel(focusedKind);
 }
 
 /** Reading focus selects the detail target, never the user's selected side tool. */

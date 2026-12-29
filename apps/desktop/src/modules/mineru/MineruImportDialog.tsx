@@ -38,7 +38,7 @@ export function MineruImportDialog({ root, onClose, onImported, onOpenEntry, onS
     return items.filter(item => terms.every(term => `${item.title} ${displayPath(item.path)}`.toLocaleLowerCase().includes(term)));
   }, [items, query]);
   useEffect(() => { setPage(0); }, [query, model.snapshot]);
-  const eligible = filtered.filter(item => item.has_pdf && !model.snapshot?.existing?.[item.id] && !model.outcomes[item.id]?.result);
+  const eligible = filtered.filter(item => item.has_pdf && !model.outcomes[item.id]?.result);
   const selectedVisible = eligible.filter(item => model.selected.has(item.id)).length;
   const imported = Object.values(model.outcomes).filter(outcome => outcome.result?.status === 'imported').length;
   const skipped = Object.values(model.outcomes).filter(outcome => outcome.result?.status === 'skipped').length;
@@ -50,7 +50,7 @@ export function MineruImportDialog({ root, onClose, onImported, onOpenEntry, onS
     try { await openPathInFileManager(path); }
     catch { setOpenError('无法打开结果位置，请检查文件是否仍在原目录。'); }
   };
-  return <ImportPanelFrame embedded={embedded} busy={model.busy} onClose={close} title="从 MinerU 导入" description="读取本机已有解析结果，选择论文后复制到 NeuInk。结果目录、ZIP 和 RAR 均可识别。">
+  return <ImportPanelFrame embedded={embedded} busy={model.busy} onClose={close} title="从 MinerU 导入" description="来源缓存仅保存在这台设备。点击「导入所选」将论文保存到个人资料库，参与云同步。">
     {onSwitchSource && <ImportSourceSwitch source="mineru" onChange={onSwitchSource} disabled={model.busy} />}
       <ImportPanelBody>
         <div className="mb-4"><MineruSourceControls source={source} disabled={model.busy} onBeforeChoose={() => { if (model.loading) model.reset(); }} /></div>
@@ -70,9 +70,11 @@ export function MineruImportDialog({ root, onClose, onImported, onOpenEntry, onS
             <TableHeader className="bg-muted"><TableRow><TableHead className="w-10"><span className="sr-only">选择</span></TableHead><TableHead>解析结果</TableHead><TableHead className="w-36">导入状态</TableHead></TableRow></TableHeader>
             <TableBody>{filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(item => {
               const outcome = model.outcomes[item.id];
-              const existing = model.snapshot?.existing?.[item.id] ?? outcome?.result?.entry_id;
+              const cached = model.snapshot?.existing?.[item.id];
+              const local = outcome?.result?.entry_id;
+              const openId = local ?? cached;
               return <TableRow key={item.id} data-state={model.selected.has(item.id) ? 'selected' : undefined}>
-                <TableCell className="align-top pt-3"><Checkbox aria-label={`选择 ${item.title}`} checked={model.selected.has(item.id)} disabled={model.busy || !item.has_pdf || Boolean(existing)}
+                <TableCell className="align-top pt-3"><Checkbox aria-label={`选择 ${item.title}`} checked={model.selected.has(item.id)} disabled={model.busy || !item.has_pdf || Boolean(local)}
                   onCheckedChange={checked => model.setSelected(previous => { const next = new Set(previous); if (checked === true) next.add(item.id); else next.delete(item.id); return next; })} /></TableCell>
                 <TableCell className="min-w-0 overflow-hidden py-2"><p className="truncate font-medium" title={item.title}>{item.title}</p>
                   <div className="mt-1 flex min-w-0 items-center gap-1 text-muted-foreground"><span className="shrink-0">{item.kind === 'directory' ? '结果目录' : item.kind.toUpperCase()} ·</span>
@@ -81,12 +83,13 @@ export function MineruImportDialog({ root, onClose, onImported, onOpenEntry, onS
                     <Button size="xs" variant="outline" aria-label={`打开 ${item.title} 的${item.kind === 'directory' ? '结果目录' : '所在文件夹'}`} onClick={() => void openResultLocation(item.path)}>打开目录</Button>
                     {onPreview && <Button size="xs" variant="outline" disabled={!item.has_pdf} onClick={() => onPreview({ source: 'mineru', root, snapshot_id: model.snapshot!.snapshot_id, item_id: item.id }, item.title)}>预览 PDF</Button>}
                   </div></TableCell>
-                <TableCell className="whitespace-normal align-top py-2">{existing ? <div className="grid justify-items-start gap-1"><span className="text-success">{outcome?.result?.status === 'imported' ? '已导入' : '已在本地'}</span>
-                  {model.snapshot?.changed?.includes(item.id) && <span className="text-warning">来源有更新；本地内容未覆盖</span>}
-                  {onOpenEntry && <Button size="xs" variant="outline" disabled={model.busy} onClick={() => { close(); onOpenEntry(existing); }}>打开</Button>}</div>
+                <TableCell className="whitespace-normal align-top py-2"><div className="grid justify-items-start gap-1">{local ? <span className="text-success">{outcome?.result?.status === 'imported' ? '已导入到本地' : '已在本地'}</span>
                   : outcome?.cancelled ? <span className="text-muted-foreground">已取消，可重新导入</span>
                   : outcome?.error ? <p role="alert" className="break-words text-destructive">{outcome.error}</p>
-                  : <span className="text-muted-foreground">{item.has_pdf ? '可导入' : '缺少原 PDF'}</span>}</TableCell>
+                  : <span className="text-muted-foreground">{cached ? '来源已缓存' : item.has_pdf ? '可导入' : '缺少原 PDF'}</span>}
+                  {model.snapshot?.changed?.includes(item.id) && <span className="text-warning">来源有更新；本地内容未覆盖</span>}
+                  {onOpenEntry && openId && <Button size="xs" variant="outline" disabled={model.busy} onClick={() => { close(); onOpenEntry(openId); }}>{local ? '打开' : '打开来源'}</Button>}
+                </div></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table> : <p className="py-10 text-center text-sm text-muted-foreground">{items.length ? '没有符合条件的结果。' : '此目录没有可识别的 MinerU 结果。可改选结果根目录。'}</p>}

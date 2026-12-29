@@ -25,7 +25,7 @@ export function EntryPdfAcquisitionPreview() {
       }}>模拟获取成功</Button>
       <Button size="xs" variant="outline" disabled={active} onClick={() => setEntry(original)}>恢复无 PDF</Button>
     </div>
-    <EntryOverview entry={entry} tags={[]} sourceBacklinksBySegmentUid={{}} onOpenContent={() => undefined}
+    <EntryOverview entry={entry} tags={[]} onOpenContent={() => undefined}
       onUpdateEntry={() => undefined} onAttachPdf={() => undefined}
       onFetchPdf={() => { setActive(true); return new Promise<void>((resolve, reject) => { pending.current = { resolve, reject }; }); }} />
   </main>;

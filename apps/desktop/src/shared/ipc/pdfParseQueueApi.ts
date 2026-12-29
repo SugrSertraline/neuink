@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { measuredInvoke as invoke } from '../lib/performanceLog';
 import type { EntryMeta } from '@/shared/types/domain';
 
 export type PdfParseQueue = { waiting: EntryMeta[]; active: EntryMeta[]; failed: EntryMeta[] };

@@ -10,7 +10,6 @@ function fixture(t, included) {
   const base = path.join(root, 'release/Neuink-portable-20261004-010000');
   fs.mkdirSync(path.join(base, 'resources'), { recursive: true });
   fs.writeFileSync(`${base}.zip`, 'fixture');
-  fs.writeFileSync(path.join(base, 'resources/onboarding-availability.json'), JSON.stringify({ included }));
   fs.writeFileSync(path.join(root, 'package.json'), '{"version":"0.1.0"}');
   fs.mkdirSync(path.join(root, 'apps/desktop/src-tauri'), { recursive: true });
   fs.writeFileSync(path.join(root, 'apps/desktop/package.json'), '{"version":"0.1.0"}');
@@ -19,10 +18,10 @@ function fixture(t, included) {
   fs.writeFileSync(path.join(root, 'package-lock.json'), JSON.stringify({ version: '0.1.0', packages: { '': { version: '0.1.0' }, 'apps/desktop': { version: '0.1.0' } } }));
   return root;
 }
-for (const included of [true, false]) test(`release metadata honestly reports demo=${included} and refuses overwrite`, async t => {
-  const root = fixture(t, included);
+test('release excludes demo and refuses overwrite', async t => {
+  const root = fixture(t, false);
   const result = await prepareRelease({ root, commit: 'a'.repeat(40), ref: 'main', gitRef: '' });
-  assert.equal(result.demoIncluded, included);
+  assert.equal(result.demoIncluded, false);
   assert.match(fs.readFileSync(path.join(root, 'release/publish/SHA256SUMS.txt'), 'utf8'), /^[a-f0-9]{64}  Neuink/);
   await assert.rejects(prepareRelease({ root, commit: 'a'.repeat(40), gitRef: '' }), /EEXIST/);
 });

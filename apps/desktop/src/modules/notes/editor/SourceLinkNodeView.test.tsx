@@ -41,20 +41,38 @@ describe('SourceLinkNodeView', () => {
     vi.mocked(inspectNoteSources).mockResolvedValue([{ ...source, status: 'entry_deleted', message: '原论文已删除', can_locate: false }]);
     const onOpenSourceLink = vi.fn();
     const result = render(<NoteSourcesProvider root="root" links={[link]}><SourceLinkNodeView node={sourceNode()} onOpenSourceLink={onOpenSourceLink} /></NoteSourcesProvider>);
-    await waitFor(() => expect(result.getByText('原论文已删除')).toBeTruthy());
+    const jump = result.getByRole('button', { name: '打开来源：关键结论' }) as HTMLButtonElement;
+    await waitFor(() => expect(jump.disabled).toBe(true));
+    expect(jump.title).toContain('原论文已删除');
     fireEvent.click(result.getByRole('button', { name: '预览来源：关键结论' }));
+    expect(result.getByRole('status').textContent).toContain('原论文已删除');
     expect(result.getByTestId('source-preview').textContent).toBe('这是保存的原文快照。');
     expect((result.getByRole('button', { name: '定位原文' }) as HTMLButtonElement).disabled).toBe(true);
     expect(onOpenSourceLink).not.toHaveBeenCalled();
     vi.mocked(inspectNoteSources).mockResolvedValue([{ ...source, status: 'available', message: '原文可用', can_locate: true }]);
     result.rerender(<NoteSourcesProvider root="restored-root" links={[link]}><SourceLinkNodeView node={sourceNode()} onOpenSourceLink={onOpenSourceLink} /></NoteSourcesProvider>);
     await waitFor(() => expect((result.getByRole('button', { name: '定位原文' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(jump.disabled).toBe(false);
     fireEvent.click(result.getByRole('button', { name: '定位原文' })); expect(onOpenSourceLink).toHaveBeenCalledOnce();
+  });
+  it('keeps long titles out of the text flow and toggles the preview from the page marker', () => {
+    const title = 'Multi-Robot Coordination and Layout Design for Automated Warehousing';
+    const onOpenSourceLink = vi.fn();
+    const result = render(<SourceLinkNodeView node={sourceNode(title)} onOpenSourceLink={onOpenSourceLink} />);
+    const marker = result.getByRole('button', { name: '预览来源：' + title });
+    expect(marker.textContent).toBe('p.3');
+    expect(marker.title).toContain(title);
+    fireEvent.click(marker);
+    expect(result.getByText(title)).toBeTruthy();
+    expect(marker.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(marker);
+    expect(result.queryByTestId('source-preview')).toBeNull();
+    expect(onOpenSourceLink).not.toHaveBeenCalled();
   });
   it('reports its actual pane for keyboard navigation even when another pane was focused', () => {
     const onOpenSourceLink = vi.fn();
     const result = render(<div data-workspace-drop-pane="right"><SourceLinkNodeView node={sourceNode()} onOpenSourceLink={onOpenSourceLink} /></div>);
-    fireEvent.click(result.getByRole('button', { name: '关键结论' }));
+    fireEvent.click(result.getByRole('button', { name: '打开来源：关键结论' }));
     expect(onOpenSourceLink).toHaveBeenCalledWith({ originPane: 'right', page: 3, segmentUid: 'segment-7', sourceEntryId: 'entry-2' });
   });
 
@@ -65,10 +83,10 @@ describe('SourceLinkNodeView', () => {
     expect(result.getByRole('button', { name: 'PDF 截图' }).getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(result.getByTestId('source-preview')).toBeTruthy());
   });
-  it.each([false, true])('locates on a single click, including Ctrl-click (%s), without expanding', (ctrlKey) => {
+  it.each([false, true])('locates from the side arrow, including Ctrl-click (%s), without expanding', (ctrlKey) => {
     const onOpenSourceLink = vi.fn(), updateAttributes = vi.fn();
     const result = render(<SourceLinkNodeView node={sourceNode()} onOpenSourceLink={onOpenSourceLink} updateAttributes={updateAttributes} />);
-    const trigger = result.getByRole('button', { name: '关键结论' });
+    const trigger = result.getByRole('button', { name: '打开来源：关键结论' });
     fireEvent.mouseDown(trigger, { ctrlKey });
     fireEvent.click(trigger, { ctrlKey });
     expect(onOpenSourceLink).toHaveBeenCalledTimes(1);
@@ -158,7 +176,7 @@ describe('SourceLinkNodeView', () => {
     const onOpenSourceLink = vi.fn();
     const node = { attrs: { anchorId: 'sl-empty', page: 4, sourceEntryId: 'entry-2' } };
     const result = render(<SourceLinkNodeView node={node} onOpenSourceLink={onOpenSourceLink} />);
-    fireEvent.click(result.getByRole('button', { name: 'p.4' }));
+    fireEvent.click(result.getByRole('button', { name: '打开来源：p.4' }));
     expect(onOpenSourceLink).toHaveBeenCalledWith({ page: 4, sourceEntryId: 'entry-2', segmentUid: null });
     fireEvent.click(result.getByRole('button', { name: '预览来源：p.4' }));
     expect(result.getByText(/未保存文本摘录/)).toBeTruthy();

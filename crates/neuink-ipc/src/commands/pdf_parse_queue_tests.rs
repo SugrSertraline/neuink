@@ -13,14 +13,15 @@ use std::{
 
 async fn process_pdf_parse_queue(request: DispatchRequest) -> Result<(), String> {
     process_pdf_parse_queue_impl(request, |_| async {
-        Err("self-hosted parsing must not submit an account task".into())
-    }).await
+        Err("OXR parsing must not submit an account task".into())
+    })
+    .await
 }
 
 fn server(status: &str, body: &str) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}/tasks", listener.local_addr().unwrap());
+    let url = format!("http://{}/parse/async", listener.local_addr().unwrap());
     let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     let thread = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -74,12 +75,15 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     let b = w.create_entry("next").unwrap();
     w.import_pdf(&a.id, &path).unwrap();
     w.import_pdf(&b.id, &next_path).unwrap();
-    let (endpoint, http) = server("200 OK", r#"{"task_id":"remote-1","state":"queued"}"#);
+    let (endpoint, http) = server(
+        "200 OK",
+        r#"{"code":0,"data":{"task_id":"remote-1","status":"QUEUING"}}"#,
+    );
     let response = submit_queued_pdf_parse(SubmitQueuedPdfParseRequest {
         root: temp.path().into(),
         entry_id: a.id.clone(),
         endpoint: endpoint.clone(),
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -91,7 +95,7 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     process_pdf_parse_queue(DispatchRequest {
         root: temp.path().into(),
         endpoint: endpoint.clone(),
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -103,7 +107,7 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     process_pdf_parse_queue(DispatchRequest {
         root: temp.path().into(),
         endpoint,
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -117,7 +121,7 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     process_pdf_parse_queue(DispatchRequest {
         root: temp.path().into(),
         endpoint: endpoint.clone(),
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -132,7 +136,7 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     process_pdf_parse_queue(DispatchRequest {
         root: temp.path().into(),
         endpoint: endpoint.clone(),
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -151,7 +155,7 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     process_pdf_parse_queue(DispatchRequest {
         root: temp.path().into(),
         endpoint,
-        api_key: None,
+        api_key: Some("fixture".into()),
     })
     .await
     .unwrap();
@@ -161,4 +165,15 @@ async fn downloaded_pdf_queue_dispatch_failure_and_interrupted_recovery() {
     );
     assert!(w.read_pdf_parse_queue().unwrap().active.is_empty());
     assert!(w.read_pdf_parse_queue().unwrap().waiting.is_empty());
+}
+
+#[test]
+fn retired_mineru_endpoints_cannot_be_dispatched() {
+    for endpoint in [
+        "https://retired.invalid",
+        "https://retired.invalid/tasks",
+        "http://localhost:18000/file_parse",
+    ] {
+        assert!(super::entry::oxr_provider(endpoint, Some("fixture".into())).is_err());
+    }
 }
