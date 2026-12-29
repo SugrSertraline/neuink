@@ -488,6 +488,87 @@ impl VisualFusionSettings {
     }
 }
 
+/// Optional cross-encoder rerank of the visual channel's top candidates.
+///
+/// Default off. When enabled, the top candidates (MinerU figure/table assets and PDF
+/// pages) are sent with the question to a vision-capable rerank endpoint. Failures
+/// degrade to the original cosine order.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct VisualRerankSettings {
+    pub enabled: bool,
+    /// Hosted rerank endpoint, for example `https://api.siliconflow.cn/v1/rerank`.
+    pub endpoint: Option<String>,
+    /// Bearer token for the rerank endpoint. Never logged, never returned by status calls.
+    pub api_key: Option<String>,
+    /// Hosted multimodal reranker model name.
+    pub model: String,
+    /// How many top visual candidates enter the reranker.
+    pub top_candidates: usize,
+    /// Request timeout for one rerank call.
+    pub timeout_ms: u64,
+}
+
+impl Default for VisualRerankSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            endpoint: None,
+            api_key: None,
+            model: "Qwen/Qwen3-VL-Reranker-8B".to_string(),
+            top_candidates: 10,
+            timeout_ms: 12_000,
+        }
+    }
+}
+
+/// True for plain-HTTP endpoints on the local loopback interface, where a bearer token
+/// never leaves the machine. Remote endpoints with a key must use https.
+fn is_loopback_http_endpoint(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+impl VisualRerankSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.top_candidates == 0 || self.top_candidates > 20 {
+            return Err("视觉重排候选数必须在 1 到 20 之间".to_string());
+        }
+        if self.timeout_ms < 500 || self.timeout_ms > 30_000 {
+            return Err("视觉重排超时必须在 500 到 30000 毫秒之间".to_string());
+        }
+        if !self.enabled {
+            return Ok(());
+        }
+        let endpoint = self.endpoint.as_deref().map(str::trim).unwrap_or_default();
+        if endpoint.is_empty() {
+            return Err("启用视觉重排时需要填写服务地址".to_string());
+        }
+        if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+            return Err("视觉重排服务地址必须以 http:// 或 https:// 开头".to_string());
+        }
+        let has_key = self
+            .api_key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty());
+        if has_key && endpoint.starts_with("http://") && !is_loopback_http_endpoint(endpoint) {
+            return Err("填写访问密钥时视觉重排服务必须使用 https://（回环地址除外）".to_string());
+        }
+        if self.model.trim().is_empty() {
+            return Err("启用视觉重排时需要填写模型名称".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// How the visual channel obtains Qwen3-VL-Embedding-2B vectors.
 ///
 /// One model, two transports. The index namespace comes from the model identity the
@@ -512,6 +593,9 @@ pub struct VisualEmbeddingSettings {
     /// Startup policy for the local service (ignored by remote transports).
     #[serde(default)]
     pub startup: VisualServiceStartup,
+    /// Optional rerank of the top visual candidates. Off by default.
+    #[serde(default)]
+    pub rerank: VisualRerankSettings,
 }
 
 impl Default for VisualEmbeddingSettings {
@@ -523,6 +607,7 @@ impl Default for VisualEmbeddingSettings {
             timeout_ms: default_visual_timeout_ms(),
             fusion: VisualFusionSettings::default(),
             startup: VisualServiceStartup::default(),
+            rerank: VisualRerankSettings::default(),
         }
     }
 }
@@ -561,6 +646,7 @@ impl VisualEmbeddingSettings {
             }
         }
         self.fusion.validate()?;
+        self.rerank.validate()?;
         Ok(())
     }
 }
@@ -699,6 +785,45 @@ mod visual_settings_tests {
         fusion.text_weight = 0.0;
         fusion.visual_weight = 0.0;
         assert!(fusion.validate().is_err());
+    }
+
+    #[test]
+    fn visual_rerank_is_off_by_default_and_validates_when_enabled() {
+        let defaults = VisualEmbeddingSettings::default();
+        assert!(!defaults.rerank.enabled);
+        assert_eq!(defaults.rerank.model, "Qwen/Qwen3-VL-Reranker-8B");
+        assert_eq!(defaults.rerank.top_candidates, 10);
+        assert_eq!(defaults.rerank.timeout_ms, 12_000);
+        assert!(defaults.validate().is_ok());
+
+        let mut settings = VisualEmbeddingSettings::default();
+        settings.rerank.enabled = true;
+        assert!(settings.validate().is_err());
+        settings.rerank.endpoint = Some("https://example.invalid/v1/rerank".to_string());
+        assert!(settings.validate().is_ok());
+        settings.rerank.top_candidates = 21;
+        assert!(settings.validate().is_err());
+        settings.rerank.top_candidates = 10;
+        settings.rerank.timeout_ms = 100;
+        assert!(settings.validate().is_err());
+        settings.rerank.timeout_ms = 12_000;
+        settings.rerank.model = " ".to_string();
+        assert!(settings.validate().is_err());
+        settings.rerank.model = "Qwen/Qwen3-VL-Reranker-8B".to_string();
+        settings.rerank.endpoint = Some("http://example.invalid/v1/rerank".to_string());
+        settings.rerank.api_key = Some("secret".to_string());
+        assert!(settings
+            .validate()
+            .expect_err("a key over remote plain http must be rejected")
+            .contains("https://"));
+        settings.rerank.endpoint = Some("http://127.0.0.1:9000/v1/rerank".to_string());
+        assert!(settings.validate().is_ok());
+
+        let legacy: VisualEmbeddingSettings = serde_json::from_str(
+            r#"{"provider":"qwen_local","endpoint":"http://127.0.0.1:8765"}"#,
+        )
+        .expect("legacy visual settings without rerank");
+        assert!(!legacy.rerank.enabled);
     }
 }
 
@@ -1185,6 +1310,22 @@ pub struct RetrievalSettings {
     /// Opt-in BGE-M3 multi-vector pool. Omitted on older files, which stay single-vector.
     #[serde(default, skip_serializing_if = "MultivectorPoolSettings::is_default")]
     pub multivector: MultivectorPoolSettings,
+    /// Opt-in local diagnostic log for composed searches. Records stay under the
+    /// workspace cache and never leave the machine.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub query_replay: bool,
+    /// Local-only implicit retrieval feedback (source opens, citations, switches, bad
+    /// result marks). Defaults on; never sends events over the network.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub local_feedback: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 impl Default for RetrievalSettings {
@@ -1192,6 +1333,8 @@ impl Default for RetrievalSettings {
         Self {
             unified: default_unified_retrieval(),
             multivector: MultivectorPoolSettings::default(),
+            query_replay: false,
+            local_feedback: true,
         }
     }
 }
@@ -1211,11 +1354,14 @@ mod retrieval_settings_tests {
     fn the_composed_path_is_enabled_by_default() {
         let settings = RetrievalSettings::default();
         assert!(settings.unified);
+        assert!(!settings.query_replay);
+        assert!(settings.local_feedback);
         assert!(settings.validate().is_ok());
 
-        // Missing field in JSON also defaults to the composed path.
+        // Missing field in JSON also defaults to the composed path, with replay off.
         let omitted: RetrievalSettings = serde_json::from_str("{}").expect("omitted");
         assert!(omitted.unified);
+        assert!(!omitted.query_replay);
 
         // Existing settings files that explicitly opted out keep their choice.
         let opted_out: RetrievalSettings =

@@ -374,4 +374,53 @@ describe('extractConversationImageIds', () => {
     expect(ids.has('seg:paper-c:tbl-1')).toBe(true);
     expect(ids.has('seg:paper-a:para-1')).toBe(false);
   });
+
+  it('keeps image ids returned by a previous search_library tool result for the next turn', () => {
+    const messages = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'search-1',
+            toolName: 'search_library',
+            output: {
+              type: 'json',
+              value: {
+                task_results: [
+                  { evidence: [{ image_id: 'seg:paper-z:fig-9' }] }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ] as unknown as ModelMessage[];
+    const ids = extractConversationImageIds([
+      {
+        message_id: 'm2',
+        role: 'user',
+        content: 'What is in Figure 9?',
+        created_at: '',
+        source_links: [],
+        parts: [
+          {
+            type: 'model-transcript',
+            transcript: {
+              version: 2,
+              runId: 'r2',
+              capturedAt: '',
+              profileId: 'p',
+              model: 'm',
+              protocol: 'openai_compatible',
+              messages,
+              inputMessages: [],
+              sources: []
+            }
+          }
+        ]
+      }
+    ]);
+    expect(ids.has('seg:paper-z:fig-9')).toBe(true);
+  });
 });

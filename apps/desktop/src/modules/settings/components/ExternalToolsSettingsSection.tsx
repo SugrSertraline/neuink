@@ -2,6 +2,7 @@ import { SettingsPage } from './SettingsPrimitives';
 import { SciverseSettingsSection } from '@/modules/sciverse/components/SciverseSettingsSection';
 import { ResearchSettingsSection } from './ResearchSettingsSection';
 import { RerankSettingsSection } from './RerankSettingsSection';
+import { RetrievalDiagnosticsSetting } from './RetrievalDiagnosticsSetting';
 import { VisualSettingsSection } from './VisualSettingsSection';
 import { ModelAccessSettings } from './ModelAccessSettings';
 import { ResearchComponentSettings } from './ResearchComponentSettings';
@@ -26,6 +27,7 @@ export function ExternalToolsSettingsSection({
       <ModelAccessSettings active={active} root={props.workspaceRoot ?? ''} />
       <VisualSettingsSection active={active} root={props.workspaceRoot ?? ''} />
       <RerankSettingsSection active={active} />
+      <RetrievalDiagnosticsSetting active={active} root={props.workspaceRoot ?? ''} />
         {ADVANCED_ASSISTANT_SETTINGS_VISIBLE && <fieldset data-setting-id="tools-mcp" tabIndex={-1} disabled={props.runtimeUnavailable} className="min-w-0"><AgentToolRuntimeSection
           runtimeSettings={props.runtimeSettings}
           onUpdateRuntimeSettings={props.onUpdateRuntimeSettings}

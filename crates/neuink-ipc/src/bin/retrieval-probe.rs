@@ -477,19 +477,23 @@ fn run() -> Result<(), String> {
             "dir": args.model_dir.to_string_lossy(),
         }),
     );
+    let fusion_settings = neuink_config::VisualFusionSettings::default();
     let retrieval_started = Instant::now();
     let response = run_unified_search(
         text_provider,
         provider,
-        neuink_config::VisualFusionSettings::default(),
+        fusion_settings,
+        neuink_config::VisualRerankSettings::default(),
         rerank_settings,
         rerank_provider,
         scope_judge,
         listwise,
         multivector,
+        false,
         UnifiedSearchRequest {
             root: args.root.clone(),
             question: args.question.clone(),
+            query_image_base64: None,
             routing_question: None,
             english_query: None,
             sub_questions: args.sub_questions.clone(),
@@ -506,11 +510,31 @@ fn run() -> Result<(), String> {
             head_units: None,
             max_documents: None,
             bind_carriers: None,
+            reference_expansion: None,
         },
     )?;
     let retrieval_ms = retrieval_started.elapsed().as_millis() as u64;
 
     report.insert("question".to_string(), serde_json::json!(response.question));
+    report.insert(
+        "fusion".to_string(),
+        serde_json::to_value(fusion_settings).unwrap_or(serde_json::Value::Null),
+    );
+    report.insert(
+        "hybrid_policy".to_string(),
+        serde_json::json!("legacy"),
+    );
+    report.insert(
+        "visual_rerank".to_string(),
+        serde_json::json!({
+            "enabled": false,
+            "used": response.visual_rerank_used,
+        }),
+    );
+    report.insert(
+        "hd_softor_weights".to_string(),
+        serde_json::json!(response.hd_softor_weights),
+    );
     report.insert(
         "routing".to_string(),
         serde_json::json!({
@@ -521,6 +545,11 @@ fn run() -> Result<(), String> {
             "visual_entries": response.visual_entries,
             "visual_status": response.visual_status,
             "visual_gate_open": response.visual_gate_open,
+            "visual_rerank_used": response.visual_rerank_used,
+            "text_top_score": response.text_top_score,
+            "text_score_gap": response.text_score_gap,
+            "visual_top_score": response.visual_top_score,
+            "visual_score_gap": response.visual_score_gap,
         }),
     );
     report.insert(

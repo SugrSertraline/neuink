@@ -365,6 +365,7 @@ impl PersistentSemanticSearchIndex {
     }
 
     fn persist(&self, path: &Path, fingerprint: u64) -> SearchResult<()> {
+        let _lock = crate::cache_lock::lock_target(path)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io_error)?;
         }

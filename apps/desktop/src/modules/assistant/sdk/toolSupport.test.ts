@@ -72,6 +72,46 @@ describe('local search degradation', () => {
     );
     expect(output.sources[0]?.quote).toBe('Table 2 reports 91.4% F1.');
   });
+
+  it('attaches a search image_id only for visual segment types', () => {
+    const run = (segmentType: string) => formatSearchSegmentsOutput({
+      query: 'table',
+      mode: 'hybrid',
+      index_generation: 1,
+      total_hit_count: 1,
+      entries: [{
+        entry_id: 'e1',
+        entry_title: 'Paper A',
+        hit_count: 1,
+        max_score: 0.9,
+        hits: [{
+          entry_id: 'e1',
+          entry_title: 'Paper A',
+          source: {
+            kind: 'segment',
+            label: 'Segment',
+            field_name: null,
+            tag_id: null,
+            note_id: null,
+            segment_uid: 's-table',
+            page_idx: 2,
+            segment_type: segmentType,
+            asset_path: 'images/table.jpg'
+          },
+          target: { kind: 'segment', entry_id: 'e1', segment_uid: 's-table', page_idx: 2 },
+          title: 'Table',
+          snippet: 'Table body',
+          score: 0.9,
+          matched_terms: []
+        }]
+      }],
+      warnings: []
+    }, () => 1);
+
+    expect(run('table').modelOutput.evidence[0]?.image_id).toBe('seg:e1:s-table');
+    expect(run('table').modelOutput.evidence[0]?.visual_hint).toContain('read_image');
+    expect(run('paragraph').modelOutput.evidence[0]?.image_id).toBeUndefined();
+  });
 });
 
 describe('prepend note proposals', () => {

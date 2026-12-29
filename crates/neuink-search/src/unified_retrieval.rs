@@ -19,6 +19,8 @@
 //! and the fallback is recorded: an empty narrowed pool is not evidence that the
 //! carrier is irrelevant.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use neuink_domain::EntryId;
 
 use crate::carrier_binding::{apply_to_query, parse_binding, CarrierBinding, UnboundReason};
@@ -152,9 +154,19 @@ impl Default for UnifiedPlan {
     }
 }
 
+/// How many leading routed entries may contribute reference targets.
+const REFERENCE_EXPANSION_SEEDS: usize = 5;
+/// Upper bound on referenced entries appended to one query's routed list.
+const REFERENCE_EXPANSION_MAX_ADDED: usize = 8;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnifiedRequest {
     pub question: String,
+    /// Optional image/selection query bytes, encoded into the visual index space.
+    pub query_image: Option<Vec<u8>>,
+    /// Sparse reference targets per entry. When non-empty, the entries referenced by the
+    /// top routed seeds are appended after the ranked list; the original order is kept.
+    pub reference_targets: BTreeMap<String, Vec<String>>,
     /// Optional whole-question override used strictly for Stage-1 document routing and
     /// visual voting when `question` is an evidence-layer sub-question.
     pub routing_question: Option<String>,
@@ -178,6 +190,7 @@ pub enum Degradation {
     VisualDisabled,
     VisualUnavailable(&'static str),
     VisualNoAllowedEntries,
+    VisualRerankUnavailable,
     CarrierUnnumbered,
     CarrierMultiple,
     CarrierEmptyFallback,
@@ -190,6 +203,7 @@ impl Degradation {
             Self::VisualDisabled => "visual_disabled",
             Self::VisualUnavailable(_) => "visual_unavailable",
             Self::VisualNoAllowedEntries => "visual_no_allowed_entries",
+            Self::VisualRerankUnavailable => "visual_rerank_unavailable",
             Self::CarrierUnnumbered => "carrier_unnumbered",
             Self::CarrierMultiple => "carrier_multiple",
             Self::CarrierEmptyFallback => "carrier_empty_fallback",
@@ -213,6 +227,29 @@ pub struct RoutingStage {
     /// HD-SoftOR channel weights `(text, visual)` read before this query's update.
     /// `None` for static fusion and when either channel returned nothing.
     pub hd_softor_weights: Option<(f32, f32)>,
+    /// Whether the visual candidate list was reranked by a cross-encoder.
+    pub visual_rerank_used: crate::VisualRerankOutcome,
+    /// Top text-routing entry score before fusion (`None` when no text entry).
+    pub text_top_score: Option<f32>,
+    /// Difference between the top two text-routing entry scores (`None` when fewer than two).
+    pub text_score_gap: Option<f32>,
+    /// Top visual-parent entry score (`None` when the visual channel contributed nothing).
+    pub visual_top_score: Option<f32>,
+    /// Difference between the top two visual-parent entry scores.
+    pub visual_score_gap: Option<f32>,
+}
+
+fn head_score_signals(scores: &[(String, String, f32)]) -> (Option<f32>, Option<f32>) {
+    let mut values = scores
+        .iter()
+        .map(|(_, _, score)| *score)
+        .filter(|score| score.is_finite());
+    let first = values.next();
+    let second = values.next();
+    (
+        first,
+        first.and_then(|top| second.map(|next| top - next)),
+    )
 }
 
 /// `SearchResults` has no `PartialEq`, so these outputs compare by fields in tests.
@@ -285,10 +322,24 @@ pub fn run_unified_with_tracker(
         plan.limits.route_window.max(1),
     )?;
     let text_hits = ordered_hits(&route_results);
-    let text_order = entry_order_from(&text_hits);
+    let text_ranked_scores = entry_scores_from(&text_hits);
+    let text_order = text_ranked_scores
+        .iter()
+        .map(|(entry, _, _)| entry.clone())
+        .collect::<Vec<_>>();
+    let (text_top_score, text_score_gap) = head_score_signals(&text_ranked_scores);
 
-    let (visual_order, visual_parents) =
-        visual_vote(visual, routing_text, request, plan, &mut degradations)?;
+    let mut visual_rerank_used = crate::VisualRerankOutcome::Off;
+    let (visual_order, visual_parents) = visual_vote(
+        visual,
+        routing_text,
+        request,
+        plan,
+        &mut degradations,
+        &mut visual_rerank_used,
+    )?;
+    let visual_ranked_scores = parent_entry_scores(&visual_parents, plan.limits.head_units.max(1));
+    let (visual_top_score, visual_score_gap) = head_score_signals(&visual_ranked_scores);
     let mut hd_softor_weights = None;
     let (mut routed, visual_gate_open) = match plan.visual_fusion {
         VisualFusionPolicy::Weighted { visual_weight } => (
@@ -347,6 +398,21 @@ pub fn run_unified_with_tracker(
     };
     // A channel that ignores the frozen scope must not smuggle documents in.
     retain_in_scope(&mut routed, &request.template);
+    // Reference expansion only appends after the ranked list and stays inside the frozen
+    // allowed entries; it never changes the original ranking order.
+    if !request.reference_targets.is_empty()
+        && !routed.is_empty()
+        && !request.allowed_entries.is_empty()
+    {
+        let allowed: BTreeSet<String> = request.allowed_entries.iter().cloned().collect();
+        routed = crate::reference_expansion::expand_entry_order(
+            &routed,
+            &request.reference_targets,
+            REFERENCE_EXPANSION_SEEDS,
+            REFERENCE_EXPANSION_MAX_ADDED,
+            &allowed,
+        );
+    }
 
     // Named papers are handed to the head separately. `document_head` counts an
     // entry that is both named and ranked as ranked, so passing it in both lists
@@ -375,6 +441,11 @@ pub fn run_unified_with_tracker(
         visual_gate_open,
         visual_parents,
         hd_softor_weights,
+        visual_rerank_used,
+        text_top_score,
+        text_score_gap,
+        visual_top_score,
+        visual_score_gap,
     };
     if head.documents.is_empty() {
         push_unique(&mut degradations, Degradation::NoDocuments);
@@ -495,6 +566,7 @@ fn visual_vote(
     request: &UnifiedRequest,
     plan: &UnifiedPlan,
     degradations: &mut Vec<Degradation>,
+    rerank_outcome: &mut crate::VisualRerankOutcome,
 ) -> SearchResult<(Vec<String>, Vec<ParentScore>)> {
     let status = visual.status();
     if let Some(code) = status.degradation_code() {
@@ -516,11 +588,12 @@ fn visual_vote(
     if plan.visual_weight <= 0.0 {
         return Ok((Vec::new(), Vec::new()));
     }
-    let scores = match visual.recall(
-        question,
-        &request.allowed_entries,
-        plan.limits.route_window.max(1),
-    ) {
+    let route_window = plan.limits.route_window.max(1);
+    let scores = match request.query_image.as_deref() {
+        Some(image) => visual.recall_image(image, &request.allowed_entries, route_window),
+        None => visual.recall(question, &request.allowed_entries, route_window),
+    };
+    let mut scores = match scores {
         Ok(scores) => scores,
         Err(_) => {
             // A ready channel whose query embed times out must not fail the search.
@@ -531,6 +604,14 @@ fn visual_vote(
             return Ok((Vec::new(), Vec::new()));
         }
     };
+    // Image queries keep their image-encoder order; visual rerank only applies to text
+    // queries (the measured protocol), and only the channel itself knows the gate.
+    if request.query_image.is_none() {
+        *rerank_outcome = visual.rerank_scores(question, &mut scores);
+        if *rerank_outcome == crate::VisualRerankOutcome::Unavailable {
+            push_unique(degradations, Degradation::VisualRerankUnavailable);
+        }
+    }
     let parents = aggregate_parents(&scores);
     let entries = parent_entry_order(&parents, plan.limits.head_units.max(1));
     Ok((entries, parents))
@@ -576,6 +657,7 @@ pub fn entry_scores_from(hits: &[crate::SearchHit]) -> Vec<(String, String, f32)
         .collect()
 }
 
+#[cfg(test)]
 fn entry_order_from(hits: &[crate::SearchHit]) -> Vec<String> {
     entry_scores_from(hits)
         .into_iter()
@@ -791,6 +873,8 @@ mod tests {
     fn request(question: &str) -> UnifiedRequest {
         UnifiedRequest {
             question: question.to_string(),
+            query_image: None,
+            reference_targets: BTreeMap::new(),
             routing_question: None,
             english_question: None,
             sub_questions: Vec::new(),
@@ -943,6 +1027,107 @@ mod tests {
     }
 
     #[test]
+    fn routing_reports_head_score_and_gap() {
+        let mut text = ScriptedText::new(&[("a", 3.0), ("b", 2.0)]);
+        let mut visual = NoVisualChannel(VisualChannelStatus::Disabled);
+        let output = run_unified(
+            &mut text,
+            &mut visual,
+            &UnifiedPlan::default(),
+            &request("q"),
+        )
+        .unwrap();
+        assert!(output.routing.text_top_score.is_some());
+        assert!(output.routing.text_score_gap.unwrap() > 0.0);
+        assert!(output.routing.visual_top_score.is_none());
+        assert!(output.routing.visual_score_gap.is_none());
+    }
+
+    #[test]
+    fn visual_rerank_outcome_is_reported_and_failure_degrades() {
+        struct RerankVisual {
+            outcome: crate::VisualRerankOutcome,
+            rerank_calls: usize,
+        }
+
+        impl VisualRecall for RerankVisual {
+            fn status(&self) -> VisualChannelStatus {
+                VisualChannelStatus::Ready
+            }
+
+            fn recall(
+                &mut self,
+                _question: &str,
+                _entries: &[String],
+                _limit: usize,
+            ) -> SearchResult<Vec<VisualScore>> {
+                Ok(vec![VisualScore {
+                    entry_id: "c".to_string(),
+                    parent_id: "page:1".to_string(),
+                    region: None,
+                    score: 0.9,
+                    page_idx: Some(1),
+                    segment_type: None,
+                }])
+            }
+
+            fn rerank_scores(
+                &mut self,
+                _query: &str,
+                _scores: &mut Vec<VisualScore>,
+            ) -> crate::VisualRerankOutcome {
+                self.rerank_calls += 1;
+                self.outcome
+            }
+        }
+
+        let plan = UnifiedPlan {
+            visual_fusion: VisualFusionPolicy::Weighted { visual_weight: 1.0 },
+            ..UnifiedPlan::default()
+        };
+        let mut text = ScriptedText::new(&[("a", 3.0), ("b", 2.0)]);
+        let mut visual = RerankVisual {
+            outcome: crate::VisualRerankOutcome::Applied,
+            rerank_calls: 0,
+        };
+        let output = run_unified(&mut text, &mut visual, &plan, &request("chart value")).unwrap();
+        assert_eq!(
+            output.routing.visual_rerank_used,
+            crate::VisualRerankOutcome::Applied
+        );
+        assert_eq!(visual.rerank_calls, 1);
+
+        let mut text = ScriptedText::new(&[("a", 3.0), ("b", 2.0)]);
+        let mut visual = RerankVisual {
+            outcome: crate::VisualRerankOutcome::Unavailable,
+            rerank_calls: 0,
+        };
+        let output = run_unified(&mut text, &mut visual, &plan, &request("chart value")).unwrap();
+        assert_eq!(
+            output.routing.visual_rerank_used,
+            crate::VisualRerankOutcome::Unavailable
+        );
+        assert!(output
+            .degradations
+            .contains(&Degradation::VisualRerankUnavailable));
+        // The unavailable reranker keeps the original visual vote rather than dropping it.
+        assert!(output.routing.documents.contains(&"c".to_string()));
+
+        let mut image_request = request("chart value");
+        image_request.query_image = Some(vec![1, 2, 3]);
+        let mut visual = RerankVisual {
+            outcome: crate::VisualRerankOutcome::Applied,
+            rerank_calls: 0,
+        };
+        let output = run_unified(&mut text, &mut visual, &plan, &image_request).unwrap();
+        assert_eq!(visual.rerank_calls, 0);
+        assert_eq!(
+            output.routing.visual_rerank_used,
+            crate::VisualRerankOutcome::Off
+        );
+    }
+
+    #[test]
     fn a_visual_recall_error_degrades_to_text_instead_of_failing_the_search() {
         struct FailingVisual;
 
@@ -1090,6 +1275,19 @@ mod tests {
         req.template.scope.entry_ids = vec![EntryId::from_string("a")];
         let output = run_unified(&mut text, &mut visual, &UnifiedPlan::default(), &req).unwrap();
         assert_eq!(output.routing.documents, ["a"]);
+    }
+
+    #[test]
+    fn references_append_after_routed_documents_inside_scope() {
+        let mut text = ScriptedText::new(&[("a", 2.0), ("b", 1.0)]);
+        let mut visual = NoVisualChannel(VisualChannelStatus::Disabled);
+        let mut req = request("q");
+        req.reference_targets
+            .insert("a".to_string(), vec!["c".to_string(), "x".to_string()]);
+        let output = run_unified(&mut text, &mut visual, &UnifiedPlan::default(), &req).unwrap();
+        // Original ranking order is kept; a referenced allowed entry is appended; x is
+        // outside the frozen allowed set and is dropped.
+        assert_eq!(output.routing.documents, ["a", "b", "c"]);
     }
 
     #[test]

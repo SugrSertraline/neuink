@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use neuink_domain::{
     AnnotationImportance, CanonicalSectionRole, ContentItem, EntryId, NoteId, PdfParseStatus,
@@ -45,6 +45,8 @@ pub struct WorkspaceSearchRecord {
     /// Existing paragraph translation, kept separate so semantic indexing can
     /// deliberately exclude it while BM25F can use it as a secondary field.
     pub translation: Option<String>,
+    pub asset_path: Option<String>,
+    pub visual_group_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -93,6 +95,8 @@ impl Workspace {
                     section_role: None,
                     caption: None,
                     translation: None,
+                    asset_path: None,
+                    visual_group_id: None,
                 });
 
                 for (name, value) in &entry.fields {
@@ -117,6 +121,8 @@ impl Workspace {
                         section_role: None,
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                 }
 
@@ -141,6 +147,8 @@ impl Workspace {
                         section_role: None,
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                 }
             }
@@ -169,6 +177,8 @@ impl Workspace {
                         section_role: None,
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                     if !note.markdown.trim().is_empty() {
                         let text =
@@ -191,6 +201,8 @@ impl Workspace {
                             section_role: None,
                             caption: None,
                             translation: None,
+                            asset_path: None,
+                            visual_group_id: None,
                         });
                     }
                 }
@@ -236,6 +248,8 @@ impl Workspace {
                         section_role: None,
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                 }
 
@@ -286,6 +300,8 @@ impl Workspace {
                         section_role: None,
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                 }
             }
@@ -310,6 +326,30 @@ impl Workspace {
                         (!text.is_empty()).then(|| (group_id.clone(), text.to_string()))
                     })
                     .collect::<BTreeMap<_, _>>();
+                let mut visual_groups_by_label = BTreeMap::<String, String>::new();
+                for (group_id, caption) in &captions_by_visual_group {
+                    if let Some(label) = visual_label_key(caption) {
+                        visual_groups_by_label
+                            .entry(label)
+                            .or_insert_with(|| group_id.clone());
+                    }
+                }
+                for segment in &segments {
+                    if !matches!(segment.segment_type, SegmentType::Figure | SegmentType::Table) {
+                        continue;
+                    }
+                    let Some(group_id) = segment.visual_group_id.as_ref() else {
+                        continue;
+                    };
+                    if let Some(label) = visual_caption_from_metadata(segment)
+                        .as_deref()
+                        .and_then(visual_label_key)
+                    {
+                        visual_groups_by_label
+                            .entry(label)
+                            .or_insert_with(|| group_id.clone());
+                    }
+                }
                 let mut seen_continuation_groups = HashSet::new();
                 let mut page_parts = BTreeMap::<u32, Vec<String>>::new();
                 let mut page_targets = BTreeMap::<u32, (SegmentUid, SegmentType)>::new();
@@ -368,6 +408,8 @@ impl Workspace {
                             .map(|section| section.section_role),
                         caption: None,
                         translation: None,
+                        asset_path: None,
+                        visual_group_id: None,
                     });
                 }
 
@@ -389,6 +431,9 @@ impl Workspace {
                         segment.page_idx + 1,
                         segment_type_label(segment.segment_type)
                     );
+                    let linked_visual_group = segment.visual_group_id.clone().or_else(|| {
+                        unique_referenced_visual_group(&text, &visual_groups_by_label)
+                    });
                     records.push(WorkspaceSearchRecord {
                         entry_id: entry.id.clone(),
                         entry_title: entry.title.clone(),
@@ -420,6 +465,8 @@ impl Workspace {
                             entry_translation.as_ref(),
                             &segment.uid,
                         ),
+                        asset_path: segment.asset_path.clone(),
+                        visual_group_id: linked_visual_group,
                     });
                 }
             }
@@ -596,9 +643,28 @@ fn searchable_segment_text(
         if let Some(caption) = visual_caption_from_metadata(segment) {
             return Some(caption);
         }
+        if let Some(fallback) = visual_asset_fallback_description(segment) {
+            return Some(fallback);
+        }
     }
 
     (!is_placeholder).then(|| trimmed.to_string())
+}
+
+fn visual_asset_fallback_description(segment: &SourceSegment) -> Option<String> {
+    let asset_path = segment.asset_path.as_deref()?.trim();
+    if asset_path.is_empty() {
+        return None;
+    }
+    let label = match segment.segment_type {
+        SegmentType::Figure => "Figure",
+        SegmentType::Table => "Table",
+        _ => return None,
+    };
+    Some(format!(
+        "{label} asset on page {}: {asset_path}",
+        segment.page_idx + 1
+    ))
 }
 
 fn visual_caption_from_metadata(segment: &SourceSegment) -> Option<String> {
@@ -644,6 +710,60 @@ fn text_from_metadata_value(value: &serde_json::Value) -> Option<String> {
             .or_else(|| map.get("item_content"))
             .and_then(text_from_metadata_value),
         _ => None,
+    }
+}
+
+fn visual_label_key(value: &str) -> Option<String> {
+    let plain = html_to_plain_text(value).to_lowercase();
+    let tokens = plain.split_whitespace().collect::<Vec<_>>();
+    (0..tokens.len()).find_map(|index| visual_label_from_tokens(&tokens, index))
+}
+
+fn visual_label_from_tokens(tokens: &[&str], index: usize) -> Option<String> {
+    let first = tokens
+        .get(index)?
+        .trim_matches(|character: char| !character.is_alphanumeric());
+    let kind = match first {
+        "figure" | "fig" | "graph" | "chart" | "图" => "figure",
+        "table" | "tab" | "表" => "table",
+        _ => return None,
+    };
+    let number = tokens
+        .get(index + 1)?
+        .trim_matches(|character: char| !character.is_alphanumeric());
+    let starts_with_digit = number
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit());
+    (starts_with_digit && !number.is_empty()).then(|| format!("{kind}:{number}"))
+}
+
+fn referenced_visual_groups(
+    text: &str,
+    visual_groups_by_label: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let plain = html_to_plain_text(text).to_lowercase();
+    let tokens = plain.split_whitespace().collect::<Vec<_>>();
+    let mut groups = BTreeSet::new();
+    for index in 0..tokens.len() {
+        if let Some(label) = visual_label_from_tokens(&tokens, index) {
+            if let Some(group) = visual_groups_by_label.get(&label) {
+                groups.insert(group.clone());
+            }
+        }
+    }
+    groups
+}
+
+fn unique_referenced_visual_group(
+    text: &str,
+    visual_groups_by_label: &BTreeMap<String, String>,
+) -> Option<String> {
+    let groups = referenced_visual_groups(text, visual_groups_by_label);
+    if groups.len() == 1 {
+        groups.into_iter().next()
+    } else {
+        None
     }
 }
 
@@ -721,7 +841,10 @@ mod tests {
 
     use neuink_domain::{SegmentType, SourceSegment};
 
-    use super::{searchable_segment_text, structured_markdown_note_text};
+    use super::{
+        searchable_segment_text, structured_markdown_note_text, unique_referenced_visual_group,
+        visual_label_key,
+    };
 
     #[test]
     fn segment_search_text_is_plain_body_without_template_metadata() {
@@ -774,6 +897,39 @@ mod tests {
             searchable_segment_text(&figure, &captions).as_deref(),
             Some("Figure 1: Caption")
         );
+    }
+
+    #[test]
+    fn visual_asset_without_text_gets_a_locator_fallback() {
+        let mut figure = SourceSegment::new(SegmentType::Figure, 2, None, "[Figure]".to_string());
+        figure.asset_path = Some("images/fig.jpg".to_string());
+
+        assert_eq!(
+            searchable_segment_text(&figure, &BTreeMap::new()).as_deref(),
+            Some("Figure asset on page 3: images/fig.jpg")
+        );
+    }
+
+    #[test]
+    fn body_reference_links_only_an_unambiguous_visual_group() {
+        let mut labels = BTreeMap::new();
+        labels.insert("figure:1".to_string(), "visual-figure-1".to_string());
+        labels.insert("table:2".to_string(), "visual-table-2".to_string());
+
+        assert_eq!(
+            unique_referenced_visual_group("As Figure 1 shows, accuracy rises.", &labels),
+            Some("visual-figure-1".to_string())
+        );
+        assert_eq!(
+            unique_referenced_visual_group("Figure 1 and Table 2 disagree.", &labels),
+            None
+        );
+        assert_eq!(
+            unique_referenced_visual_group("No visual reference here.", &labels),
+            None
+        );
+        assert_eq!(visual_label_key("Table 2: Results"), Some("table:2".to_string()));
+        assert_eq!(visual_label_key("Fig. 3: Ablation"), Some("figure:3".to_string()));
     }
 }
 

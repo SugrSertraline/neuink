@@ -65,6 +65,13 @@ pub trait VisualEmbeddingProvider: Send + Sync {
     /// Encodes the query into the same space as the assets.
     fn embed_query_text(&self, text: &str) -> SearchResult<Vec<f32>>;
 
+    /// Encodes an image or selection crop into the same space as the assets.
+    fn embed_query_image(&self, _image: &[u8]) -> SearchResult<Vec<f32>> {
+        Err(crate::SearchError::EmbeddingUnavailable(
+            "visual query images are not supported by this provider".to_string(),
+        ))
+    }
+
     /// Page-level encoding, when the transport can also rasterize a local PDF.
     ///
     /// A remote API cannot read a local file path, so it returns `None` and the index

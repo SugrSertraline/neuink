@@ -1,3 +1,4 @@
+mod cache_lock;
 mod colbert_head;
 mod document_builder;
 mod carrier_binding;
@@ -29,6 +30,7 @@ mod result;
 mod retrieval_pipeline;
 #[cfg(test)]
 mod retrieval_pipeline_tests;
+pub mod reference_expansion;
 mod rrf;
 mod search_index_trait;
 mod section_tree_index;
@@ -41,6 +43,7 @@ mod vector_store_trait;
 mod visual_embedding;
 mod visual_evidence;
 mod visual_index;
+mod visual_rerank;
 mod visual_sidecar;
 
 pub use colbert_head::{
@@ -154,6 +157,7 @@ pub use visual_evidence::{
     apply_within_paper_visual_evidence, question_has_visual_intent,
     supplement_hits_from_visual_pages, CeConfidence, VisualPageSegments, WithinPaperVisualOptions,
 };
+pub use visual_rerank::{VisualRerankOutcome, VisualRerankProvider};
 pub use visual_sidecar::{
     aggregate_parents, fuse_entry_orders, parent_entry_order, ParentScore, VisualChannelStatus,
     VisualRecall, VisualScore,

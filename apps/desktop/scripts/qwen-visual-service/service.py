@@ -96,6 +96,29 @@ class StubEncoder:
         return out
 
 
+def encoder_identity(
+    model_dir: Path,
+    dtype: str,
+    *,
+    min_pixels: int = 256,
+    max_pixels: int = DEFAULT_MAX_PIXELS,
+) -> str:
+    """Content identity for the visual encoder, including its runtime precision inputs."""
+    hasher = hashlib.blake2b(digest_size=32)
+    hasher.update(b"min_pixels")
+    hasher.update(str(min_pixels).encode())
+    hasher.update(b"max_pixels")
+    hasher.update(str(max_pixels).encode())
+    hasher.update(b"dtype")
+    hasher.update(dtype.encode())
+    for name in ("model.safetensors", "config.json", "tokenizer.json", "preprocessor_config.json"):
+        path = model_dir / name
+        if path.is_file():
+            hasher.update(name.encode())
+            hasher.update(path.read_bytes())
+    return hasher.hexdigest()
+
+
 class QwenEncoder:
     """Real embedding path: the transformers model only.
 
@@ -110,22 +133,30 @@ class QwenEncoder:
 
         if TORCH_THREADS > 0:
             torch.set_num_threads(TORCH_THREADS)
+        embedder_options: dict[str, object] = {}
+        if torch.cuda.is_available() and torch.cuda.is_bf16_supported():
+            # The checkpoint is stored in bfloat16. Loading it as fp32 takes
+            # ~8.5 GB, which spills on 8 GB cards and makes search queries miss
+            # the app's 3.5 s visual-embed budget. Use the native bf16 dtype on
+            # CUDA; CPU and older CUDA devices keep fp32.
+            embedder_options["dtype"] = torch.bfloat16
         self._embedder = Qwen3VLEmbedder(
-            str(model_dir), min_pixels=256, max_pixels=DEFAULT_MAX_PIXELS
+            str(model_dir),
+            min_pixels=256,
+            max_pixels=DEFAULT_MAX_PIXELS,
+            **embedder_options,
         )
         self.dimensions = DEFAULT_DIM
         self.model_name = model_dir.name
-        # Identity covers every inference input, so replaced weights or a new pixel
-        # budget invalidate vectors.
-        hasher = hashlib.blake2b(digest_size=32)
-        hasher.update(b"max_pixels")
-        hasher.update(str(DEFAULT_MAX_PIXELS).encode())
-        for name in ("model.safetensors", "config.json", "tokenizer.json", "preprocessor_config.json"):
-            path = model_dir / name
-            if path.is_file():
-                hasher.update(name.encode())
-                hasher.update(path.read_bytes())
-        self.identity = hasher.hexdigest()
+        # Identity covers every inference input, so replaced weights, a new pixel
+        # budget, or a different runtime dtype invalidate vectors.
+        dtype = "bfloat16" if embedder_options.get("dtype") == torch.bfloat16 else "float32"
+        self.identity = encoder_identity(
+            model_dir,
+            dtype,
+            min_pixels=256,
+            max_pixels=DEFAULT_MAX_PIXELS,
+        )
 
     def _process(self, items: list[dict]) -> list[list[float]]:
         import torch

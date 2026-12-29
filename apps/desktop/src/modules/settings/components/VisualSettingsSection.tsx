@@ -21,7 +21,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { SettingsGroup, SettingRow, SettingSelect } from './SettingsPrimitives';
+import { SettingsGroup, SettingRow, SettingSelect, SettingSwitch } from './SettingsPrimitives';
 
 const PROVIDER_OPTIONS: ReadonlyArray<{ value: VisualEmbeddingProviderKind; label: string }> = [
   { value: 'qwen_local', label: '本地服务（Qwen2B）' },
@@ -78,6 +78,13 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
   const [fusionChoice, setFusionChoice] = useState<FusionChoice>('hd_softor_safe');
   const [endpoint, setEndpoint] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [rerankEnabled, setRerankEnabled] = useState(false);
+  const [rerankEndpoint, setRerankEndpoint] = useState('');
+  const [rerankModel, setRerankModel] = useState('Qwen/Qwen3-VL-Reranker-8B');
+  const [rerankTop, setRerankTop] = useState(10);
+  const [rerankTimeout, setRerankTimeout] = useState(12000);
+  const [rerankApiKey, setRerankApiKey] = useState('');
+  const [clearRerankKey, setClearRerankKey] = useState(false);
   const [visualModels, setVisualModels] = useState<RecommendedVisualModel[]>([]);
   const [runtimes, setRuntimes] = useState<Record<string, VisualRuntimeState | null>>({});
   const [serviceStatus, setServiceStatus] = useState<VisualServiceStatus | null>(null);
@@ -105,6 +112,13 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
     setFusionChoice(choiceFrom(settings.fusion));
     setEndpoint(settings.endpoint ?? '');
     setApiKey('');
+    setRerankEnabled(settings.rerank.enabled);
+    setRerankEndpoint(settings.rerank.endpoint ?? '');
+    setRerankModel(settings.rerank.model);
+    setRerankTop(settings.rerank.top_candidates);
+    setRerankTimeout(settings.rerank.timeout_ms);
+    setRerankApiKey('');
+    setClearRerankKey(false);
     setVisualModels(models);
     setRuntimes(Object.fromEntries(runtimePairs));
     setServiceStatus(status);
@@ -134,13 +148,32 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
         timeout_ms: saved.timeout_ms,
         startup: saved.startup ?? 'on_demand',
         fusion: applyChoice(saved.fusion, fusionChoice),
-        ...(apiKey ? { api_key: apiKey } : {})
+        ...(apiKey ? { api_key: apiKey } : {}),
+        rerank: {
+          enabled: rerankEnabled,
+          endpoint: rerankEndpoint.trim() ? rerankEndpoint.trim() : null,
+          model: rerankModel.trim(),
+          top_candidates: rerankTop,
+          timeout_ms: rerankTimeout,
+          ...(rerankApiKey
+            ? { api_key: rerankApiKey }
+            : clearRerankKey
+              ? { api_key: '' }
+              : {})
+        }
       });
       setSaved(result);
       setProvider(result.provider === 'qwen_api' ? 'qwen_api' : 'qwen_local');
       setFusionChoice(choiceFrom(result.fusion));
       setEndpoint(result.endpoint ?? '');
       setApiKey('');
+      setRerankEnabled(result.rerank.enabled);
+      setRerankEndpoint(result.rerank.endpoint ?? '');
+      setRerankModel(result.rerank.model);
+      setRerankTop(result.rerank.top_candidates);
+      setRerankTimeout(result.rerank.timeout_ms);
+      setRerankApiKey('');
+      setClearRerankKey(false);
       setNotice('视觉编码服务设置已保存。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause) || '未能保存视觉编码设置。');
@@ -304,6 +337,100 @@ export function VisualSettingsSection({ active, root }: { active: boolean; root:
             onChange={(event) => setApiKey(event.target.value)}
           />
         </SettingRow>
+      )}
+
+      <SettingSwitch
+        id="tools-visual-rerank-enabled"
+        label="视觉重排（实验性）"
+        description="默认关闭。开启后，带视觉意图的文本查询会把前若干视觉候选图片与问题发送到所配置的重排服务；实测每次增加约 1.7–8.8 秒延迟，失败时保持原相似度顺序。"
+        disabled={!saved || busy}
+        checked={rerankEnabled}
+        onCheckedChange={setRerankEnabled}
+      />
+      {rerankEnabled && (
+        <div className="mt-2 space-y-1 border-l border-border pl-3">
+          <SettingRow
+            id="tools-visual-rerank-endpoint"
+            label="重排服务地址"
+            description="例如 https://api.siliconflow.cn/v1/rerank；候选图片与查询文本会发送到该地址。"
+          >
+            <Input
+              aria-label="视觉重排服务地址"
+              className="w-full min-w-0 font-mono text-xs"
+              disabled={!saved || busy}
+              value={rerankEndpoint}
+              onChange={(event) => setRerankEndpoint(event.target.value)}
+            />
+          </SettingRow>
+          <SettingRow id="tools-visual-rerank-model" label="重排模型">
+            <Input
+              aria-label="视觉重排模型"
+              className="w-full min-w-0 font-mono text-xs"
+              disabled={!saved || busy}
+              value={rerankModel}
+              onChange={(event) => setRerankModel(event.target.value)}
+            />
+          </SettingRow>
+          <SettingRow id="tools-visual-rerank-top" label="重排候选数" description="1–20，仅对得分最高的这些候选重排。">
+            <Input
+              aria-label="视觉重排候选数"
+              type="number"
+              min={1}
+              max={20}
+              className="w-full min-w-0 font-mono text-xs"
+              disabled={!saved || busy}
+              value={rerankTop}
+              onChange={(event) => setRerankTop(Number(event.target.value))}
+            />
+          </SettingRow>
+          <SettingRow id="tools-visual-rerank-timeout" label="重排超时（毫秒）" description="500–30000。">
+            <Input
+              aria-label="视觉重排超时"
+              type="number"
+              min={500}
+              max={30000}
+              className="w-full min-w-0 font-mono text-xs"
+              disabled={!saved || busy}
+              value={rerankTimeout}
+              onChange={(event) => setRerankTimeout(Number(event.target.value))}
+            />
+          </SettingRow>
+          <SettingRow id="tools-visual-rerank-key" label="重排访问密钥" description="只写字段：不填则保留已保存的密钥。">
+            <div className="flex w-full items-center gap-2">
+              <Input
+                aria-label="视觉重排密钥"
+                type="password"
+                className="w-full min-w-0 font-mono text-xs"
+                disabled={!saved || busy}
+                placeholder={
+                  clearRerankKey
+                    ? '保存后清除'
+                    : saved?.rerank.has_api_key
+                      ? '已保存（留空不修改）'
+                      : '尚未设置'
+                }
+                value={rerankApiKey}
+                onChange={(event) => {
+                  setRerankApiKey(event.target.value);
+                  if (event.target.value) setClearRerankKey(false);
+                }}
+              />
+              {saved?.rerank.has_api_key && !clearRerankKey && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!saved || busy}
+                  onClick={() => {
+                    setRerankApiKey('');
+                    setClearRerankKey(true);
+                  }}
+                >
+                  清除重排密钥
+                </Button>
+              )}
+            </div>
+          </SettingRow>
+        </div>
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

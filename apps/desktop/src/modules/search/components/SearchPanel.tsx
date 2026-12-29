@@ -15,6 +15,7 @@ import {
 import { Progress } from '@/components/ui/progress';
 import {
   rebuildSearchIndex,
+  recordSearchFeedback,
   type SearchIndexBuildStatus,
   type SearchHit,
   type SearchMode
@@ -127,6 +128,31 @@ export function SearchPanel({ buildStatus = null, root, status, onOpenResult, on
   const confirmBuild = () => {
     setBuildConfirmOpen(false);
     void rebuildVectors();
+  };
+
+  const openResultWithFeedback = (hit: SearchHit) => {
+    const target = hit.target;
+    if (root) {
+      void recordSearchFeedback(root, {
+        kind: 'source_open',
+        surface: 'search',
+        query,
+        entry_id: target.entry_id,
+        ...(target.kind === 'segment'
+          ? { segment_uid: target.segment_uid, page_idx: target.page_idx }
+          : target.kind === 'page'
+            ? { page_idx: target.page_idx }
+            : {})
+      }).catch(() => undefined);
+    }
+    onOpenResult(hit);
+  };
+
+  const markBadResult = () => {
+    if (!root) return;
+    void recordSearchFeedback(root, { kind: 'bad_result', surface: 'search', query }).catch(
+      () => undefined
+    );
   };
   return (
     <aside className="app-sidebar">
@@ -250,7 +276,8 @@ export function SearchPanel({ buildStatus = null, root, status, onOpenResult, on
           hoverPreviewEnabled={hoverPreviewEnabled}
           results={results}
           root={root}
-          onOpenResult={onOpenResult}
+          onOpenResult={openResultWithFeedback}
+          onMarkBadResult={markBadResult}
         />}
       </Command>
 

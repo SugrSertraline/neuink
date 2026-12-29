@@ -1,14 +1,13 @@
-//! HD-SoftOR document-channel fusion.
+//! Adaptive multi-channel score fusion with online hubness debiasing.
 //!
-//! P1 aligns text and visual scores (logit when the head looks like a probability,
-//! then a population z-score, then Blom scaling for lists shorter than 25).
-//! P2 reads reliability weights before the update and debias hubs with the R24
-//! prior-positive Poisson 2-sigma gate. P3 maps the debiased z-scores to
-//! non-negative evidence and mixes the two channels.
+//! Aligns text and visual score distributions (clipped logit when scores look
+//! probability-bounded, population z-score standardization, and Blom short-list
+//! scaling for lists shorter than 25), computes causal pre-update channel
+//! reliability weights with Poisson 2-sigma hubness gating, and combines
+//! nonnegative excess-evidence scores across both channels.
 //!
-//! The short-list scale uses Acklam's inverse normal. The research harness used
-//! Abramowitz & Stegun 26.2.23; the two ratios differ by about 0.003 at M = 2
-//! and by less than 1e-4 once M is at least 8. Lists of 25 or more are unscaled.
+//! Short-list Blom scaling uses the Abramowitz & Stegun 26.2.23 rational
+//! approximation for `Phi^{-1}(p)` on `p > 0.5`; lists of 25 or more are unscaled.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -179,7 +178,13 @@ fn blom_expected_max(m: usize) -> f64 {
         return 1.0;
     }
     let m = m as f64;
-    inv_normal_cdf((m - 0.375) / (m + 0.25))
+    let p = (m - 0.375) / (m + 0.25);
+    // Abramowitz & Stegun 26.2.23 inverse-normal approximation for p > 0.5.
+    let t = (-2.0 * (1.0 - p).max(1e-12).ln()).sqrt();
+    let z = t
+        - (2.515517 + 0.802853 * t + 0.010328 * t * t)
+            / (1.0 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+    z.max(0.5)
 }
 
 /// Canonical z-scores. Statistics use the first `min(len, k_ref)` hits. A repeated
@@ -579,10 +584,10 @@ mod tests {
             ("e".into(), "d".into(), 0.01),
         ];
         let z = canonical_z_blom(&short, 25);
-        near_score(z["a"], 2.589365466189);
-        near_score(z["b"], 0.631845694323);
-        near_score(z["c"], -0.680861335831);
-        near_score(z["e"], -2.540349824681);
+        near_score(z["a"], 2.589913881098);
+        near_score(z["b"], 0.631979384769);
+        near_score(z["c"], -0.681005536655);
+        near_score(z["e"], -2.540887729211);
     }
 
     #[test]

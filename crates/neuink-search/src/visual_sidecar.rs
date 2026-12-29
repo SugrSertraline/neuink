@@ -96,6 +96,29 @@ pub trait VisualRecall {
         entries: &[String],
         limit: usize,
     ) -> SearchResult<Vec<VisualScore>>;
+
+    /// Image or selection query path. Providers without an image encoder keep the
+    /// text-only behavior on the caller side (the error degrades to text).
+    fn recall_image(
+        &mut self,
+        _image: &[u8],
+        _entries: &[String],
+        _limit: usize,
+    ) -> SearchResult<Vec<VisualScore>> {
+        Err(crate::SearchError::EmbeddingUnavailable(
+            "visual query images are not supported by this channel".to_string(),
+        ))
+    }
+
+    /// Optionally reranks the visual candidates returned by [`recall`]. Implementations
+    /// must leave `scores` untouched unless they return [`VisualRerankOutcome::Applied`].
+    fn rerank_scores(
+        &mut self,
+        _query: &str,
+        _scores: &mut Vec<VisualScore>,
+    ) -> crate::VisualRerankOutcome {
+        crate::VisualRerankOutcome::Off
+    }
 }
 
 /// Maximum of a parent's own page score and its best crop score, one entry per

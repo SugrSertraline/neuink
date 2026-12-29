@@ -13,6 +13,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use base64::Engine;
+
 use neuink_domain::EntryId;
 use neuink_search::{
     finalize_candidates, recall_candidates, run_unified, run_unified_with_tracker, Degradation,
@@ -28,6 +30,9 @@ use super::{keyword_fallback, parse_segment_types, prepare_search, PreparedSearc
 pub struct UnifiedSearchRequest {
     pub root: PathBuf,
     pub question: String,
+    /// Optional base64-encoded image or selection crop used as the visual query.
+    #[serde(default)]
+    pub query_image_base64: Option<String>,
     /// Optional whole-question override used strictly for Stage-1 document routing
     /// when `question` is an evidence-layer sub-question.
     #[serde(default)]
@@ -56,12 +61,18 @@ pub struct UnifiedSearchRequest {
     pub max_documents: Option<usize>,
     #[serde(default)]
     pub bind_carriers: Option<bool>,
+    /// Opt-in to sparse reference expansion: append entries referenced by top routed
+    /// seeds after the ranked list. Default off.
+    #[serde(default)]
+    pub reference_expansion: Option<bool>,
 }
 
 /// One sub-task inside `search_unified_batch`. Same fields as a single search, without `root`.
 #[derive(Debug, Deserialize)]
 pub struct UnifiedSearchBatchItem {
     pub question: String,
+    #[serde(default)]
+    pub query_image_base64: Option<String>,
     #[serde(default)]
     pub routing_question: Option<String>,
     #[serde(default)]
@@ -86,6 +97,8 @@ pub struct UnifiedSearchBatchItem {
     pub max_documents: Option<usize>,
     #[serde(default)]
     pub bind_carriers: Option<bool>,
+    #[serde(default)]
+    pub reference_expansion: Option<bool>,
 }
 
 impl UnifiedSearchBatchItem {
@@ -93,6 +106,7 @@ impl UnifiedSearchBatchItem {
         UnifiedSearchRequest {
             root,
             question: self.question,
+            query_image_base64: self.query_image_base64,
             routing_question: self.routing_question,
             english_query: self.english_query,
             sub_questions: self.sub_questions,
@@ -105,6 +119,7 @@ impl UnifiedSearchBatchItem {
             head_units: self.head_units,
             max_documents: self.max_documents,
             bind_carriers: self.bind_carriers,
+            reference_expansion: self.reference_expansion,
         }
     }
 }
@@ -128,6 +143,16 @@ pub struct UnifiedSearchResponse {
     pub visual_status: &'static str,
     /// Present only under gated append: whether the gate admitted visual entries.
     pub visual_gate_open: Option<bool>,
+    /// Visual rerank outcome: `off`, `applied`, or `unavailable`.
+    pub visual_rerank_used: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_top_score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_score_gap: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visual_top_score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visual_score_gap: Option<f32>,
     pub carriers: Vec<CarrierOutput>,
     pub tasks: Vec<UnifiedTaskOutput>,
     pub degradations: Vec<&'static str>,
@@ -170,11 +195,13 @@ pub fn run_unified_search(
     provider: Arc<dyn neuink_search::EmbeddingProvider>,
     visual_provider: Arc<dyn neuink_search::VisualEmbeddingProvider>,
     fusion: neuink_config::VisualFusionSettings,
+    visual_rerank: neuink_config::VisualRerankSettings,
     rerank: neuink_config::RerankSettings,
     rerank_provider: Option<Arc<dyn neuink_search::RerankProvider>>,
     scope_judge: Option<Arc<dyn neuink_search::ScopeJudgeProvider>>,
     listwise: Option<Arc<dyn neuink_search::ListwiseRerankProvider>>,
     multivector: neuink_config::MultivectorPoolSettings,
+    query_replay: bool,
     request: UnifiedSearchRequest,
 ) -> Result<UnifiedSearchResponse, String> {
     let pool_provider = provider.clone();
@@ -183,8 +210,10 @@ pub fn run_unified_search(
         &request.root,
         true,
         request.mode != SearchMode::Keyword,
+        request.reference_expansion.unwrap_or(false),
     )?;
-    let mut visual = super::visual::visual_channel(&request.root, visual_provider);
+    let mut visual =
+        super::visual::visual_channel_with_rerank(&request.root, visual_provider, &visual_rerank);
     run_unified_search_with_prepared(
         &prepared,
         &mut visual,
@@ -195,6 +224,7 @@ pub fn run_unified_search(
         scope_judge,
         listwise,
         multivector,
+        query_replay,
         request,
     )
 }
@@ -209,11 +239,13 @@ pub fn run_unified_search_batch(
     provider: Arc<dyn neuink_search::EmbeddingProvider>,
     visual_provider: Arc<dyn neuink_search::VisualEmbeddingProvider>,
     fusion: neuink_config::VisualFusionSettings,
+    visual_rerank: neuink_config::VisualRerankSettings,
     rerank: neuink_config::RerankSettings,
     rerank_provider: Option<Arc<dyn neuink_search::RerankProvider>>,
     scope_judge: Option<Arc<dyn neuink_search::ScopeJudgeProvider>>,
     listwise: Option<Arc<dyn neuink_search::ListwiseRerankProvider>>,
     multivector: neuink_config::MultivectorPoolSettings,
+    query_replay: bool,
     request: UnifiedSearchBatchRequest,
 ) -> Result<Vec<UnifiedSearchResponse>, String> {
     if request.tasks.is_empty() {
@@ -223,9 +255,20 @@ pub fn run_unified_search_batch(
         .tasks
         .iter()
         .any(|task| task.mode != SearchMode::Keyword);
+    let needs_references = request
+        .tasks
+        .iter()
+        .any(|task| task.reference_expansion == Some(true));
     let pool_provider = provider.clone();
-    let prepared = prepare_search(provider, &request.root, true, needs_semantic)?;
-    let mut visual = super::visual::visual_channel(&request.root, visual_provider);
+    let prepared = prepare_search(
+        provider,
+        &request.root,
+        true,
+        needs_semantic,
+        needs_references,
+    )?;
+    let mut visual =
+        super::visual::visual_channel_with_rerank(&request.root, visual_provider, &visual_rerank);
     let root = request.root;
     let mut responses = Vec::with_capacity(request.tasks.len());
     for task in request.tasks {
@@ -239,6 +282,7 @@ pub fn run_unified_search_batch(
             scope_judge.clone(),
             listwise.clone(),
             multivector.clone(),
+            query_replay,
             task.into_request(root.clone()),
         )?);
     }
@@ -256,12 +300,27 @@ pub(super) fn run_unified_search_with_prepared(
     scope_judge: Option<Arc<dyn neuink_search::ScopeJudgeProvider>>,
     listwise: Option<Arc<dyn neuink_search::ListwiseRerankProvider>>,
     multivector: neuink_config::MultivectorPoolSettings,
+    query_replay: bool,
     request: UnifiedSearchRequest,
 ) -> Result<UnifiedSearchResponse, String> {
+    let replay_request = query_replay.then(|| super::query_replay::request_snapshot(&request));
     let question = request.question.trim().to_string();
     if question.is_empty() {
         return Err("query is required".into());
     }
+    let query_image = request
+        .query_image_base64
+        .as_deref()
+        .map(|encoded| {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .map_err(|_| "query image is not valid base64".to_string())?;
+            if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+                return Err("query image must be between 1 byte and 8 MiB".to_string());
+            }
+            Ok::<Vec<u8>, String>(bytes)
+        })
+        .transpose()?;
     let requested_top_k = request.top_k.unwrap_or(20).clamp(1, 20);
     let english_query_for_visual = request.english_query.clone();
     let section_filter_for_visual = request.section_filter.clone();
@@ -355,6 +414,12 @@ pub(super) fn run_unified_search_with_prepared(
     }
     let unified_request = UnifiedRequest {
         question: question.clone(),
+        query_image,
+        reference_targets: if request.reference_expansion.unwrap_or(false) {
+            prepared.reference_targets.clone()
+        } else {
+            std::collections::BTreeMap::new()
+        },
         routing_question: request.routing_question,
         english_question: request.english_query,
         sub_questions: evidence_sub_questions,
@@ -365,10 +430,21 @@ pub(super) fn run_unified_search_with_prepared(
     };
     let output = if matches!(fusion.mode, neuink_config::VisualFusionMode::HdSoftor) {
         let identity = visual.model_identity().map(str::to_string);
-        super::hd_softor_store::with_tracker(&request.root, identity.as_deref(), |tracker| {
-            run_unified_with_tracker(&mut text, visual, &plan, &unified_request, Some(tracker))
-        })?
-        .map_err(|error| error.to_string())?
+        let text_identity = neuink_search::semantic_embedding_identity(prepared.provider.as_ref());
+        let rerank_identity = rerank_identity_for_tracker(&rerank);
+        let (result, warning) = super::hd_softor_store::with_tracker_result(
+            &request.root,
+            identity.as_deref(),
+            text_identity.as_deref(),
+            Some(rerank_identity.as_str()),
+            |tracker| {
+                run_unified_with_tracker(&mut text, visual, &plan, &unified_request, Some(tracker))
+            },
+        );
+        if let Some(warning) = warning {
+            eprintln!("HD-SoftOR tracker unavailable or not persisted: {warning}");
+        }
+        result.map_err(|error| error.to_string())?
     } else {
         run_unified(&mut text, visual, &plan, &unified_request).map_err(|error| error.to_string())?
     };
@@ -407,7 +483,7 @@ pub(super) fn run_unified_search_with_prepared(
         0
     };
 
-    Ok(UnifiedSearchResponse {
+    let response = UnifiedSearchResponse {
         question,
         routed_documents: routed_documents.clone(),
         routing_skip: output.routing.skipped.map(skip_code),
@@ -416,6 +492,11 @@ pub(super) fn run_unified_search_with_prepared(
         visual_entries: output.routing.visual_entries,
         visual_status,
         visual_gate_open: output.routing.visual_gate_open,
+        visual_rerank_used: output.routing.visual_rerank_used.as_str(),
+        text_top_score: output.routing.text_top_score,
+        text_score_gap: output.routing.text_score_gap,
+        visual_top_score: output.routing.visual_top_score,
+        visual_score_gap: output.routing.visual_score_gap,
         hd_softor_weights: hd_softor_weights.map(|(text_weight, visual_weight)| {
             [text_weight, visual_weight]
         }),
@@ -617,7 +698,21 @@ pub(super) fn run_unified_search_with_prepared(
             .into_iter()
             .map(Degradation::code)
             .collect(),
-    })
+    };
+    if let Some(replay_request) = replay_request {
+        let record = super::query_replay::build_record(
+            replay_request,
+            &response,
+            &fusion,
+            &rerank,
+            &multivector,
+            &plan,
+        );
+        if let Err(error) = super::query_replay::append(&request.root, &record) {
+            eprintln!("query replay log unavailable: {error}");
+        }
+    }
+    Ok(response)
 }
 
 /// Joint pre-CE slot budget.
@@ -829,6 +924,22 @@ fn evidence_channel(
     }
 }
 
+fn rerank_identity_for_tracker(settings: &neuink_config::RerankSettings) -> String {
+    match settings.mode {
+        neuink_config::RerankMode::Off => "off".to_string(),
+        neuink_config::RerankMode::Heuristic => "heuristic".to_string(),
+        neuink_config::RerankMode::CrossEncoder => format!(
+            "mode={};transport={};model_dir={};api_model={};api_style={};api_instruction={}",
+            settings.mode.as_str(),
+            settings.transport.as_str(),
+            settings.model_dir.as_deref().unwrap_or(""),
+            settings.api_model.as_deref().unwrap_or(""),
+            settings.api_style.as_str(),
+            settings.api_instruction.as_deref().unwrap_or("").trim(),
+        ),
+    }
+}
+
 fn skip_code(skip: neuink_search::HeadSkip) -> &'static str {
     match skip {
         neuink_search::HeadSkip::NoDocuments => "no_documents",
@@ -875,6 +986,7 @@ mod tests {
     fn keyword_item(question: &str) -> UnifiedSearchBatchItem {
         UnifiedSearchBatchItem {
             question: question.to_string(),
+            query_image_base64: None,
             routing_question: None,
             english_query: None,
             sub_questions: Vec::new(),
@@ -887,6 +999,7 @@ mod tests {
             head_units: None,
             max_documents: None,
             bind_carriers: Some(false),
+            reference_expansion: None,
         }
     }
 
@@ -900,11 +1013,13 @@ mod tests {
             Arc::new(IdleProvider),
             Arc::new(neuink_search::NoVisualProvider::default()),
             neuink_config::VisualFusionSettings::default(),
+            neuink_config::VisualRerankSettings::default(),
             rerank,
             None,
             None,
             None,
             neuink_config::MultivectorPoolSettings::default(),
+            false,
             request,
         )
     }
@@ -938,6 +1053,54 @@ mod tests {
         assert_eq!(responses.len(), 2);
         assert_eq!(responses[0].question, "first question");
         assert_eq!(responses[1].question, "second question");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_unified_search_records_a_local_replay_line_when_enabled() {
+        let root = std::env::temp_dir().join(format!(
+            "neuink-query-replay-search-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("root");
+        let _workspace = neuink_workspace::Workspace::create(&root).expect("workspace");
+        let response = run_unified_search(
+            Arc::new(IdleProvider),
+            Arc::new(neuink_search::NoVisualProvider::default()),
+            neuink_config::VisualFusionSettings::default(),
+            neuink_config::VisualRerankSettings::default(),
+            neuink_config::RerankSettings::default(),
+            None,
+            None,
+            None,
+            neuink_config::MultivectorPoolSettings::default(),
+            true,
+            UnifiedSearchRequest {
+                root: root.clone(),
+                question: "replay me".to_string(),
+                query_image_base64: None,
+                routing_question: None,
+                english_query: None,
+                sub_questions: Vec::new(),
+                scope_entry_ids: Vec::new(),
+                mandated_entry_ids: Vec::new(),
+                section_filter: None,
+                segment_types: Vec::new(),
+                mode: SearchMode::Keyword,
+                top_k: Some(5),
+                head_units: None,
+                max_documents: None,
+                bind_carriers: Some(false),
+                reference_expansion: None,
+            },
+        )
+        .expect("search with replay enabled");
+        assert_eq!(response.question, "replay me");
+        let replay = super::super::query_replay::replay_path(&root);
+        let content = std::fs::read_to_string(&replay).expect("replay file");
+        assert!(content.contains(r#""question":"replay me""#));
+        assert!(content.contains(r#""hybrid_policy":"legacy""#));
+        assert!(content.contains(r#""routed_documents":[]"#));
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -992,6 +1155,11 @@ mod tests {
             visual_entries: 0,
             visual_status: "disabled",
             visual_gate_open: None,
+            visual_rerank_used: "off",
+            text_top_score: None,
+            text_score_gap: None,
+            visual_top_score: None,
+            visual_score_gap: None,
             carriers: Vec::new(),
             tasks: Vec::new(),
             degradations: Vec::new(),

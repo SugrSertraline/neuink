@@ -214,6 +214,8 @@ pub fn register_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri
             commands::search::save_rerank_settings,
             commands::search::get_retrieval_settings,
             commands::search::save_retrieval_settings,
+            commands::feedback::record_search_feedback,
+            commands::feedback::clear_search_feedback,
             commands::search::list_text_models,
             commands::search::get_text_model_settings,
             commands::search::save_text_model_settings,

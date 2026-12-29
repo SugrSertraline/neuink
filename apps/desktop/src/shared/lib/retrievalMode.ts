@@ -44,7 +44,9 @@ export async function writeUnifiedRetrieval(unified: boolean): Promise<boolean> 
   const current = cachedSettings ?? { unified, multivector: DEFAULT_MULTIVECTOR };
   const saved = await ipc.saveRetrievalSettings({
     unified,
-    multivector: current.multivector ?? DEFAULT_MULTIVECTOR
+    multivector: current.multivector ?? DEFAULT_MULTIVECTOR,
+    query_replay: current.query_replay === true,
+    local_feedback: current.local_feedback !== false
   });
   cachedSettings = saved;
   cached = Promise.resolve(saved.unified);
@@ -56,14 +58,18 @@ export async function readRetrievalSettings(): Promise<RetrievalSettingsState> {
   cachedSettings = settings;
   return {
     ...settings,
-    multivector: settings.multivector ?? DEFAULT_MULTIVECTOR
+    multivector: settings.multivector ?? DEFAULT_MULTIVECTOR,
+    query_replay: settings.query_replay === true,
+    local_feedback: settings.local_feedback !== false
   };
 }
 
 export async function writeRetrievalSettings(settings: RetrievalSettingsState): Promise<RetrievalSettingsState> {
   const saved = await ipc.saveRetrievalSettings({
     unified: settings.unified,
-    multivector: settings.multivector ?? DEFAULT_MULTIVECTOR
+    multivector: settings.multivector ?? DEFAULT_MULTIVECTOR,
+    query_replay: settings.query_replay === true,
+    local_feedback: settings.local_feedback !== false
   });
   cachedSettings = saved;
   cached = Promise.resolve(saved.unified);

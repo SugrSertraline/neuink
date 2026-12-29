@@ -1,4 +1,5 @@
 import { selectDiverseEvidence } from './evidenceDiversity';
+import { formatSegmentImageId } from './dynamicImageBlocks';
 import { type SciverseContentResponse, type SciverseJsonResponse } from '@/modules/sciverse/types';
 import {
   type AssistantContextSnapshot,
@@ -17,6 +18,8 @@ type ToolEvidence = {
   page: number;
   score?: number;
   segment_uid: string;
+  image_id?: string;
+  visual_hint?: string;
   surrounding_context?: string;
   snippet?: string;
   text?: string;
@@ -133,6 +136,10 @@ export function formatSearchSegmentsOutput(
         segment_uid: hit.target.segment_uid
       };
       const marker = addSource(source);
+      const segmentType = hit.source.segment_type?.toLowerCase();
+      const imageId = segmentType && ['figure', 'table', 'math'].includes(segmentType)
+        ? formatSegmentImageId(hit.target.entry_id, hit.target.segment_uid)
+        : undefined;
       return {
         entry_id: source.entry_id,
         entry_title: source.entry_title,
@@ -140,6 +147,12 @@ export function formatSearchSegmentsOutput(
         page: source.page_idx + 1,
         score: hit.score,
         segment_uid: source.segment_uid,
+        ...(imageId
+          ? {
+              image_id: imageId,
+              visual_hint: 'This search evidence carries a paper image. Call read_image with this image_id when visual details are needed.'
+            }
+          : {}),
         snippet: hit.snippet,
         ...(hit.surrounding_context ? { surrounding_context: hit.surrounding_context } : {})
       } satisfies ToolEvidence;

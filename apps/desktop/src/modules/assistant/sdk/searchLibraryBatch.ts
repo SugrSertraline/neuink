@@ -28,6 +28,7 @@ const UNIFIED_DEGRADATION_COPY: Record<string, string> = {
   visual_disabled: '视觉索引未启用，本次仅使用文本通道。',
   visual_unavailable: '视觉索引不可用，本次仅使用文本通道。',
   visual_no_allowed_entries: '本次没有冻结的检索范围，未执行视觉通道。',
+  visual_rerank_unavailable: '视觉重排不可用，本次按视觉相似度排序。',
   carrier_unnumbered: '问题提到的图表没有编号，未据此缩小检索范围。',
   carrier_multiple: '问题提到多个图表，未据此缩小检索范围。',
   carrier_empty_fallback: '按问题指定的图表检索为空，已退回该论文范围内的检索。',
@@ -176,6 +177,7 @@ export function createSearchLibraryBatch({
     if (unifiedRetrieval) {
       const toUnified = (request: TaskSearchRequest): UnifiedSearchRequest => ({
         question: request.query,
+        ...(request.query_image_base64 ? { query_image_base64: request.query_image_base64 } : {}),
         ...(request.routing_query ? { routing_question: request.routing_query } : {}),
         english_query: request.english_query,
         sub_questions: request.sub_queries ?? [],

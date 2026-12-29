@@ -8,7 +8,7 @@ import {
   CommandDialog,
   CommandInput
 } from '@/components/ui/command';
-import type { SearchHit, SearchMode } from '@/shared/ipc/workspaceApi';
+import { recordSearchFeedback, type SearchHit, type SearchMode } from '@/shared/ipc/workspaceApi';
 
 import { useEmbeddingStatus } from '../hooks/useEmbeddingStatus';
 import { useGlobalSearch } from '../hooks/useGlobalSearch';
@@ -81,8 +81,29 @@ export function SearchDialog({
   }, [open]);
 
   const openResult = (hit: SearchHit) => {
+    const target = hit.target;
+    if (root) {
+      void recordSearchFeedback(root, {
+        kind: 'source_open',
+        surface: 'search',
+        query,
+        entry_id: target.entry_id,
+        ...(target.kind === 'segment'
+          ? { segment_uid: target.segment_uid, page_idx: target.page_idx }
+          : target.kind === 'page'
+            ? { page_idx: target.page_idx }
+            : {})
+      }).catch(() => undefined);
+    }
     onOpenResult(hit);
     onOpenChange(false);
+  };
+
+  const markBadResult = () => {
+    if (!root) return;
+    void recordSearchFeedback(root, { kind: 'bad_result', surface: 'search', query }).catch(
+      () => undefined
+    );
   };
 
   return (
@@ -190,6 +211,7 @@ export function SearchDialog({
             results={results}
             root={root}
             onOpenResult={openResult}
+            onMarkBadResult={markBadResult}
           />}
         </div>
       </Command>

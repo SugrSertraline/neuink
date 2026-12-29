@@ -69,6 +69,7 @@ import {
   type LlmProfile
 } from '@/shared/ipc/assistantApi';
 import { isSciverseConversationSource } from '@/shared/ipc/assistantApi';
+import { recordSearchFeedback } from '@/shared/ipc/workspaceApi';
 import type {
   AssistantActiveNote,
   AssistantActiveSegment,
@@ -1127,6 +1128,14 @@ export function AssistantPanel({
     }
     onOpenSource(source);
   });
+  const handleMessageCopyAnswer = useStableEvent(() => {
+    if (!root) return;
+    void recordSearchFeedback(root, {
+      kind: 'copy_answer',
+      surface: 'assistant',
+      conversation_id: conversation?.id ?? null
+    }).catch(() => undefined);
+  });
   const handleMessageRejectNoteProposal = useStableEvent(rejectNoteProposal);
   const handleMessageRejectEntryMetaProposal = useStableEvent(rejectEntryMetaProposal);
   const handleMessageRejectTagProposal = useStableEvent(rejectTagProposal);
@@ -1291,6 +1300,7 @@ export function AssistantPanel({
             onRejectEntryMetaProposal={handleMessageRejectEntryMetaProposal}
             onRejectNoteProposal={handleMessageRejectNoteProposal}
             onRejectTagProposal={handleMessageRejectTagProposal}
+            onCopyAnswer={handleMessageCopyAnswer}
             onRetryAgentRun={handleMessageRetryAgentRun}
             onReturnToLatest={forceNextScroll}
             onScroll={handleMessagesScroll}

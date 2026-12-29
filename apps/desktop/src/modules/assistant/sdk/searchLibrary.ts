@@ -33,6 +33,8 @@ export type TaskEvidence = {
   segment_uid: string;
   page: number;
   score?: number;
+  image_id?: string;
+  visual_hint?: string;
   snippet?: string;
   surrounding_context?: string;
   marker: string;
@@ -43,6 +45,7 @@ export type TaskSearchRequest = {
   query: string;
   /** Whole frozen user question used strictly for Stage-1 document routing when `query` is a decomposed sub-question. */
   routing_query?: string | null;
+  query_image_base64?: string | null;
   english_query: string | null;
   sub_queries: string[];
   section_filter: string | null;
@@ -75,6 +78,7 @@ export type SearchOptions = {
   sub_queries?: string[];
   section_filter?: string;
   segment_types?: string[];
+  query_image_base64?: string;
 };
 
 export type TaskStatus = 'retrieved' | 'empty' | 'failed';
@@ -470,6 +474,7 @@ export async function runSearchLibrary({
         task_id: task.id,
         query: effectiveQuery,
         ...(needsWholeQuestionRouting ? { routing_query: trimmed } : {}),
+        ...(options.query_image_base64 ? { query_image_base64: options.query_image_base64 } : {}),
         english_query: task.english_query ?? null,
         sub_queries: options.sub_queries ?? [],
         section_filter: options.section_filter ?? null,

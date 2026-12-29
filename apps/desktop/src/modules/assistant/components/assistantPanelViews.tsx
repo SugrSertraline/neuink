@@ -32,6 +32,7 @@ type ChatMessageCallbacks = Pick<
   | 'onRejectNoteProposal'
   | 'onRejectTagProposal'
   | 'onRetryAgentRun'
+  | 'onCopyAnswer'
 >;
 
 type AssistantConversationHistoryProps = {
@@ -199,6 +200,7 @@ export function AssistantMessageList({
   onApplyNoteProposal,
   onApplyTagProposal,
   onAddSciverseSource,
+  onCopyAnswer,
   onLoadEarlier,
   onOpenSource,
   onRegenerateNoteProposal,
@@ -252,6 +254,7 @@ export function AssistantMessageList({
                   onRejectNoteProposal={onRejectNoteProposal}
                   onRejectEntryMetaProposal={onRejectEntryMetaProposal}
                   onRejectTagProposal={onRejectTagProposal}
+                  onCopyAnswer={onCopyAnswer}
                   onRetryAgentRun={onRetryAgentRun}
                 />
               ))}

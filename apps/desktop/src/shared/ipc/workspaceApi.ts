@@ -71,6 +71,8 @@ export type SearchDocumentSource = {
   section_path?: string | null;
   section_role?: string | null;
   segment_type?: string | null;
+  asset_path?: string | null;
+  visual_group_id?: string | null;
 };
 
 export type SearchHit = {
@@ -1345,6 +1347,7 @@ export function searchSegmentsBatch(
 /** Composed retrieval: document routing, carrier binding, the visual vote, evidence. */
 export type UnifiedSearchRequest = {
   question: string;
+  query_image_base64?: string | null;
   routing_question?: string | null;
   english_query?: string | null;
   sub_questions?: string[];
@@ -1389,6 +1392,12 @@ export type UnifiedSearchResponse = {
   visual_status: string;
   /** Present only under gated append: whether the gate admitted visual entries. */
   visual_gate_open?: boolean | null;
+  /** Visual rerank outcome: `off` | `applied` | `unavailable`. */
+  visual_rerank_used?: string;
+  text_top_score?: number | null;
+  text_score_gap?: number | null;
+  visual_top_score?: number | null;
+  visual_score_gap?: number | null;
   carriers: UnifiedCarrierWire[];
   tasks: UnifiedSearchTaskWire[];
   degradations: string[];
@@ -1453,12 +1462,22 @@ export function resetHdSoftorTracker(root: string): Promise<void> {
 /** The visual channel runs Qwen3-VL-Embedding-2B, locally or behind an API. */
 export type VisualEmbeddingProviderKind = 'qwen_local' | 'qwen_api';
 
+/** Optional hosted rerank of the top visual candidates. Off by default. */
+export type VisualRerankSettings = {
+  enabled: boolean;
+  endpoint: string | null;
+  model: string;
+  top_candidates: number;
+  timeout_ms: number;
+};
+
 export type VisualEmbeddingSettings = {
   provider: VisualEmbeddingProviderKind;
   endpoint: string | null;
   timeout_ms: number;
   fusion: VisualFusionSettings;
   startup: 'on_demand' | 'manual';
+  rerank: VisualRerankSettings;
 };
 /** Status view. `has_api_key` reports whether a token is stored; the token is not returned. */
 export type VisualEmbeddingSettingsState = {
@@ -1468,11 +1487,13 @@ export type VisualEmbeddingSettingsState = {
   timeout_ms: number;
   fusion: VisualFusionSettings;
   startup: 'on_demand' | 'manual';
+  rerank: VisualRerankSettings & { has_api_key: boolean };
 };
 
-export type VisualEmbeddingSettingsInput = VisualEmbeddingSettings & {
+export type VisualEmbeddingSettingsInput = Omit<VisualEmbeddingSettings, 'rerank'> & {
   /** Omit to keep the stored key; pass an empty string to clear it. */
   api_key?: string | null;
+  rerank: VisualRerankSettings & { api_key?: string | null };
 };
 
 export function getVisualEmbeddingSettings(): Promise<VisualEmbeddingSettingsState> {
@@ -1595,7 +1616,37 @@ export type RetrievalSettingsState = {
   /** Composed path: document routing, carrier binding, visual vote and rerank. */
   unified: boolean;
   multivector?: MultivectorPoolSettings;
+  /** Opt-in local query replay records for composed searches. */
+  query_replay?: boolean;
+  /** Local-only implicit retrieval feedback; defaults on. */
+  local_feedback?: boolean;
 };
+
+export type SearchFeedbackKind =
+  | 'source_open'
+  | 'citation_click'
+  | 'copy_answer'
+  | 'paper_switch'
+  | 'bad_result';
+
+export type SearchFeedbackEvent = {
+  kind: SearchFeedbackKind;
+  surface?: string | null;
+  query?: string | null;
+  entry_id?: string | null;
+  segment_uid?: string | null;
+  page_idx?: number | null;
+  conversation_id?: string | null;
+  message_id?: string | null;
+};
+
+export function recordSearchFeedback(root: string, event: SearchFeedbackEvent): Promise<void> {
+  return invoke('record_search_feedback', { request: { root, event } });
+}
+
+export function clearSearchFeedback(root: string): Promise<void> {
+  return invoke('clear_search_feedback', { request: { root } });
+}
 
 export function getRetrievalSettings(): Promise<RetrievalSettingsState> {
   return invoke('get_retrieval_settings');

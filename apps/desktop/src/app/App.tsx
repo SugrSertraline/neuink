@@ -178,7 +178,7 @@ import type {
   SearchHit
 } from '../shared/ipc/workspaceApi';
 import type { SourceLink } from '../shared/types/domain';
-import { updateNote } from '../shared/ipc/workspaceApi';
+import { recordSearchFeedback, updateNote } from '../shared/ipc/workspaceApi';
 import { saveSciverseNoteImage } from '../shared/ipc/sciverseImagesApi';
 import { readAllSciversePaperContent } from './sciverseContent';
 
@@ -254,6 +254,20 @@ async function localizeSciverseRemoteImages({
 export function App() {
   const duplicateReview = usePdfDuplicateReview();
   const workspace = useWorkspace(duplicateReview.confirm);
+  const lastFeedbackEntry = useRef<string | null>(null);
+  useEffect(() => {
+    const current = workspace.selectedEntryId;
+    if (!current) return;
+    const previous = lastFeedbackEntry.current;
+    lastFeedbackEntry.current = current;
+    if (previous && previous !== current && workspace.root) {
+      void recordSearchFeedback(workspace.root, {
+        kind: 'paper_switch',
+        surface: 'reader',
+        entry_id: current
+      }).catch(() => undefined);
+    }
+  }, [workspace.selectedEntryId, workspace.root]);
   useCloudSync(workspace.root, workspace.status === 'ready', root => openSyncIssues(root));
   const librarySourceSync = useLibrarySourceSync(workspace.root, workspace.status === 'ready', workspace.refreshEntries);
   const librarySourceCatalog = useLibrarySourceCatalog(workspace.root, workspace.entries);
@@ -1162,6 +1176,15 @@ export function App() {
     }
     const destination = assistantEvidenceNavigation(surfaceLayout, source, ++pdfJumpCounter.current, options?.replyId);
     if (!openWorkspaceSurface(destination.surface, destination.pane)) return;
+    if (workspace.root) {
+      void recordSearchFeedback(workspace.root, {
+        kind: 'citation_click',
+        surface: 'assistant',
+        entry_id: source.entry_id,
+        segment_uid: source.segment_uid,
+        page_idx: source.page_idx
+      }).catch(() => undefined);
+    }
     setPdfJumpByEntryId(current => ({ ...current, [source.entry_id]: destination.jump }));
     workspace.setSelectedEntryId(source.entry_id);
   };

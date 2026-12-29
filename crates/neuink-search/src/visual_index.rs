@@ -618,6 +618,7 @@ fn read_snapshot(path: &Path) -> Option<VisualSnapshot> {
 }
 
 fn write_snapshot(path: &Path, snapshot: &VisualSnapshot) -> SearchResult<()> {
+    let _lock = crate::cache_lock::lock_target(path)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| SearchError::VectorIndexIo(error.to_string()))?;

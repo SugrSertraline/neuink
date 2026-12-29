@@ -2,6 +2,7 @@ import { searchSettings, settingsCategory } from '@/modules/settings/settingsCat
 import { AlertTriangle, FileText, StickyNote, TextSearch } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   CommandGroup,
   CommandItem,
@@ -30,6 +31,7 @@ type SearchResultListProps = {
   results: SearchResults | null;
   root: string | null;
   onOpenResult: (hit: SearchHit) => void;
+  onMarkBadResult?: () => void;
   settingsQuery?: string;
   onOpenSetting?: (id: string) => void;
 };
@@ -53,7 +55,8 @@ function SearchDocumentResults({
   hoverPreviewEnabled = true,
   results,
   root,
-  onOpenResult
+  onOpenResult,
+  onMarkBadResult
 }: SearchResultListProps) {
   if (!results) {
     return (
@@ -141,6 +144,13 @@ function SearchDocumentResults({
             </div>
           </CommandGroup>
         ))}
+        {onMarkBadResult ? (
+          <div className="flex justify-end px-1.5 pb-1">
+            <Button type="button" size="xs" variant="ghost" onClick={onMarkBadResult}>
+              结果不好
+            </Button>
+          </div>
+        ) : null}
       </div>
 
     </div>

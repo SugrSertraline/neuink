@@ -38,12 +38,45 @@ struct TagTransaction {
     changes: Vec<TagFileChange>,
 }
 
+/// Held for the whole metadata mutation. The process mutex serializes threads in this
+/// process; the OS file lock serializes other processes or app instances opening the
+/// same workspace. The OS releases the file lock if the process exits unexpectedly.
+pub(crate) struct WorkspaceMutationGuard {
+    _metadata: MutexGuard<'static, ()>,
+    _file: fs::File,
+}
+
 impl Workspace {
-    /// Serialize metadata changes in this desktop process, including transaction recovery.
+    fn lock_workspace_writer(&self) -> Result<fs::File, WorkspaceError> {
+        // Root-level lock keeps the cache directory (and its cleanup tests) free of
+        // writer state; sync export enumerates entries/conversations explicitly.
+        let path = self.layout().root().join(".neuink-writer.lock");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        file.try_lock().map_err(|_| {
+            WorkspaceError::Io(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "另一个进程正在写入这个资料库，请关闭其他实例后重试",
+            ))
+        })?;
+        Ok(file)
+    }
+
+    /// Serialize metadata changes across threads and processes, including transaction
+    /// recovery while the workspace writer lock is held.
     pub(crate) fn begin_tag_safe_mutation(
         &self,
-    ) -> Result<MutexGuard<'static, ()>, WorkspaceError> {
-        let guard = lock_metadata()?;
+    ) -> Result<WorkspaceMutationGuard, WorkspaceError> {
+        let metadata = lock_metadata()?;
+        let file = self.lock_workspace_writer()?;
+        let guard = WorkspaceMutationGuard {
+            _metadata: metadata,
+            _file: file,
+        };
         self.recover_tag_transaction()?;
         self.recover_source_note_import()?;
         self.recover_account_parse_result()?;
@@ -230,6 +263,32 @@ mod tests {
         assert!(Workspace::open_existing(&root).is_err());
         assert_eq!(ws.read_entry(&entry.id).unwrap().title, "external");
         assert!(journal.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workspace_writer_file_lock_blocks_a_second_writer_until_released() {
+        let root = std::env::temp_dir().join(format!("neuink_workspace_lock_{}", EntryId::new()));
+        let ws = Workspace::create(&root).unwrap();
+        let entry = ws.create_entry("Paper").unwrap();
+        let lock_path = ws.layout().root().join(".neuink-writer.lock");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+        held.try_lock().expect("test holds the writer lock");
+        let error = ws
+            .update_entry_meta(&entry.id, "Changed", Default::default(), Vec::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("另一个进程"));
+        drop(held);
+        let saved = ws
+            .update_entry_meta(&entry.id, "Changed", Default::default(), Vec::new())
+            .unwrap();
+        assert_eq!(saved.title, "Changed");
         fs::remove_dir_all(root).unwrap();
     }
 }

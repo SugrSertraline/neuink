@@ -278,6 +278,14 @@ impl VisualEmbeddingProvider for QwenVisualServiceProvider {
         })
     }
 
+    fn embed_query_image(&self, image: &[u8]) -> SearchResult<Vec<f32>> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(image);
+        let mut vectors = self.embed_with_client(&self.query_client, &[], &[encoded])?;
+        vectors.pop().ok_or_else(|| {
+            SearchError::EmbeddingUnavailable("视觉编码服务未返回图像查询向量".to_string())
+        })
+    }
+
     fn page_source(&self) -> Option<&dyn VisualPageEmbedding> {
         self.allow_pages.then_some(self as &dyn VisualPageEmbedding)
     }

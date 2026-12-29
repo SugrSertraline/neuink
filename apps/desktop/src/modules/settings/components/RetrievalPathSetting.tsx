@@ -18,6 +18,7 @@ import { getTextModelSettings, type MultivectorPoolSettings } from '@/shared/ipc
 export function RetrievalPathSetting({ active }: { active: boolean }) {
   const [unified, setUnified] = useState<boolean | null>(null);
   const [pool, setPool] = useState<MultivectorPoolSettings>(DEFAULT_MULTIVECTOR);
+  const [queryReplay, setQueryReplay] = useState(false);
   const [heads, setHeads] = useState('投影权重尚未检查');
   const [error, setError] = useState<string | null>(null);
 
@@ -29,7 +30,9 @@ export function RetrievalPathSetting({ active }: { active: boolean }) {
     });
     void readRetrievalSettings()
       .then((settings) => {
-        if (!cancelled) setPool(settings.multivector ?? DEFAULT_MULTIVECTOR);
+        if (cancelled) return;
+        setPool(settings.multivector ?? DEFAULT_MULTIVECTOR);
+        setQueryReplay(settings.query_replay === true);
       })
       .catch(() => undefined);
     void getTextModelSettings()
@@ -84,10 +87,35 @@ export function RetrievalPathSetting({ active }: { active: boolean }) {
           const next = { ...pool, enabled: value };
           setPool(next);
           setError(null);
-          void writeRetrievalSettings({ unified: unified === true, multivector: next })
+          void writeRetrievalSettings({
+            unified: unified === true,
+            multivector: next,
+            query_replay: queryReplay
+          })
             .then((saved) => setPool(saved.multivector ?? next))
             .catch(() => {
               setPool(pool);
+              setError('未能保存检索路径设置。');
+            });
+        }}
+      />
+      <SettingSwitch
+        id="tools-retrieval-query-replay"
+        label="保存检索诊断记录（本地）"
+        description="默认关闭。开启后每次组合检索会在资料库 .neuink-cache/search/query-replay.jsonl 追加路由、融合权重、重排与降级记录；记录只保存于本机，不包含密钥或片段正文。"
+        disabled={unified === null}
+        checked={queryReplay}
+        onCheckedChange={(value) => {
+          setQueryReplay(value);
+          setError(null);
+          void writeRetrievalSettings({
+            unified: unified === true,
+            multivector: pool,
+            query_replay: value
+          })
+            .then((saved) => setQueryReplay(saved.query_replay === true))
+            .catch(() => {
+              setQueryReplay(!value);
               setError('未能保存检索路径设置。');
             });
         }}
@@ -105,7 +133,11 @@ export function RetrievalPathSetting({ active }: { active: boolean }) {
           onValueChange={(value) => {
             const next = { ...pool, mode: value as MultivectorPoolSettings['mode'] };
             setPool(next);
-            void writeRetrievalSettings({ unified: unified === true, multivector: next })
+            void writeRetrievalSettings({
+              unified: unified === true,
+              multivector: next,
+              query_replay: queryReplay
+            })
               .then((saved) => setPool(saved.multivector ?? next))
               .catch(() => {
                 setPool(pool);

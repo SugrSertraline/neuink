@@ -1,4 +1,5 @@
 import { arxivGateMessage } from '@/shared/lib/arxivGateStatus';
+import { readAgentImageView } from '@/shared/ipc/agentImageApi';
 import type { BrowserTabTarget } from '@/shared/ipc/browserApi';
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from 'ai';
 import { AgentLocalLimitError, AgentStoppedError } from '../agent-core/agent';
@@ -10,7 +11,7 @@ import {
   extractConversationImageIds,
   type DynamicImageRuntimeState
 } from './dynamicImageBlocks';
-import { createImageReadTool } from './imageTools';
+import { createImageReadTool, parseNormalizedRegion } from './imageTools';
 import { PDF_TOOL_NAMES } from './pdfTools';
 import { assertResearchRetry } from './researchRecovery';
 import { resolveSearchLibraryQuestion } from './searchLibraryIntent';
@@ -420,7 +421,7 @@ export async function createAssistantTools({
     enabledToolIds.has('read_image') &&
     (!activeExecution || activeExecution.agent.kind === 'main_assistant') &&
     executionDepth === 0 &&
-    allowedImageIds.size > 0
+    (allowedImageIds.size > 0 || enabledToolIds.has('search_library'))
   ) {
     tools.read_image = createImageReadTool({
       root,
@@ -855,12 +856,14 @@ export async function createAssistantTools({
 
     tools.search_library = tool<unknown, unknown>({
       description:
-        'Search the library for evidence answering a question. Supports optional caller-supplied question_types and planned_tasks so an agent can submit decomposed sub-questions directly in one batch; otherwise the host planner splits multi-target or cross-paper questions when configured. Returns evidence per sub-question with each task status (retrieved, empty, or failed). When one turn needs several papers, send one search_library call and set target_entry_ids on each planned_tasks item instead of several serial search_library calls.',
+        'Search the library for evidence answering a question. Supports optional caller-supplied question_types and planned_tasks so an agent can submit decomposed sub-questions directly in one batch; otherwise the host planner splits multi-target or cross-paper questions when configured. Returns evidence per sub-question with each task status (retrieved, empty, or failed). When one turn needs several papers, send one search_library call and set target_entry_ids on each planned_tasks item instead of several serial search_library calls. Pass image_id (and optional image_region) to use an attached or pinned image crop as the visual query.',
       inputSchema: jsonSchema<unknown>({
         type: 'object',
         additionalProperties: false,
         properties: {
           question: { type: 'string', description: 'The question to search for. Optional when planned_tasks contain non-empty questions; the host derives it from those sub-questions.' },
+          image_id: { type: 'string', description: 'Optional attached or pinned image id to use as the visual search query (from <attached_images>, <image_indexes>, or <workspace_context>).' },
+          image_region: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'integer', minimum: 0, maximum: 1000 }, description: 'Optional normalized [x1, y1, x2, y2] crop box in 0-1000 image coordinates for image_id.' },
           scope_entry_ids: { type: 'array', items: { type: 'string' }, description: 'Optional. Exact entry_id from Current Scope (not the paper title or filename). Omit for the current scope. An empty array searches nothing.' },
           target_entry_ids: { type: 'array', items: { type: 'string' }, description: 'Optional alias for scope_entry_ids. Exact entry_id from Current Scope (not the paper title or filename). Omit for the current scope.' },
           use_planning: { type: 'boolean', description: 'Optional; keep true (default) unless explicitly searching one atomic query without planning.' },
@@ -902,8 +905,16 @@ export async function createAssistantTools({
           const rawScopeEntryIds = object.scope_entry_ids ?? object.target_entry_ids;
           const scopeRequest = toolPreflight(() => scopeRequestFromToolInput(rawScopeEntryIds));
           const topK = clampTopK(object.top_k);
-          const searchOptions = searchLibraryOptions(object);
-          const callerPlan = buildCallerPlanResolution(question, object, searchOptions.english_query);
+          const imageId = optionalString(object.image_id)?.trim() || undefined;
+          if (imageId && !allowedImageIds.has(imageId)) {
+            throw new Error('image_id is not available in this conversation');
+          }
+          const imageRegion = parseNormalizedRegion(object.image_region);
+          if (imageRegion && !imageId) {
+            throw new Error('image_region requires image_id');
+          }
+          const baseSearchOptions = searchLibraryOptions(object);
+          const callerPlan = buildCallerPlanResolution(question, object, baseSearchOptions.english_query);
           // Caller-supplied planned_tasks always execute as a validated plan.
           const usePlanning = callerPlan !== null ? true : object.use_planning !== false;
           // Keep absent scope (null) distinct from an explicit empty scope ([]) and every option.
@@ -914,7 +925,9 @@ export async function createAssistantTools({
             question_types: object.question_types ?? null,
             planned_tasks: object.planned_tasks ?? null,
             top_k: topK,
-            options: searchOptions
+            image_id: imageId ?? null,
+            image_region: imageRegion ?? null,
+            options: baseSearchOptions
           });
           emit({
             id: toolCallId,
@@ -925,6 +938,16 @@ export async function createAssistantTools({
           });
           // Planner calls and batch searches stop on the model-call signal or the run signal.
           const searchSignal = combinedAbortSignal(options.abortSignal, abortSignal);
+          let searchOptions = baseSearchOptions;
+          if (imageId) {
+            const view = await readAgentImageView({
+              root,
+              conversationId,
+              imageId,
+              ...(imageRegion ? { region: imageRegion } : {})
+            });
+            searchOptions = { ...baseSearchOptions, query_image_base64: view.base64Data };
+          }
           const result = await runSearchLibrary({
             question,
             scopeRequest,
@@ -941,6 +964,11 @@ export async function createAssistantTools({
             abortSignal: searchSignal
           });
           searchSignal?.throwIfAborted();
+          for (const task of result.modelOutput.task_results ?? []) {
+            for (const evidence of task.evidence) {
+              if (evidence.image_id) allowedImageIds.add(evidence.image_id);
+            }
+          }
           observations.push({ output: result.modelOutput, toolName: 'search_library' });
           loopGuard?.recordSuccess(result.modelOutput);
           emit({

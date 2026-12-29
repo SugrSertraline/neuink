@@ -1,5 +1,13 @@
 # Neuink 开发计划
 
+## 2026-12-15：HD-SoftOR 默认路径真实 Qwen 服务联调
+
+- 范围：用户要求按当前默认 HD-SoftOR 路径进行真实 Qwen3-VL-Embedding-2B 视觉服务联调；资料库为 `D:\neuink-orchestration\neuink-dev-data\library`（7 条，6 条已解析）。未晋级 `main`，未发布。
+- 设置：该 dev 库原先显式保存 `visual.fusion.mode = append_gated`，按兼容规则不会自动切到新默认；已通过应用设置 IPC 改为 `hd_softor`，修改前配置备份在 `target/tmp/settings.before-softor-integration.json`。
+- 修复：`apps/desktop/scripts/qwen-visual-service/service.py` 在 CUDA 上未指定 dtype，2B 检查点按 fp32 加载（约 8.5 GB）；在 8 GB RTX 5050 上查询文本嵌入耗时 1.4–5.2 s，超过应用 3.5 s 视觉查询上限，视觉通道静默降级为 `visual_unavailable`，HD-SoftOR 不更新历史。现改为 CUDA 支持 `bfloat16` 时以检查点原生精度加载，CPU 与旧显卡保持 fp32；修复后查询嵌入为 44–57 ms。
+- 验证：应用内检索自检 4 项通过（bge-m3 1024 维；7 条资料 / 6 条已解析；视觉服务 2048 维；重排关闭）。经应用 IPC 全量重建视觉索引 88 源、12.7 s、身份 `b6fa0cd1…`；经应用 IPC 调用 `search_unified` 返回 `visual_status=ready`、`visual_entries=5`、无降级，`hd_softor_weights` 随查询更新为 [0.455, 0.545] → [0.311, 0.689]，查询约 0.43–0.48 s；`.neuink-cache/search/hd-softor-tracker.json` 记录 `n_q=6`，视觉身份一致。
+- 未完成与限制：未做窗口点击级原生 Tauri 视觉验收，也未做真实 LLM 回答联调；`retrieval-probe` 不读取应用设置，视觉超时固定 60 s，修复前在 fp32 服务上全量 prepare 曾因此超时。后续修复（2026-12-27）：服务身份已包含 `min_pixels`、`max_pixels` 与运行时 dtype/精度（`float32`/`bfloat16`），CPU fp32 与 CUDA bf16 切换会得到不同视觉索引身份，不再混用同一索引；视觉索引与 HD-SoftOR tracker 会按新身份重建。
+
 ## 2026-12-09：HD-SoftOR 自适应多模态融合接入 beta
 
 - 授权：用户确认本次 `HD-SoftOR` 改造为确定更新，直接合入 `upstream/beta` 进入稳定性测试（不代表 `main` 或发行体验验收）。基线来源 `efe5a32`（`upstream/beta`），研发分支 `feat/hd-softor-fusion`（同步推送 `origin/feat/hd-softor-fusion`）。未关联的本地历史 stash 与 `D:\neuink-visual-sidecar` 未提交实验代码不纳入本次提交。
@@ -3557,3 +3565,128 @@ User authorized merging remaining PRs. Integrated cb50d7cc into beta cf34d594, p
 来源 alpha 92b3791 / 功能提交 8fdb67c；alpha 相对 beta 仅此 PR。保留已有图片输入、引用清理、阅读、恢复、属性及同步兼容功能。将 arXiv 每日推荐获取从 Python 替换为 Rust，统一论文模型与导入候选快照。保留旧推荐及历史数据兼容，未迁移或清理用户 data。用户明确确认直接合入 beta 并本地构建替换；不晋级 main。验证及已知限制见后续记录。
 
 验证结果：检索 Rust 116 通过 / 18 忽略；每日推荐 25 通过 / 1 忽略；前端检索选择与同步控制 30 通过。TypeScript 和生产前端构建通过。未实测真实网络查询及原生交互；沿用此前已接受的 PR #21 CI 断言和图片清理风险。
+
+### 2026-12-28 视觉重排可选接入（P1 成果产品化）
+
+- 新增 `VisualRerankSettings`（`visual.rerank`），默认关闭；字段：`enabled`、`endpoint`、`api_key`（只写，不返回）、`model`（默认 `Qwen/Qwen3-VL-Reranker-8B`）、`top_candidates`（默认 10，1–20）、`timeout_ms`（默认 12000，500–30000）。旧 `settings.json` 缺字段时按关闭加载。
+- `neuink-search` 新增 `VisualRerankProvider` trait 与 `VisualRerankOutcome`；`VisualRecall::rerank_scores` 默认空实现。`unified_retrieval` 在 `query_image` 为空时调用，并把结果写入 `RoutingStage.visual_rerank_used`；失败追加 `Degradation::VisualRerankUnavailable`（`visual_rerank_unavailable`）。
+- `neuink-ipc` 新增 `visual_rerank` 托管 HTTP 客户端（`/rerank` 请求体含 `model/query/documents[].image/top_n`，图片按 PNG/JPEG 魔数生成 data URI；响应校验索引唯一、越界、非有限分数）。`VisualChannel::rerank_scores` 只在配置启用、通道 ready、有视觉意图的文本查询且候选不少于 2 时执行；候选图片来自 MinerU ZIP 或 PDFium 页面渲染；窗口内按 reranker 顺序重排并按原 cosine 分数集合降序赋值，窗口外顺序/分数不变；任一图片读取失败或 provider 报错都保持原顺序并返回 `unavailable`。
+- `UnifiedSearchResponse.visual_rerank_used`（`off|applied|unavailable`）与设置状态同步；`retrieval-probe` 报告 `visual_rerank.used`（probe 不读 app 设置，配置固定为 off）。
+- 设置页 `VisualSettingsSection` 增加“视觉重排（实验性）”开关及 endpoint/model/候选数/超时/密钥字段，并在文案中提示延迟与数据外发；密钥不回显。
+- Review 后修复：默认超时提高到 12s；视觉意图判定使用 `parse_binding`（覆盖“图3/表3”等编号引用）；引用扩展在 `allowed_entries` 为空时跳过；重排图片单张 ≤2 MiB、请求总计 ≤12 MiB，超限保持 cosine 顺序；填写密钥的远程 endpoint 必须使用 https（回环地址除外）；设置页支持清除已保存的视觉重排密钥。
+- 验证：`cargo test -p neuink-config --lib visual_settings` 8 项；`cargo test -p neuink-search --lib` 251 项（含 `unified_retrieval` 24 项、`reference_expansion` 4 项）；`cargo test -p neuink-ipc --lib visual_rerank` 5 项；`commands::search::unified` 6 项；`rerank_payload_budget_rejects_oversized_images` 通过；`cargo check -p neuink-ipc --all-targets` 通过；`VisualSettingsSection.test.tsx` 10 项；`npx tsc -p apps/desktop/tsconfig.json --noEmit` 通过；`searchLibraryBatch.test.ts` 11 项。
+- 未完成：真实 SiliconFlow/兼容 endpoint 的联调 smoke（需要用户本机 key）；原生 Tauri 设置页视觉验收；`retrieval-probe` 仍固定 `visual_rerank` 为 off，暂不复现该配置；未部署 portable；未提交/推送。
+
+### 2026-12-28 P2 结构性遗留：查询重放记录
+
+- `RetrievalSettings` 新增 `query_replay: bool`（默认关闭，`skip_serializing_if = "is_false"`，旧 JSON 保持兼容）；`RetrievalSettingsState` 与 `get/save_retrieval_settings` 暴露该字段；`RetrievalDiagnosticsSetting` 已挂载到“检索与工具”设置页并提供本地开关（`RetrievalPathSetting` 该组件当前未挂载）。
+- 新增 `crates/neuink-ipc/src/commands/search/query_replay.rs`：每条组合检索记录 schema 1 的 JSONL；字段包含请求元数据（模式、范围、过滤、top_k、bind_carriers、reference_expansion、是否带图）、`hybrid_policy=legacy`、完整 `VisualFusionSettings`、`UnifiedLimits`、脱敏 `rerank` 配置（mode/transport/max_candidates/api_model/refine 开关，无 api_key）、`multivector` 配置、响应 routing/carriers/degradations/visual_rerank_used/hd_softor_weights、每任务 rerank/pool 标记与 top10 命中定位。片段正文、API key、查询图像字节不入记录。
+- `run_unified_search_with_prepared` 在开关打开时写入 `<workspace>/.neuink-cache/search/query-replay.jsonl`；单文件 8 MiB 上限，超限轮转保留 `query-replay.jsonl.1`；写入失败仅输出警告，不影响检索。该路径也被 `search_unified` / `search_unified_batch`（每次批量任务一条）覆盖。
+- 验证：`cargo test -p neuink-ipc --lib query_replay` 3 项；`commands::search::unified` 7 项（含 `a_unified_search_records_a_local_replay_line_when_enabled`）；`cargo test -p neuink-config --lib retrieval_settings` 3 项；`cargo test -p neuink-ipc --lib` 相关测试；`RetrievalPathSetting.test.tsx` 5 项；`npx tsc -p apps/desktop/tsconfig.json --noEmit` 通过；`cargo check -p neuink-ipc --all-targets` 通过。
+- 限制：记录需显式开启；没有应用内查看/导出 UI；`retrieval-probe` 不读取该设置；还未在原生 Tauri 界面做视觉验收；未部署 portable；未提交/推送。
+
+### 2026-12-28 P2 反馈闭环：本机隐式检索反馈
+
+- `RetrievalSettings.local_feedback`（默认开启、True 时不序列化，旧 JSON 行为一致）与 `RetrievalSettingsState.local_feedback` 接入；`RetrievalDiagnosticsSetting` 已挂载“检索与工具”页，提供关闭开关与“清除本地检索反馈”。
+- 新增 `crates/neuink-ipc/src/commands/feedback.rs`：`record_search_feedback` 读取设置后写入 `<workspace>/.neuink-cache/feedback/local-feedback.jsonl`（schema 1，4 MiB 轮转 `.1`）；`clear_search_feedback` 删除当前文件与轮转文件。事件 kind：`source_open`、`citation_click`、`copy_answer`、`paper_switch`、`bad_result`；仅保存 kind/timestamp/surface/query/entry_id/segment_uid/page_idx/conversation_id/message_id，不保存回答正文，不发送网络请求。
+- 事件接线：SearchPanel/SearchDialog 结果打开写 `source_open` 与“结果不好”按钮写 `bad_result`；App `openAssistantSource` 写 `citation_click`；App `selectedEntryId` 变化写 `paper_switch`；ChatMessage 新增复制按钮并在 Main AssistantPanel 写 `copy_answer`。
+- 验证：`cargo test -p neuink-ipc --lib commands::feedback` 2 项；`RetrievalDiagnosticsSetting.test.tsx` 2 项；搜索面板/结果列表测试 5 项；ChatMessage 相关 31 项；`cargo test -p neuink-config --lib retrieval_settings` 3 项；`cargo check -p neuink-ipc --all-targets`；前端 tsc 通过。
+- 限制：反馈只落盘为候选信号，评测/reranker 消费路径尚未接入；`paper_switch` 由 selectedEntryId 变化触发，可能包含搜索/助手打开条目引起的切换；Native Tauri 验收、portable 更新和提交均未做。
+
+### 2026-12-28 P2 结构性遗留：资料库跨进程写入锁
+
+- `Workspace::begin_tag_safe_mutation` 在进程内 `METADATA_LOCK` 之外持有资料库根目录 `.neuink-writer.lock` 的 OS 独占文件锁（`std::fs::File::try_lock`），锁在事务恢复与写入期间保持；第二个写入进程得到 `WorkspaceError::Io(WouldBlock, "另一个进程正在写入这个资料库，请关闭其他实例后重试")`，进程崩溃由 OS 释放。锁文件放在根目录，避免污染 `.neuink-cache` 的清理测试。
+- 覆盖所有经 `begin_tag_safe_mutation` 的写入路径（101 处调用，包含 entry/tag/note/folding/sync apply 等）；派生缓存、索引快照以及 query replay/feedback 追加写入仍未接入该文件锁。
+- 验证：新增 `workspace_writer_file_lock_blocks_a_second_writer_until_released`；`cargo test -p neuink-workspace --lib` 315 项通过（6 ignored）。
+- 该项保持未勾选（仍有派生缓存/索引快照覆盖缺口）；未做原生 Tauri 验收、portable 更新与提交。
+
+### 2026-12-28 P2 结构性遗留：HD-SoftOR tracker 跨进程一致性
+
+- `hd_softor_store.rs` 的 `with_tracker_result` 在进程缓存锁之外持有 `.neuink-cache/search/hd-softor-tracker.lock` 独占文件锁（`File::try_lock`）。每次调用从磁盘读取 tracker 并在锁内回写，避免进程内缓存覆盖另一进程的更新；`reset` 同样持锁。
+- 锁被另一进程占用时，本次检索用临时 tracker 继续并返回警告，不写文件；body 返回错误时仍不写文件/缓存（原有失败回滚测试继续通过）。
+- 验证：新增 `tracker_reads_fresh_disk_state_and_respects_a_foreign_file_lock`；`cargo test -p neuink-ipc --lib hd_softor_store` 7 项通过。
+- 影响：身份范围（visual/text/rerank）、失败回滚与跨进程锁均覆盖，P2 tracker 项完成；未做真实多进程 Tauri 验收，未部署 portable，未提交/推送。
+
+### 2026-12-28 P2 结构性遗留：缓存与诊断日志的跨进程锁
+
+- `neuink-search` 新增 `cache_lock::lock_target`：对目标旁的 `.lock` 文件发生 `try_lock`，被占用时返回 `VectorIndexIo`；语义索引快照、视觉索引快照与多向量缓存写入在写前持锁，释放后再原子替换目标。
+- IPC 的 `query_replay` 追加/轮转与 `feedback` 追加/清理也对各自 `.lock` 文件持锁，避免两个实例同时追加/删除日志造成丢行或互相覆盖。新增测试 `cache_lock::tests::lock_target_rejects_a_second_writer_until_release`。
+- 验证：`cargo test -p neuink-search --lib` 252 项通过；`query_replay` 3 项、`commands::feedback` 2 项通过；`cargo test -p neuink-workspace --lib` 315 项、`hd_softor_store` 7 项通过（前序轮次）。
+- 多进程文件保护项完成（核心工作区写入、搜索派生索引快照、诊断/反馈日志、tracker 文件均有 OS 文件锁）；模型权重等只读静态文件不在保护范围。仍未做真实双进程 Tauri 并发验收，未部署 portable，未提交/推送。
+
+### 2026-12-28 P2 自适应检索：低置信路由遥测
+
+- `RoutingStage` 新增 `text_top_score`、`text_score_gap`、`visual_top_score`、`visual_score_gap`（基于已有 `entry_scores_from`/`parent_entry_scores`，只读，不参与排序）；`UnifiedSearchResponse` 以可选字段输出，`retrieval-probe` 与 query replay 同步记录。
+- 验证：`cargo test -p neuink-search --lib unified_retrieval` 25 项通过；`query_replay` 3 项；`cargo check -p neuink-ipc --all-targets` 通过；前端 tsc 通过。
+- 低置信触发项仍为待办：仅补了 live telemetry 字段，尚未启用选择性二次检索；未提交、未推送。
+
+### 2026-12-28 P2 自适应检索：规划文本指标（round 66）
+
+- 新增 `D:\dev\neuink-bench\tools\evaluate-planning-text-metrics.py`，基于现有 `plans-siliconflow-<split>.json` 生成 `planning-metrics-v2.json/md`（无新模型调用）。
+- select/gate/test：english_query 存在率 46.59/44.97/46.15%，english token recall 91.84/91.01/91.21%，≥0.8 比例 82.08/80.95/80.74%，数字保留率 100/100/90%，task token recall 57.14/50.00/68.60%，original_question 逐字保留 100%，单篇非法 target 0。
+- 限制：非检索效果指标，planner 不产出 routing_question；多目标/跨论文/全局/多跳检索与 prompt/模型对比臂仍缺；该项保持未勾选，未改提示词/模型。
+
+### 2026-12-28 P2 规划指标：模型对比小样本（round 67）
+
+- 用相同 prompt 在 50 条 Qasper-v2 select 查询上运行 `Qwen/Qwen2.5-7B-Instruct`（SiliconFlow；50/50 planned，平均 2.04 attempts，166.6s），并与既有 DeepSeek-V4.1-Flash 同 50 条子集比较。
+- DeepSeek english_query 覆盖 40% vs Qwen 2%；english token recall 90.83% vs 100%（Qwen 仅 1 题）；两者 original_question 100% 保留、非法 target 0。任务拆解样本仅 1 题（Qwen），不能外推。
+- 脚本扩展 `--plans-file` / `--ids-from`；新增 `planning-metrics-v3-{qwen25,deepseek}-50.json/md` 与报告 `p2-planning-metrics-model-arm-round67.md`。规划项仍待办（缺 prompt 对照、跨论文/全局/多目标检索效果）。
+
+### 2026-12-28 P2 验证报告：检索质量与工具使用分离
+
+- 新增 `scripts/retrieval/build-validation-report.mjs`，从本地冻结的 bench 产物生成 `docs/development/rag-validation-report.md`；不调用模型，不写其他路径。
+- 报告 A 节：Qasper-v2 select H1 检索 overall nDCG@10 0.49657 / R@10 0.67828 / MRR@10 0.49677，body 0.51024/0.70567，float 0.22143/0.40244；Qasper 单篇 scope 文档召回按构造记为 1（非经验路由），另列外部 HotpotQA fullwiki BM25 title+body 文档路由基线 R@10 38.13%。
+- 报告 B 节：assistant live replay 1/1、marker validity 3/3、答案文本启发式拒答/limitation 0/1（明确不是不可答题基准）；C 节附规划文本指标。引用正确率仍为 source-key marker 级。
+- 报告为本地生成，未接入 `.github/workflows/branch-validation.yml` 门禁；拒答率缺不可答题集。该项按“报告接入”勾选。
+
+### 2026-12-28 P2 定向路由：视觉意图启发式 Qasper83 评测
+
+- bench 新增 `visual-intent-eval` 二进制，直接调用生产 `question_has_visual_intent` 评分 Qasper83 冻结协议（43 visual questions + 40 nonvisual controls）。
+- 结果：visual 命中 0/43（recall 0.00%），controls 误报 0/40，accuracy 48.19%；该启发式只识别显式 figure/table 词，无法识别问题文本未提视觉词、答案位于图表的视觉问题。
+- 结论：图像/表格查询路由仍需独立分类器/语义信号；本轮未改产品行为，section/segment 定向重试、跨语言改写对照仍未做；该项保持未勾选。报告见 `p2-targeted-retry-rewrite-routing-round69.md`。
+
+### 2026-12-28 P2 claim-level 引用：句子归因基础
+
+- 新增 `claimCitations.ts`（`splitClaimSentences` / `claimCitationAudit`）：忽略 fenced code、剥离列表前缀后切分中英文句子，把 `[S#]` 标记归属到句子并区分有效/无效标记；`claimCitations.test.ts` 2 项通过。
+- 验证报告脚本新增 sentence-level citation coverage；现有 live replay 答案 3/6 句有有效标记（50%），marker validity 3/3。
+- 未做源内容语义 entailment、标注集 precision/recall、answerVerification 强制修正或二次检索；claim-level 项保持未勾选。
+
+### 2026-12-28 P2 低置信触发：选择性触发决策
+
+- 不启用通用二轮检索；唯一保留的选择性触发是 `CarrierEmptyFallback`（carrier 缩窄池为空时才重试无 carrier 查询），已有测试覆盖。
+- top1 score/gap/rel_gap 阈值按 round 27 审计否决；证据不足走 limitation、答案证据失败走 correction；telemetry 已由 round 65 接入，供 live 数据再评估。
+- 报告 `p2-low-confidence-trigger-decision-round71.md`；P2 低置信触发项按“不默认多轮、仅保留可观测 carrier fallback”勾选。
+
+### 2026-12-28 P2 规划指标：always-english prompt 对照（round 72）
+
+- 同 50 条 select 查询、同 DeepSeek-V4.1-Flash，仅改 system prompt 为每个 plan/任务必须提供 english_query：覆盖 40.00%→54.00%，token recall 90.83%→94.41%，≥0.8 75.00%→88.89%，attempts mean 1.98→2.00，0 fallback，original_question/非法 target 不变。
+- 仅 50 题文本保真度对照，未测检索效果；模型仍未 100% 遵守该要求；未改默认提示词/模型；规划项保持未勾选。报告 `p2-planning-prompt-arm-round72.md`。
+
+### 2026-12-28 P2 entry/UID 融合评估决策（round 73）
+
+- 复核 entry 级融合与 tracker schema 2；Qasper83 单篇集无法做 entry-vs-UID 路由反事实，仅能观察 page/asset 级视觉融合差异（Visual-Page nDCG@10 0.42388/recall@25 0.90729 vs Visual-Asset 0.42794/0.88721；无视觉 0.42059/0.81269）。
+- 决策：保持 entry 级融合与现有 schema；UID 级需多论文/多目标评测与 tracker 迁移，另行设计。P2 entry/UID 项按评估完成勾选，无产品改动。
+
+### 2026-12-28 P2 跨语言改写小样本评测（round 74）
+
+- 同一 50 条 Qasper-v2 select 问题经 DeepSeek-V4.1-Flash 译为中文后，用默认 planner 生成 plan（50/50 planned，平均 2.00 attempts，125.7s）；与原始英文输入对比。
+- 中文输入 english_query 覆盖 56.00% vs 40.00%，但相对原始英文问题的 token recall 77.74% vs 90.83%（≥0.8：60.71% vs 75.00%）；样本无数字查询，数字保留率不可用。
+- 仅文本保真度/模型翻译样本，不测跨语言检索效果；未改默认提示词；section/segment 定向重试、独立视觉分类器、HyDE/多查询对照仍缺；该项保持未勾选。报告 `p2-cross-lingual-rewrite-round74.md`。
+
+### 2026-12-28 P2 规划指标：评估收口（round 75）
+
+- 汇总 Qasper 三 split 的规划指标、v2 英文/任务文本保真度、Qwen 模型臂、always-english prompt 臂与中文翻译改写臂；来源分别为 round 35/66/67/72/74 报告与 `planning-metrics-v*.json`。
+- planner 不输出 routing_question；multi_target 仅 1/1/3 题、dependent_multihop 仅 test 1 题，cross_paper/global 无冻结金标切片；不将文本保真度当作检索效果，也不混入不同规划器的 Hotpot/DAPR 结果。
+- 决策：指标与对照臂不足以支持调整生产默认提示词/模型，保持现状；额外切片列为后续研究。P2 规划项按“指标/对照臂建立、无生产调整”勾选；报告 `p2-planning-metrics-status-round75.md`。
+
+### 2026-12-28 P2 定向重试/改写/路由：评估收口（round 76）
+
+- 汇总：Qasper83 视觉意图启发式 0/43 召回（显式关键词只覆盖显式 figure/table 提及）；中文翻译输入提高 english_query 覆盖（56% vs 40%）但降低相对英文原问的 token recall（77.74% vs 90.83%）。
+- section/segment 定向重试无实现，HyDE/多查询扩展无实现/对照实验；无离线收益证据，不启用。
+- 决策：不改默认路由/改写行为；P2 定向重试/改写/路由项按“评估完成、无默认行为调整”勾选；报告 `p2-targeted-retry-rewrite-routing-decision-round76.md`。
+
+### 2026-12-28 P2 claim-level 引用：收口决策（round 77）
+
+- 已完成句子切分/标记归因（`claimCitations.ts`，2 项测试）与报告 sentence-level coverage（live 答案 3/6 句含有效标记）。
+- 不启用强制语义支持检查：source quote 约 240 字符且截断（live [S2] quote 缺 `+3.1`）；中文答案/英文 quote 无跨语言蕴含模型；无 claim→source 标注集，词面重叠会假阳性。保留原有 marker/URL 契约、工具校验与无证据 limitation answer，不新增 claim 级修正或二次检索。
+- P2 claim-level 项按“基础归因与报告指标完成、语义强制检查暂不启用”勾选；报告 `p2-claim-level-citation-decision-round77.md`。至此 P2 待办项全部有结论。

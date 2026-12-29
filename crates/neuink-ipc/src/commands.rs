@@ -29,6 +29,7 @@ pub mod pdf_parse_queue;
 mod pdf_parse_queue_tests;
 pub mod pdf_reader;
 pub mod pdf_text;
+pub mod feedback;
 pub mod recommendations;
 pub mod research;
 pub mod sciverse;

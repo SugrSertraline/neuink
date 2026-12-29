@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::PathBuf,
@@ -25,6 +25,7 @@ use tauri::Manager;
 use super::embedding_resources::{embedding_model_dir, rerank_model_dir};
 
 pub mod unified;
+pub mod query_replay;
 pub mod hd_softor_store;
 pub mod rerank_stage;
 mod multivector_stage;
@@ -34,6 +35,7 @@ pub mod recommended_rerank_models;
 pub mod recommended_visual_models;
 pub mod recommended_text_models;
 pub mod visual_qwen;
+pub mod visual_rerank;
 pub mod visual_runtime;
 mod visual_process;
 #[cfg(test)]
@@ -341,6 +343,8 @@ struct PreparedSearch {
     /// Per-request query-vector memoization so routing, evidence, and chapter
     /// supplementation never re-embed the same query string twice.
     query_vectors: Mutex<HashMap<String, Vec<f32>>>,
+    /// Sparse reference targets per entry, built only when reference expansion is requested.
+    reference_targets: BTreeMap<String, Vec<String>>,
 }
 
 impl PreparedSearch {
@@ -364,6 +368,7 @@ fn prepare_search(
     root: &PathBuf,
     segments_only: bool,
     needs_semantic: bool,
+    needs_references: bool,
 ) -> Result<PreparedSearch, String> {
     let (options, include) = search_scope_options(segments_only);
     let workspace = Workspace::open(root).map_err(|e| e.to_string())?;
@@ -371,6 +376,11 @@ fn prepare_search(
     let records = workspace
         .collect_search_records(options.clone())
         .map_err(|e| e.to_string())?;
+    let reference_targets = if needs_references {
+        collect_reference_targets(&records)
+    } else {
+        BTreeMap::new()
+    };
     let documents = records
         .iter()
         .cloned()
@@ -426,7 +436,50 @@ fn prepare_search(
         surrounding_contexts,
         visual_page_segments,
         query_vectors: Mutex::new(HashMap::new()),
+        reference_targets,
     })
+}
+
+/// Builds the sparse reference map from prepared records: each entry's title is matched
+/// inside the other entries' segment text. Only entries with non-empty segment text take
+/// part in body matching.
+fn collect_reference_targets(
+    records: &[WorkspaceSearchRecord],
+) -> BTreeMap<String, Vec<String>> {
+    let mut entries: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    for record in records {
+        let entry = record.entry_id.as_str().to_string();
+        let slot = entries
+            .entry(entry)
+            .or_insert_with(|| (record.entry_title.clone(), Vec::new()));
+        if slot.0.trim().is_empty() {
+            slot.0 = record.entry_title.clone();
+        }
+        if record.kind == WorkspaceSearchRecordKind::Segment && !record.text.trim().is_empty() {
+            slot.1.push(record.text.clone());
+        }
+    }
+    let owned = entries
+        .into_iter()
+        .map(|(entry_id, (title, parts))| (entry_id, title, parts.join("\n")))
+        .collect::<Vec<_>>();
+    let documents = owned
+        .iter()
+        .map(
+            |(entry_id, title, text)| neuink_search::reference_expansion::ReferenceDocument {
+                entry_id: entry_id.as_str(),
+                title: title.as_str(),
+                text: text.as_str(),
+            },
+        )
+        .collect::<Vec<_>>();
+    neuink_search::reference_expansion::extract_references(
+        &documents,
+        neuink_search::reference_expansion::ReferenceExtractionConfig::default(),
+    )
+    .into_iter()
+    .map(|(entry, targets)| (entry, targets.into_iter().collect::<Vec<_>>()))
+    .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -552,7 +605,7 @@ fn run_search_bundle(
     if primary.is_empty() {
         return Err("query is required".into());
     }
-    let prepared = prepare_search(provider, &root, segments_only, mode != SearchMode::Keyword)?;
+    let prepared = prepare_search(provider, &root, segments_only, mode != SearchMode::Keyword, false)?;
     run_single_query(
         &prepared,
         &primary,
@@ -589,6 +642,7 @@ fn run_segments_single(
         &request.root,
         true,
         request.mode != SearchMode::Keyword,
+        false,
     )?;
     let recalled = run_single_query(
         &prepared,
@@ -798,7 +852,7 @@ fn run_segments_batch(
     let items = collect_segments_batch(
         tasks,
         |needs_semantic| {
-            let prepared = prepare_search(provider, &root, true, needs_semantic)?;
+            let prepared = prepare_search(provider, &root, true, needs_semantic, false)?;
             surrounding_contexts = Some(prepared.surrounding_contexts.clone());
             Ok(prepared)
         },
@@ -2134,6 +2188,8 @@ fn search_document(record: WorkspaceSearchRecord) -> Option<SearchDocument> {
                 section_path: record.section_path,
                 section_role: record.section_role,
                 segment_type: record.segment_type,
+                asset_path: record.asset_path,
+                visual_group_id: record.visual_group_id,
             },
             target,
             title: record.title,
@@ -2704,6 +2760,69 @@ mod tests {
     }
 
     #[test]
+    fn prepared_search_collects_reference_targets_only_when_requested() {
+        use neuink_domain::{PdfParseStatus, SegmentType, SourceSegment};
+        use neuink_workspace::Workspace;
+
+        let root = std::env::temp_dir().join(format!(
+            "neuink-search-reference-expansion-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let workspace = Workspace::create(&root).expect("workspace");
+        let alpha = workspace.create_entry("Alpha").expect("entry");
+        let beta = workspace.create_entry("Graph Retrieval").expect("entry");
+        for (index, (entry, text)) in [
+            (&alpha, "We compare against Graph Retrieval in this section."),
+            (&beta, "Graph Retrieval is a retrieval method."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let paper = root.join(format!("paper-{index}.pdf"));
+            fs::write(&paper, format!("%PDF-1.7\n{index}")).expect("pdf");
+            workspace.import_pdf(&entry.id, &paper).expect("import pdf");
+            for status in [
+                PdfParseStatus::Queued,
+                PdfParseStatus::Uploading,
+                PdfParseStatus::Uploaded,
+                PdfParseStatus::Parsing,
+                PdfParseStatus::Succeeded,
+            ] {
+                workspace
+                    .set_pdf_parse_state(&entry.id, status, None)
+                    .expect("parse state");
+            }
+            let segments = [SourceSegment::new(
+                SegmentType::Paragraph,
+                0,
+                None,
+                text.to_string(),
+            )];
+            workspace.write_segments(&entry.id, &segments).expect("segments");
+        }
+        let model_dir = root.join("missing-model");
+        let provider: Arc<dyn EmbeddingProvider> =
+            Arc::new(FastEmbedProvider::from_model_dir(model_dir.clone()));
+        let off = super::prepare_search(provider.clone(), &root, true, false, false)
+            .expect("prepared without references");
+        assert!(off.reference_targets.is_empty());
+        let on = super::prepare_search(provider, &root, true, false, true)
+            .expect("prepared with references");
+        let alpha_id = alpha.id.as_str().to_string();
+        let beta_id = beta.id.as_str().to_string();
+        assert_eq!(
+            on.reference_targets.get(&alpha_id).map(Vec::as_slice),
+            Some([beta_id.clone()].as_slice())
+        );
+        assert!(!on.reference_targets.contains_key(&beta_id));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn stale_same_model_cache_is_an_incremental_update() {
         use neuink_search::EmbeddingProviderStatus;
         use neuink_workspace::Workspace;
@@ -3067,6 +3186,8 @@ mod tests {
             section_role: None,
             caption: None,
             translation: None,
+            asset_path: None,
+            visual_group_id: None,
         }
     }
 
@@ -3128,6 +3249,7 @@ mod tests {
             surrounding_contexts: Arc::new(neuink_search::SegmentContextMap::default()),
             visual_page_segments: Arc::new(neuink_search::VisualPageSegments::default()),
             query_vectors: std::sync::Mutex::new(std::collections::HashMap::new()),
+            reference_targets: std::collections::BTreeMap::new(),
         }
     }
 
@@ -3314,7 +3436,47 @@ mod tests {
             section_role: None,
             caption: None,
             translation: None,
+            asset_path: None,
+            visual_group_id: None,
         }
+    }
+
+    #[test]
+    fn search_document_exposes_visual_asset_location() {
+        let mut record = record("paper-a", "table body");
+        record.kind = WorkspaceSearchRecordKind::Segment;
+        record.segment_uid = Some(SegmentUid::from_string("seg-table"));
+        record.page_idx = Some(2);
+        record.segment_type = Some(SegmentType::Table);
+        record.asset_path = Some("images/table.jpg".to_string());
+        record.visual_group_id = Some("visual-table-p2".to_string());
+
+        let document = super::search_document(record).expect("segment document");
+        assert_eq!(document.source.asset_path.as_deref(), Some("images/table.jpg"));
+        assert_eq!(
+            document.source.visual_group_id.as_deref(),
+            Some("visual-table-p2")
+        );
+        assert_eq!(document.source.page_idx, Some(2));
+        assert_eq!(document.source.segment_type, Some(SegmentType::Table));
+    }
+
+    #[test]
+    fn reference_targets_match_titles_in_segment_text() {
+        let mut source = record("entry-a", "Alpha");
+        source.kind = WorkspaceSearchRecordKind::Segment;
+        source.entry_title = "Alpha".to_string();
+        source.text = "We compare against Graph Retrieval in this section.".to_string();
+        let mut target = record("entry-b", "Graph Retrieval");
+        target.kind = WorkspaceSearchRecordKind::Segment;
+        target.text = "Graph Retrieval is a retrieval method.".to_string();
+
+        let targets = super::collect_reference_targets(&[source, target]);
+        assert_eq!(
+            targets.get("entry-a").map(Vec::as_slice),
+            Some(["entry-b".to_string()].as_slice())
+        );
+        assert!(!targets.contains_key("entry-b"));
     }
 }
 
@@ -3367,6 +3529,17 @@ fn read_semantic_disk_cache_status(path: &PathBuf) -> Option<SemanticDiskCacheSt
     })
 }
 
+/// Status view of the optional visual reranker. The API key is never returned.
+#[derive(Debug, serde::Serialize)]
+pub struct VisualRerankSettingsState {
+    pub enabled: bool,
+    pub has_api_key: bool,
+    pub endpoint: Option<String>,
+    pub model: String,
+    pub top_candidates: usize,
+    pub timeout_ms: u64,
+}
+
 /// Which visual encoder is configured. The Qwen service is the only encoder this build
 /// runs; a stored retired value is reported so the settings screen can explain it.
 #[derive(Debug, serde::Serialize)]
@@ -3380,6 +3553,8 @@ pub struct VisualEmbeddingSettingsState {
     pub fusion: neuink_config::VisualFusionSettings,
     /// `on_demand` or `manual`; the local service starts itself when the policy allows.
     pub startup: &'static str,
+    /// Optional cross-encoder rerank of the top visual candidates.
+    pub rerank: VisualRerankSettingsState,
 }
 
 impl VisualEmbeddingSettingsState {
@@ -3394,6 +3569,18 @@ impl VisualEmbeddingSettingsState {
             timeout_ms: settings.timeout_ms,
             fusion: settings.fusion,
             startup: settings.startup.as_str(),
+            rerank: VisualRerankSettingsState {
+                enabled: settings.rerank.enabled,
+                has_api_key: settings
+                    .rerank
+                    .api_key
+                    .as_deref()
+                    .is_some_and(|key| !key.trim().is_empty()),
+                endpoint: settings.rerank.endpoint.clone(),
+                model: settings.rerank.model.clone(),
+                top_candidates: settings.rerank.top_candidates,
+                timeout_ms: settings.rerank.timeout_ms,
+            },
         }
     }
 }
@@ -3419,6 +3606,11 @@ pub fn save_visual_embedding_settings<R: tauri::Runtime>(
     match merged.api_key.as_deref() {
         None => merged.api_key = saved.visual.api_key.clone(),
         Some("") => merged.api_key = None,
+        Some(_) => {}
+    }
+    match merged.rerank.api_key.as_deref() {
+        None => merged.rerank.api_key = saved.visual.rerank.api_key.clone(),
+        Some("") => merged.rerank.api_key = None,
         Some(_) => {}
     }
     merged.validate()?;
@@ -3452,6 +3644,7 @@ pub async fn search_unified<R: tauri::Runtime>(
     // the async worker or reqwest drops its runtime inside an async context and panics.
     let visual_settings = settings.clone();
     let multivector = saved.retrieval.multivector;
+    let query_replay = saved.retrieval.query_replay;
     let (rerank_settings, rerank_provider, scope_judge, listwise) = resolve_rerank(&app)?;
     tokio::task::spawn_blocking(move || {
         let visual_provider = if visual::has_visual_snapshot(&request.root) {
@@ -3463,11 +3656,13 @@ pub async fn search_unified<R: tauri::Runtime>(
             provider,
             visual_provider,
             fusion,
+            visual_settings.rerank.clone(),
             rerank_settings,
             rerank_provider,
             scope_judge,
             listwise,
             multivector,
+            query_replay,
             request,
         )
     })
@@ -3487,6 +3682,7 @@ pub async fn search_unified_batch<R: tauri::Runtime>(
     let fusion = settings.fusion;
     let visual_settings = settings.clone();
     let multivector = saved.retrieval.multivector;
+    let query_replay = saved.retrieval.query_replay;
     let (rerank_settings, rerank_provider, scope_judge, listwise) = resolve_rerank(&app)?;
     tokio::task::spawn_blocking(move || {
         let visual_provider = if visual::has_visual_snapshot(&request.root) {
@@ -3498,11 +3694,13 @@ pub async fn search_unified_batch<R: tauri::Runtime>(
             provider,
             visual_provider,
             fusion,
+            visual_settings.rerank.clone(),
             rerank_settings,
             rerank_provider,
             scope_judge,
             listwise,
             multivector,
+            query_replay,
             request,
         )
     })
@@ -3815,6 +4013,8 @@ pub fn save_rerank_settings<R: tauri::Runtime>(
 pub struct RetrievalSettingsState {
     pub unified: bool,
     pub multivector: neuink_config::MultivectorPoolSettings,
+    pub query_replay: bool,
+    pub local_feedback: bool,
 }
 
 #[tauri::command]
@@ -3825,6 +4025,8 @@ pub fn get_retrieval_settings<R: tauri::Runtime>(
     Ok(RetrievalSettingsState {
         unified: settings.unified,
         multivector: settings.multivector,
+        query_replay: settings.query_replay,
+        local_feedback: settings.local_feedback,
     })
 }
 
@@ -3840,6 +4042,8 @@ pub fn save_retrieval_settings<R: tauri::Runtime>(
     Ok(RetrievalSettingsState {
         unified: saved.retrieval.unified,
         multivector: saved.retrieval.multivector,
+        query_replay: saved.retrieval.query_replay,
+        local_feedback: saved.retrieval.local_feedback,
     })
 }
 

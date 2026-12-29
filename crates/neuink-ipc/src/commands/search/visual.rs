@@ -35,6 +35,17 @@ const VISUAL_QUERY_CACHE_LIMIT: usize = 256;
 pub(super) const VISUAL_REASON_MODEL_UNAVAILABLE: &str = "model_unavailable";
 pub(super) const VISUAL_REASON_INDEX_MISSING: &str = "index_missing";
 
+/// Per-image and total raw-byte budgets for one rerank request. MinerU asset crops are
+/// small, but rendered 110-DPI PDF pages are not; an unbounded request would become a
+/// multi-megabyte upload. Exceeding a budget fails open to the cosine order.
+const RERANK_IMAGE_BUDGET_BYTES: usize = 2 * 1024 * 1024;
+const RERANK_REQUEST_BUDGET_BYTES: usize = 12 * 1024 * 1024;
+
+fn fits_rerank_budget(used: usize, next: usize) -> bool {
+    next <= RERANK_IMAGE_BUDGET_BYTES
+        && used.saturating_add(next) <= RERANK_REQUEST_BUDGET_BYTES
+}
+
 #[derive(Debug, Deserialize)]
 pub struct GetVisualIndexStatusRequest {
     pub root: PathBuf,
@@ -103,6 +114,9 @@ pub struct VisualChannel {
     provider: Arc<dyn VisualEmbeddingProvider>,
     index: Option<Arc<VisualSearchIndex>>,
     identity: Option<String>,
+    root: PathBuf,
+    /// Optional visual cross-encoder and its candidate count.
+    rerank: Option<(Arc<dyn neuink_search::VisualRerankProvider>, usize)>,
 }
 
 impl VisualChannel {
@@ -140,6 +154,124 @@ impl VisualRecall for VisualChannel {
         let identity = self.identity.clone().unwrap_or_default();
         let vector = query_vector(self.provider.as_ref(), &identity, question)?;
         index.search(&vector, entries, limit)
+    }
+
+    fn recall_image(
+        &mut self,
+        image: &[u8],
+        entries: &[String],
+        limit: usize,
+    ) -> neuink_search::SearchResult<Vec<VisualScore>> {
+        if !self.status.is_ready() || entries.is_empty() || limit == 0 || image.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(index) = self.index.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let identity = self.identity.clone().unwrap_or_default();
+        let vector = image_query_vector(self.provider.as_ref(), &identity, image)?;
+        index.search(&vector, entries, limit)
+    }
+
+    fn rerank_scores(
+        &mut self,
+        query: &str,
+        scores: &mut Vec<VisualScore>,
+    ) -> neuink_search::VisualRerankOutcome {
+        let Some((provider, top_candidates)) = self.rerank.clone() else {
+            return neuink_search::VisualRerankOutcome::Off;
+        };
+        if !self.status.is_ready() || scores.len() < 2 {
+            return neuink_search::VisualRerankOutcome::Off;
+        }
+        let binding = neuink_search::parse_binding(query);
+        let intent = neuink_search::question_has_visual_intent(query, None, &binding);
+        if !intent {
+            return neuink_search::VisualRerankOutcome::Off;
+        }
+        let top = scores.len().min(top_candidates.max(1));
+        let Some(images) = self.load_candidate_images(&scores[..top]) else {
+            return neuink_search::VisualRerankOutcome::Unavailable;
+        };
+        let reranked = match provider.rerank_images(query, &images) {
+            Ok(values)
+                if values.len() == top
+                    && values.iter().all(|value| value.is_finite()) =>
+            {
+                values
+            }
+            _ => return neuink_search::VisualRerankOutcome::Unavailable,
+        };
+        let mut window_scores: Vec<f32> = scores[..top].iter().map(|score| score.score).collect();
+        window_scores.sort_by(|left, right| right.total_cmp(left));
+        let mut order: Vec<usize> = (0..top).collect();
+        order.sort_by(|&left, &right| {
+            reranked[right]
+                .total_cmp(&reranked[left])
+                .then(left.cmp(&right))
+        });
+        let mut next = Vec::with_capacity(scores.len());
+        for (rank, &index) in order.iter().enumerate() {
+            let mut item = scores[index].clone();
+            item.score = window_scores[rank];
+            next.push(item);
+        }
+        next.extend(scores[top..].iter().cloned());
+        *scores = next;
+        neuink_search::VisualRerankOutcome::Applied
+    }
+}
+
+impl VisualChannel {
+    /// Loads the bytes for each candidate: MinerU asset bytes from the entry ZIP, or a
+    /// rasterized PDF page. Missing bytes keep the original cosine order.
+    fn load_candidate_images(&self, candidates: &[VisualScore]) -> Option<Vec<Vec<u8>>> {
+        let workspace = Workspace::open(&self.root).ok()?;
+        let mut asset_requests: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for score in candidates {
+            if let Some(path) = score.parent_id.strip_prefix("asset:") {
+                asset_requests
+                    .entry(score.entry_id.clone())
+                    .or_default()
+                    .push(path.to_string());
+            } else if !score.parent_id.starts_with("page:") {
+                return None;
+            }
+        }
+        let mut asset_bytes: BTreeMap<(String, String), Vec<u8>> = BTreeMap::new();
+        for (entry, paths) in asset_requests {
+            let entry_id = EntryId::from_string(entry.clone());
+            let fetched = workspace
+                .entry_assets_bytes_batch(&entry_id, &paths)
+                .ok()?;
+            for (path, bytes) in fetched {
+                asset_bytes.insert((entry.clone(), path), bytes);
+            }
+        }
+        let mut page_bytes: BTreeMap<(String, u32), Vec<u8>> = BTreeMap::new();
+        let mut images = Vec::with_capacity(candidates.len());
+        let mut used_bytes = 0usize;
+        for score in candidates {
+            let bytes = if let Some(path) = score.parent_id.strip_prefix("asset:") {
+                asset_bytes.remove(&(score.entry_id.clone(), path.to_string()))?
+            } else {
+                let page = score.page_idx?;
+                let key = (score.entry_id.clone(), page);
+                if !page_bytes.contains_key(&key) {
+                    let entry_id = EntryId::from_string(score.entry_id.clone());
+                    let pdf = workspace.entry_pdf_path(&entry_id).ok()?;
+                    let rendered = super::page_render::render_page(&pdf, page).ok()?;
+                    page_bytes.insert(key.clone(), rendered);
+                }
+                page_bytes.get(&key)?.clone()
+            };
+            if !fits_rerank_budget(used_bytes, bytes.len()) {
+                return None;
+            }
+            used_bytes = used_bytes.saturating_add(bytes.len());
+            images.push(bytes);
+        }
+        Some(images)
     }
 }
 
@@ -454,16 +586,33 @@ fn build_provider(settings: &VisualEmbeddingSettings) -> Arc<dyn VisualEmbedding
 }
 
 /// Opens the channel by inspection only: no encoding, no writes, no network.
+#[cfg(test)]
 pub(super) fn visual_channel(
     root: &PathBuf,
     provider: Arc<dyn VisualEmbeddingProvider>,
 ) -> VisualChannel {
+    visual_channel_with_rerank(
+        root,
+        provider,
+        &neuink_config::VisualRerankSettings::default(),
+    )
+}
+
+pub(super) fn visual_channel_with_rerank(
+    root: &PathBuf,
+    provider: Arc<dyn VisualEmbeddingProvider>,
+    visual_rerank: &neuink_config::VisualRerankSettings,
+) -> VisualChannel {
     super::page_render::bind_from_env();
+    let rerank = super::visual_rerank::provider_for(visual_rerank)
+        .map(|provider| (provider, visual_rerank.top_candidates));
     let unavailable = |reason: &'static str| VisualChannel {
         status: VisualChannelStatus::Unavailable(reason),
         provider: provider.clone(),
         index: None,
         identity: None,
+        root: root.clone(),
+        rerank: rerank.clone(),
     };
     if provider.status().provider == FAST_INDEX_MISSING_PROVIDER {
         return unavailable(VISUAL_REASON_INDEX_MISSING);
@@ -495,6 +644,8 @@ pub(super) fn visual_channel(
                 provider,
                 index: Some(index),
                 identity: Some(identity),
+                root: root.clone(),
+                rerank: rerank.clone(),
             };
         }
     }
@@ -523,6 +674,8 @@ pub(super) fn visual_channel(
                 provider,
                 index: Some(index),
                 identity: Some(identity),
+                root: root.clone(),
+                rerank: rerank.clone(),
             }
         }
         _ => unavailable(VISUAL_REASON_INDEX_MISSING),
@@ -1122,6 +1275,38 @@ impl Drop for InFlightGuard {
     }
 }
 
+fn image_query_vector(
+    provider: &dyn VisualEmbeddingProvider,
+    identity: &str,
+    image: &[u8],
+) -> neuink_search::SearchResult<Vec<f32>> {
+    let digest = blake3::hash(image).to_hex();
+    let key = format!("{identity}\u{1f}image:{digest}");
+    if let Ok(cache) = query_cache().lock() {
+        if let Some(vector) = cache.get(&key) {
+            return Ok(vector.clone());
+        }
+    }
+    if visual_query_on_cooldown(identity) {
+        return Err(visual_query_cooldown_error());
+    }
+    match provider.embed_query_image(image) {
+        Ok(vector) => {
+            if let Ok(mut cache) = query_cache().lock() {
+                if cache.len() >= VISUAL_QUERY_CACHE_LIMIT {
+                    cache.clear();
+                }
+                cache.insert(key, vector.clone());
+            }
+            Ok(vector)
+        }
+        Err(error) => {
+            note_visual_query_failure(identity);
+            Err(error)
+        }
+    }
+}
+
 /// Encodes `question` via `provider` with both result caching and single-flight
 /// deduplication across concurrent sub-tasks sharing the same routing question.
 fn query_vector(
@@ -1273,6 +1458,8 @@ mod tests {
             provider: Arc::new(neuink_search::NoVisualProvider::default()),
             index: None,
             identity: None,
+            root: PathBuf::from("."),
+            rerank: None,
         };
         assert_eq!(channel.status_code(), "index_missing");
         assert!(!channel.status().is_ready());
@@ -1592,6 +1779,7 @@ mod tests {
             timeout_ms: 500,
             fusion: neuink_config::VisualFusionSettings::default(),
             startup: neuink_config::VisualServiceStartup::Manual,
+            rerank: neuink_config::VisualRerankSettings::default(),
         };
         let first = provider_for_query(&settings);
         assert!(!first.status().available);
@@ -1746,5 +1934,153 @@ mod tests {
         assert!(query_vector(&provider, &identity, "third").is_err());
         assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
         invalidate_provider_cache();
+    }
+
+    fn rerank_channel(
+        root: &PathBuf,
+        provider: Arc<dyn neuink_search::VisualRerankProvider>,
+        top_candidates: usize,
+    ) -> VisualChannel {
+        VisualChannel {
+            status: VisualChannelStatus::Ready,
+            provider: Arc::new(neuink_search::NoVisualProvider::default()),
+            index: None,
+            identity: Some("rerank-test".to_string()),
+            root: root.clone(),
+            rerank: Some((provider, top_candidates)),
+        }
+    }
+
+    fn rerank_scores_for(entry_id: &str) -> Vec<VisualScore> {
+        vec![
+            VisualScore {
+                entry_id: entry_id.to_string(),
+                parent_id: "asset:images/a.jpg".to_string(),
+                region: None,
+                score: 0.9,
+                page_idx: None,
+                segment_type: None,
+            },
+            VisualScore {
+                entry_id: entry_id.to_string(),
+                parent_id: "asset:images/b.jpg".to_string(),
+                region: None,
+                score: 0.5,
+                page_idx: None,
+                segment_type: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn visual_rerank_reorders_top_candidates_and_keeps_score_multiset() {
+        struct FakeReranker {
+            calls: std::sync::atomic::AtomicUsize,
+        }
+        impl neuink_search::VisualRerankProvider for FakeReranker {
+            fn rerank_images(
+                &self,
+                _query: &str,
+                images: &[Vec<u8>],
+            ) -> neuink_search::SearchResult<Vec<f32>> {
+                assert_eq!(images.len(), 2);
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(vec![0.1, 0.9])
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "neuink-visual-rerank-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let workspace = Workspace::create(&root).expect("workspace");
+        let entry = workspace.create_entry("Paper").expect("entry");
+        workspace
+            .write_mineru_output_zip(&entry.id, &zip_with_images(&["images/a.jpg", "images/b.jpg"]))
+            .expect("zip");
+        let fake = Arc::new(FakeReranker {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let provider: Arc<dyn neuink_search::VisualRerankProvider> = fake.clone();
+        let mut channel = rerank_channel(&root, provider, 2);
+        let mut scores = rerank_scores_for(entry.id.as_str());
+        assert_eq!(
+            channel.rerank_scores("what does the chart show?", &mut scores),
+            neuink_search::VisualRerankOutcome::Applied
+        );
+        assert_eq!(scores[0].parent_id, "asset:images/b.jpg");
+        assert_eq!(scores[1].parent_id, "asset:images/a.jpg");
+        assert_eq!(scores[0].score, 0.9);
+        assert_eq!(scores[1].score, 0.5);
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Without visual intent the reranker is not called and order stays untouched.
+        let mut plain = rerank_scores_for(entry.id.as_str());
+        assert_eq!(
+            channel.rerank_scores("what is the main result?", &mut plain),
+            neuink_search::VisualRerankOutcome::Off
+        );
+        assert_eq!(plain[0].parent_id, "asset:images/a.jpg");
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // A numbered Chinese carrier ("图3") is visual intent even without a generic word.
+        let mut numbered = rerank_scores_for(entry.id.as_str());
+        assert_eq!(
+            channel.rerank_scores("图3显示了什么？", &mut numbered),
+            neuink_search::VisualRerankOutcome::Applied
+        );
+        assert_eq!(fake.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rerank_payload_budget_rejects_oversized_images() {
+        assert!(fits_rerank_budget(0, RERANK_IMAGE_BUDGET_BYTES));
+        assert!(!fits_rerank_budget(0, RERANK_IMAGE_BUDGET_BYTES + 1));
+        assert!(fits_rerank_budget(RERANK_REQUEST_BUDGET_BYTES - 1, 1));
+        assert!(!fits_rerank_budget(RERANK_REQUEST_BUDGET_BYTES, 1));
+    }
+
+    #[test]
+    fn visual_rerank_failure_keeps_the_cosine_order() {
+        struct FailingReranker;
+        impl neuink_search::VisualRerankProvider for FailingReranker {
+            fn rerank_images(
+                &self,
+                _query: &str,
+                _images: &[Vec<u8>],
+            ) -> neuink_search::SearchResult<Vec<f32>> {
+                Err(neuink_search::SearchError::EmbeddingUnavailable(
+                    "timeout".to_string(),
+                ))
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "neuink-visual-rerank-fail-{}",
+            std::process::id()
+        ));
+        let workspace = Workspace::create(&root).expect("workspace");
+        let entry = workspace.create_entry("Paper").expect("entry");
+        workspace
+            .write_mineru_output_zip(&entry.id, &zip_with_images(&["images/a.jpg", "images/b.jpg"]))
+            .expect("zip");
+        let mut channel = rerank_channel(&root, Arc::new(FailingReranker), 2);
+        let mut scores = rerank_scores_for(entry.id.as_str());
+        let before = scores.clone();
+        assert_eq!(
+            channel.rerank_scores("what does the chart show?", &mut scores),
+            neuink_search::VisualRerankOutcome::Unavailable
+        );
+        assert_eq!(scores.len(), before.len());
+        for (left, right) in scores.iter().zip(before.iter()) {
+            assert_eq!(left.parent_id, right.parent_id);
+            assert_eq!(left.score, right.score);
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

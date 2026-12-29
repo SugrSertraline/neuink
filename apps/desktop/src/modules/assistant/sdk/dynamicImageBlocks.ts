@@ -150,6 +150,28 @@ export function extractAttachedImagesFromMessage(message: ModelMessage): Attache
   });
 }
 
+const IMAGE_EVIDENCE_TOOL_NAMES = new Set([
+  'search_library',
+  'read_segment_content',
+  'read_entry_assistant_context',
+  'read_context_reference'
+]);
+
+function collectImageIdsFromToolOutput(value: unknown, ids: Set<string>) {
+  if (Array.isArray(value)) {
+    for (const item of value) collectImageIdsFromToolOutput(item, ids);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'image_id') {
+      if (typeof item === 'string' && isSegmentImageId(item)) ids.add(item);
+    } else {
+      collectImageIdsFromToolOutput(item, ids);
+    }
+  }
+}
+
 export function extractConversationImageIds(
   history: readonly ConversationMessage[],
   currentImages?: readonly AssistantImageAttachment[],
@@ -158,6 +180,18 @@ export function extractConversationImageIds(
   const ids = new Set<string>();
   const addSegmentWorkspaceIds = (messages: readonly ModelMessage[] | undefined) => {
     for (const msg of messages ?? []) {
+      if (msg.role === 'tool' && Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          const toolPart = part as { toolName?: unknown; output?: unknown };
+          if (
+            typeof toolPart.toolName === 'string' &&
+            IMAGE_EVIDENCE_TOOL_NAMES.has(toolPart.toolName)
+          ) {
+            collectImageIdsFromToolOutput(toolPart.output, ids);
+          }
+        }
+        continue;
+      }
       if (msg.role !== 'user' || typeof msg.content !== 'string') continue;
       if (msg.providerOptions?.neuink?.context !== 'workspace_context') continue;
       const start = '<workspace_context>\n';

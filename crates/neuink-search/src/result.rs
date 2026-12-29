@@ -254,6 +254,12 @@ pub struct SearchDocumentSource {
     pub section_role: Option<CanonicalSectionRole>,
     #[serde(default)]
     pub segment_type: Option<SegmentType>,
+    /// Stored MinerU image path for a Figure/Table segment, when one exists.
+    #[serde(default)]
+    pub asset_path: Option<String>,
+    /// Parser visual group linking a figure/table with its caption/footnote.
+    #[serde(default)]
+    pub visual_group_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  Copy,
   FilePlus2,
   FileMinus2,
   FileDiff,
@@ -94,6 +95,7 @@ type ChatMessageProps = {
   onRejectNoteProposal?: (proposal: AssistantNoteProposal) => void;
   onRejectEntryMetaProposal?: (proposal: AssistantEntryMetaProposal) => void;
   onRejectTagProposal?: (proposal: AssistantTagProposal) => void;
+  onCopyAnswer?: (content: string) => void;
   onRetryAgentRun?: (question: string) => void;
 };
 
@@ -115,12 +117,24 @@ function ChatMessageComponent({
   onRejectNoteProposal,
   onRejectEntryMetaProposal,
   onRejectTagProposal,
+  onCopyAnswer,
   onRetryAgentRun
 }: ChatMessageProps) {
   const readingActions = useAssistantReading();
+  const [copied, setCopied] = useState(false);
   const messageParts = message.parts ?? [];
   const rawContent = message.content || textFromParts(messageParts);
   const content = message.role === 'assistant' ? visibleAssistantAnswer(rawContent) : rawContent;
+  const copyAnswer = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      onCopyAnswer?.(content);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard permission is optional; a failed copy records no feedback.
+    }
+  };
   const resolvedToolEvents =
     toolEvents.length > 0 ? toolEvents : toolEventsFromParts(messageParts);
   const diagrams = resolvedToolEvents.filter(event => event.status === 'done' && event.diagram);
@@ -174,12 +188,25 @@ function ChatMessageComponent({
       >
       <div className={`mb-2 flex min-w-0 items-center gap-2 ${message.role === 'user' ? 'justify-end' : 'justify-between'}`}>
         <span className="text-[11px] font-medium text-muted-foreground">{message.role === 'user' ? '你' : 'Neuink'}</span>
-        {message.role === 'assistant' && (content.trim() || diagrams.length > 0) && !streaming && readingActions ?
-          <Button size="xs" variant="outline" type="button" title="在工作区阅读完整回答，并点击证据查看原文"
-            className="border-primary/25 bg-primary/5 text-primary group-hover/reply:border-primary/50 group-hover/reply:bg-primary/10 group-focus-within/reply:border-primary/50"
-            onClick={() => readingActions.openReply({ ...message, content, source_links: sourceLinks, conversation_id: message.conversation_id })}>
-            <Maximize2 aria-hidden="true" />展开阅读
-          </Button> : null}
+        {message.role === 'assistant' && (content.trim() || diagrams.length > 0) && !streaming &&
+        (readingActions || (onCopyAnswer && content.trim())) ? (
+          <div className="flex items-center gap-1">
+            {onCopyAnswer && content.trim() ? (
+              <Button size="xs" variant="outline" type="button" title="复制回答"
+                onClick={() => void copyAnswer()}>
+                {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                {copied ? '已复制' : '复制'}
+              </Button>
+            ) : null}
+            {readingActions ? (
+              <Button size="xs" variant="outline" type="button" title="在工作区阅读完整回答，并点击证据查看原文"
+                className="border-primary/25 bg-primary/5 text-primary group-hover/reply:border-primary/50 group-hover/reply:bg-primary/10 group-focus-within/reply:border-primary/50"
+                onClick={() => readingActions.openReply({ ...message, content, source_links: sourceLinks, conversation_id: message.conversation_id })}>
+                <Maximize2 aria-hidden="true" />展开阅读
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {isPlanningRequest ? <div className="mb-1 text-[11px] text-muted-foreground">仅规划 · 只读</div> : null}
       {checkpointOnly && resolvedMemory ? <MemorySummary memory={resolvedMemory} /> : null}

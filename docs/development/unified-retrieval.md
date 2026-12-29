@@ -80,10 +80,12 @@
 
 ## 6. 当前边界与未启用项
 
-- 引用追加池：`neuink-search` 尚未包含引用抽取与扩池，`document_head` 只完成了头部选择。接入需要引用抽取器与独立的可重建引用索引。
+- 引用追加池：`neuink-search` 已包含 `reference_expansion` 抽取与追加 helper，`UnifiedSearchRequest.reference_expansion` 可显式开启；默认关闭。开启时基于条目标题在其它条目的 Segment 文本中做匹配，把 top-5 路由种子引用的条目追加到 routed 列表尾部（最多 8 个、受冻结 scope 过滤、不改原排序）。当前没有独立缓存/可重建引用索引。
 - 图表资产不再复制：`images/**` 直接从已存 `<entry>/mineru-output/full.zip` 读取（`entry_assets.rs` 只读），`asset_path` 与 ZIP 相对路径一致。此前的 `<entry>/assets/` 副本、`assets.manifest.json` 与 `backfill_entry_assets` 回填命令一并移除——老库与新建库行为一致，无需迁移。
 - 视觉索引只纳入 MinerU 图表资产，以及带 `Figure`、`Table` 或非空 `asset_path` 的 PDF 页。纯文字页和参考文献页不编码。页面与区域源来自原生 PDF，图表资产来自 MinerU，二者同进一个快照（`VisualSourceKind::{Page,Region,Figure,Table}`）。快照格式是 `NEVIS003` 二进制 `f32`，文件为 `visual-<namespace>.vectors.bin`，每条 2048 维向量约 8 KB。旧的 v2 `.vectors.json` 仍可读取，下次成功写入时升级为二进制并删除旧文件。页面与区域共享同一 `parent`（`page:{idx}`），所以一页只投一票，region 只用来取最大分；资产按 `asset:images/...` 独立投票。页面由桌面进程通过 PDFium 渲染，图片发送到本地或远程编码服务；产品不保存页面位图。已编码的 key 只读文件头判断，缺失源才解压或渲染。
 - 视觉通道固定使用 Qwen3-VL-Embedding-2B，两种运行方式：`qwen_local`（默认 `http://127.0.0.1:8765`）与 `qwen_api`（https + 密钥）。随包 fastembed 视觉编码已停用，旧设置值仍可反序列化但会被拒绝并提示改选。索引 namespace 由服务上报的模型身份派生。`prepare_visual_search_index` 编码一次、查询只读快照；服务不可达或快照不匹配时固定报 `model_unavailable`/`index_missing` 并退回文本通道。
+- 视觉重排（可选，默认关闭）：`visual.rerank` 指向托管多模态 rerank 服务（默认模型名 `Qwen/Qwen3-VL-Reranker-8B`），开启后只对带视觉意图的纯文本查询的前 `top_candidates`（默认 10）视觉候选重排——候选图片来自 MinerU 资产或 PDF 页渲染，查询文本与图片一起发送到所配置的 endpoint（隐私提示见设置页）。窗口内按 reranker 分数重排并把原窗口 cosine 分数集合按降序重新赋值（分数分布不变），窗口外顺序与分数不变；失败、超时或图片缺失时保持原视觉顺序并记录 `visual_rerank_unavailable`。`UnifiedSearchResponse.visual_rerank_used` 取值 `off|applied|unavailable`；图片查询路径不重排。真实 API 启用前需用户显式在设置页打开，并知悉每次查询约增加 1.7–8.8 秒延迟。
+- 查询重放记录（可选，默认关闭）：`RetrievalSettings.query_replay` 开启后，每条组合检索在 `<workspace>/.neuink-cache/search/query-replay.jsonl` 追加一条 schema 1 的 JSONL，记录请求元数据、`hybrid_policy=legacy`、完整 fusion 设置、limits、脱敏 rerank/multivector 配置、路由/融合权重/降级、每任务 rerank/pool 标记与 top10 命中定位。不保存片段正文、API key 或查询图像字节；单文件 8 MiB 上限并轮转 `.1` 备份，写入失败只告警、不影响检索。设置页在“检索路径”分组提供开关。
 - 真实布局 crop（替代几何四等分）尚未接入；重排阶梯中的启发式字段覆盖可选，默认关闭。
 - 宿主开关由 `qna.ts` 读取；新工作区默认启用组合检索（旧 `settings.json` 若显式保存 `"unified": false` 仍保留原值），前端设置页不再暴露旧路径切换开关。
 

@@ -50,7 +50,15 @@ const base = {
     gate: { min_head_entries: 3, max_snippet_overlap: 2 },
     hd_softor: hdSoftor
   },
-  startup: 'on_demand' as const
+  startup: 'on_demand' as const,
+  rerank: {
+    enabled: false,
+    has_api_key: false,
+    endpoint: null,
+    model: 'Qwen/Qwen3-VL-Reranker-8B',
+    top_candidates: 10,
+    timeout_ms: 12000
+  }
 };
 
 const qwenModel = {
@@ -274,5 +282,66 @@ describe('VisualSettingsSection', () => {
     render(<VisualSettingsSection active root="/lib" />);
     fireEvent.click(await screen.findByRole('button', { name: '重置自适应历史' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('磁盘已满'));
+  });
+
+  it('saves the visual rerank configuration and keeps the key write-only', async () => {
+    vi.mocked(getVisualEmbeddingSettings).mockResolvedValue(base);
+    vi.mocked(saveVisualEmbeddingSettings).mockResolvedValue({
+      ...base,
+      rerank: {
+        enabled: true,
+        has_api_key: true,
+        endpoint: 'https://example.invalid/v1/rerank',
+        model: 'Qwen/Qwen3-VL-Reranker-8B',
+        top_candidates: 10,
+        timeout_ms: 12000
+      }
+    });
+    render(<VisualSettingsSection active root="/lib" />);
+    await waitFor(() => expect(getVisualEmbeddingSettings).toHaveBeenCalled());
+    expect(screen.queryByLabelText('视觉重排服务地址')).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: /视觉重排/ }));
+    fireEvent.change(await screen.findByLabelText('视觉重排服务地址'), {
+      target: { value: 'https://example.invalid/v1/rerank' }
+    });
+    fireEvent.change(screen.getByLabelText('视觉重排密钥'), { target: { value: 'rerank-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存视觉设置' }));
+    await waitFor(() => expect(saveVisualEmbeddingSettings).toHaveBeenCalled());
+    const sent = vi.mocked(saveVisualEmbeddingSettings).mock.calls[0][0];
+    expect(sent.rerank).toEqual({
+      enabled: true,
+      endpoint: 'https://example.invalid/v1/rerank',
+      model: 'Qwen/Qwen3-VL-Reranker-8B',
+      top_candidates: 10,
+      timeout_ms: 12000,
+      api_key: 'rerank-secret'
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText('视觉重排密钥').getAttribute('placeholder')).toContain('已保存')
+    );
+  });
+
+  it('sends an empty key when the stored rerank key is cleared', async () => {
+    const withKey = {
+      ...base,
+      rerank: {
+        ...base.rerank,
+        enabled: true,
+        has_api_key: true,
+        endpoint: 'https://example.invalid/v1/rerank'
+      }
+    };
+    vi.mocked(getVisualEmbeddingSettings).mockResolvedValue(withKey);
+    vi.mocked(saveVisualEmbeddingSettings).mockResolvedValue({
+      ...withKey,
+      rerank: { ...withKey.rerank, has_api_key: false }
+    });
+    render(<VisualSettingsSection active root="/lib" />);
+    await waitFor(() => expect(getVisualEmbeddingSettings).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: '清除重排密钥' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存视觉设置' }));
+    await waitFor(() => expect(saveVisualEmbeddingSettings).toHaveBeenCalled());
+    const sent = vi.mocked(saveVisualEmbeddingSettings).mock.calls[0][0];
+    expect(sent.rerank.api_key).toBe('');
   });
 });

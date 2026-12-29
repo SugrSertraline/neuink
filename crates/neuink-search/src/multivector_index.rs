@@ -37,6 +37,7 @@ pub fn cache_path(cache_dir: &Path, namespace: &str, entry_id: &str) -> PathBuf 
 }
 
 pub fn write_cache(path: &Path, cache: &EntryMultivectorCache) -> Result<(), String> {
+    let _lock = crate::cache_lock::lock_target(path).map_err(|error| error.to_string())?;
     let bytes = encode_cache(cache)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;

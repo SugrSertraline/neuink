@@ -18,6 +18,8 @@ python service.py --port 8765
 | `NEUINK_QWEN_VL_MODEL` | 模型目录，需含 `scripts/qwen3_vl_embedding.py` |
 | `NEUINK_EMBED_DIM` | 输出维度，默认 2048 |
 
+真实模式在支持 `bfloat16` 的 CUDA 上以检查点原生精度加载（8 GB 显存可运行）；CPU 或不支持 `bfloat16` 的旧显卡保持 `float32`。桌面端视觉查询有 3.5 s 上限，CPU 推理较慢，可能触发纯文本降级。
+
 ## 协议
 
 ```text

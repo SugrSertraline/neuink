@@ -156,13 +156,14 @@ describe('createSearchLibraryBatch', () => {
       root: 'root',
       addSource: () => 1,
       unifiedRetrieval: {}
-    })([{ ...request, mandated_entry_ids: ['a'] }]);
+    })([{ ...request, mandated_entry_ids: ['a'], query_image_base64: 'aW1hZ2U=' }]);
     expect(searchUnified).toHaveBeenCalledWith(
       'root',
       expect.objectContaining({
         question: '方法？',
         english_query: 'method',
-        mandated_entry_ids: ['a']
+        mandated_entry_ids: ['a'],
+        query_image_base64: 'aW1hZ2U='
       })
     );
     expect(item.outcome.status).toBe('ok');
